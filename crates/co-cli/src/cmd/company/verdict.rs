@@ -278,8 +278,26 @@ pub enum Leaves {
     Nothing,
     /// What was printed asks for more.
     More,
+    /// It is recorded, and decides nothing against `changes` that its giver, the team lead, had not heard of.
+    Undecided,
     /// Nothing is recorded yet: the question of the review's next round was printed, or what the company's memory holds on it.
     Round,
+}
+
+/// What a team lead reads whose approve of the request at this link leaves `changes` undecided ([`Turns::undecided`]).
+///
+/// [`Turns::undecided`]: co_store::task::Turns::undecided
+pub(crate) struct Undecided<'l>(pub(crate) &'l str);
+
+impl fmt::Display for Undecided<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(
+            f,
+            "Your approve is recorded, and decides nothing against the changes that others ask for: you had not been told of them \
+             before it. The author makes them, unless you approve again at this commit: `co verdict {}` writes the form for that.",
+            self.0
+        )
+    }
 }
 
 impl Command for VerdictArgs {
@@ -1149,6 +1167,13 @@ impl Given {
         let Some(change) = &change else {
             return Ok(leaves);
         };
+        let is_undecided = approves && recorded.body.role == *task.judge(change) && {
+            let mut turns = task.turns(co.carry.as_mut());
+            let undecided =
+                turns.undecided(change, self.said.sha.as_ref(), recorded.body);
+            // The verdict is recorded: a carry that does not read holds nothing up.
+            undecided.is_ok_and(|undecided| !undecided.is_empty())
+        };
         // Whoever is no standing member has no forms.
         if let Some(pr) = pr
             && let Ok(forms) = Forms::of(place, store, self.said.on_behalf.clone())
@@ -1242,6 +1267,13 @@ impl Given {
             }
         });
         Post::landed(round, format!("telling whose move {change} is"));
+        if is_undecided {
+            // Behind a form its reader gets this below what the others ask.
+            if !self.has_thread {
+                post.out.print(Undecided(&change.to_string()))?;
+            }
+            return Ok(Leaves::Undecided);
+        }
         Ok(leaves)
     }
 }

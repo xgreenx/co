@@ -44,6 +44,7 @@ use co_store::{
     Needed,
     Stands,
     action::Action,
+    order::Subtask,
     roster::{
         Directory,
         Except,
@@ -248,15 +249,24 @@ impl WatcherNotice {
 }
 
 impl MergeLine {
-    /// The watcher's notice to this line's author that its pull request merged as `merge`, at `at`. It rides when the
-    /// head merged is the one the line named; another head was merged without its author's word, so that one prompts
-    /// and names both.
-    pub fn merged(&self, merge: &Merge, at: At) -> WatcherNotice {
+    /// The watcher's notice to this line's author that its pull request merged as `merge`, at `at`. Where their row
+    /// `goes_on`, as the merge doesn't end it, it prompts them. Else it rides when the head merged is the one the line
+    /// named; another head was merged without its author's word, so that one prompts and names both.
+    pub fn merged(
+        &self,
+        merge: &Merge,
+        at: At,
+        goes_on: Option<&Subtask>,
+    ) -> WatcherNotice {
         let (text, wake) = if merge.head == self.sha {
-            (
-                format!("{} merged at {}.", self.pr, merge.commit),
-                Wake::Ride,
-            )
+            let merged = format!("{} merged at {}.", self.pr, merge.commit);
+            match goes_on {
+                Some(row) => (
+                    format!("{merged} {row} is open yet: go on with what is left of it."),
+                    Wake::Now,
+                ),
+                None => (merged, Wake::Ride),
+            }
         } else {
             (
                 format!(

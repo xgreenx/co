@@ -170,6 +170,40 @@ impl<'t> MergedRows<'t> {
         told.filter_map(|row| Some(self.task.take_of(row)?.name.clone()))
             .collect()
     }
+
+    /// The names of those in `plan` who go on with a row after the merge of `pr` at `at`, each with the first such row:
+    /// another request for it is open, and no stop holds it.
+    pub(crate) fn open(
+        &self,
+        plan: &Plan,
+        pr: &PullRequestRef,
+        at: At,
+    ) -> BTreeMap<String, Subtask> {
+        let name = ChangeName::from(pr.clone());
+        let merged = self.task.merged_rows(Some((&name, at)));
+        let linked: BTreeSet<&str> = self
+            .task
+            .requests_with_rows(Of::Work)
+            .filter(|(one, _)| self.task.is_one(*one, &name))
+            .flat_map(|(_, rows)| rows.iter().map(String::as_str))
+            .collect();
+        let mut open = BTreeMap::new();
+        for row in plan.every() {
+            if MergedRows::opens(row)
+                && row.state.is_some()
+                && !self.held(row)
+                && linked.contains(row.id())
+                && !merged.contains_key(row.id())
+                && let Some(take) = self.task.take_of(row)
+                && let Ok(task) = self.task.id.parse()
+            {
+                let row = row.id().to_owned();
+                open.entry(take.name.clone())
+                    .or_insert(Subtask { task, row });
+            }
+        }
+        open
+    }
 }
 
 /// What was said of the merged rows.

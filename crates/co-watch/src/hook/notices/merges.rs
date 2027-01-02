@@ -28,7 +28,10 @@ use co_github::{
 };
 use co_messages::messages::{
     WATCHER,
-    record::Ending,
+    record::{
+        Ending,
+        RowsAtMerge,
+    },
 };
 use co_store::task::{
     Judge,
@@ -37,10 +40,7 @@ use co_store::task::{
     Task,
     Tasks as _,
 };
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
-};
+use std::collections::BTreeMap;
 
 impl<G: GitHub> Teller<G> {
     /// Takes the items that wait on `pr` off the owner's list, as `ending` came at `at`.
@@ -94,13 +94,13 @@ impl<G: GitHub> Teller<G> {
         };
         let news =
             settlement.state != PrState::Open && !recorded(telling, pr, settlement.state);
-        let asked = match settlement.state {
-            PrState::Merged if news => self.asked(&linking, pr),
-            _ => BTreeSet::new(),
+        let rows = match settlement.state {
+            PrState::Merged if news => self.rows(&linking, pr),
+            _ => RowsAtMerge::default(),
         };
         let mut answered = Vec::new();
         if parked && let Some(how) = settlement.settling() {
-            let settled = self.settles.settled(pr, settlement.at, how, &asked);
+            let settled = self.settles.settled(pr, settlement.at, how, &rows);
             answered = settled.unwrap_or_else(|e| {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: a parked ask's PR settled unlogged");
                 Vec::new()
@@ -108,7 +108,7 @@ impl<G: GitHub> Teller<G> {
         }
         if settlement.state == PrState::Merged {
             answered.extend(self.settles.merge_told(pr));
-            answered.extend(asked);
+            answered.extend(rows.ended);
         }
         if news {
             self.settled(pr, &settlement, linked, &answered)?;
@@ -197,9 +197,9 @@ impl<G: GitHub> Teller<G> {
         Ok(())
     }
 
-    /// The members whom the merge of `pr`, once recorded in the tasks `linking` it, leaves with a merged row: the word on
-    /// that row tells them of it. One whose plan does not read is left out, and hears of the merge alone.
-    fn asked(&self, linking: &[Task], pr: &PullRequestRef) -> BTreeSet<String> {
+    /// What the merge of `pr`, once recorded in the tasks `linking` it, does to the rows that it is for. Who has one in a plan
+    /// that does not read is left out, and hears of the merge alone.
+    fn rows(&self, linking: &[Task], pr: &PullRequestRef) -> RowsAtMerge {
         let read = self.reads.staff.read(|_, roster| {
             let sessions = roster.members().iter();
             let sessions =
@@ -210,20 +210,29 @@ impl<G: GitHub> Teller<G> {
             Ok(read) => read,
             Err(error) => {
                 tracing::warn!(url = %pr, %error, "co watch.github: the staff did not read, so a merge is told apart");
-                return BTreeSet::new();
+                return RowsAtMerge::default();
             }
         };
         let at = self.reads.clock.now().into();
-        let owners = linking.iter().filter_map(|task| {
-            let plan = self.reads.plans.plan(&task.id).inspect_err(|error| {
-                tracing::warn!(task = %task.id, %error, "co watch.github: a plan did not read, so a merge is told apart");
-            });
-            Some(MergedRows::of(task, hold.as_ref()).owners(&*plan.ok()?, pr, at))
-        });
-        owners
-            .flatten()
-            .filter_map(|name| sessions.get(&name).cloned())
-            .collect()
+        let mut rows = RowsAtMerge::default();
+        for task in linking {
+            let plan = match self.reads.plans.plan(&task.id) {
+                Ok(plan) => plan,
+                Err(error) => {
+                    tracing::warn!(task = %task.id, %error, "co watch.github: a plan did not read, so a merge is told apart");
+                    continue;
+                }
+            };
+            let merged = MergedRows::of(task, hold.as_ref());
+            let ended = merged.owners(&plan, pr, at).into_iter();
+            rows.ended
+                .extend(ended.filter_map(|name| sessions.get(&name).cloned()));
+            let open = merged.open(&plan, pr, at).into_iter();
+            rows.open.extend(
+                open.filter_map(|(name, row)| Some((sessions.get(&name)?.clone(), row))),
+            );
+        }
+        rows
     }
 
     /// The standing managers' sessions, those fired or off aside.

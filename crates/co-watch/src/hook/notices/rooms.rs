@@ -22,6 +22,7 @@ use co_messages::{
             Awaited,
             Ending,
             Merge,
+            RowsAtMerge,
             Settling,
             Wake,
         },
@@ -85,13 +86,13 @@ pub trait Settles: Send + Sync {
     fn waited(&self) -> Vec<PullRequestRef>;
 
     /// Logs that `pr` settled as `how` says, at `at` as GitHub gives it, else now; the author of each merge line that a
-    /// merge answers, told of the merge by it, but for those of `asked`, whom the word on their row tells of it.
+    /// merge answers, told of the merge by it, but for those whose row it ends by `rows`, whom the word on that tells of it.
     fn settled(
         &self,
         pr: &PullRequestRef,
         at: Option<At>,
         how: Settling,
-        asked: &BTreeSet<String>,
+        rows: &RowsAtMerge,
     ) -> Result<Vec<String>, Refusal>;
 
     /// Each pull request an item on the owner's list waits on.
@@ -223,7 +224,7 @@ impl Settles for RoomNotices {
         pr: &PullRequestRef,
         at: Option<At>,
         how: Settling,
-        asked: &BTreeSet<String>,
+        rows: &RowsAtMerge,
     ) -> Result<Vec<String>, Refusal> {
         let at = at.unwrap_or_else(|| self.clock.now().into());
         let authors = |mailroom: &Mailroom| {
@@ -237,7 +238,7 @@ impl Settles for RoomNotices {
             Settling::Merged(None) | Settling::Closed => Vec::new(),
         };
         self.room
-            .settle_beside(pr, at, how, asked)
+            .settle_beside(pr, at, how, rows)
             .map_err(|e| Refusal::new(format!("the settle did not log: {e}")))?;
         Ok(answered)
     }

@@ -1042,6 +1042,49 @@ fn what_others_ask_to_change_stands_above_the_approve_that_is_recorded() {
     assert!(own.starts_with("recorded: developer approve"), "{own}");
 }
 
+/// Breaks: tell a team lead that it is done whose approve met `changes` that it had not been told of, by a line or behind a
+/// form, and the author mends what the lead would have decided against; or ask it again once it approved again.
+#[test]
+fn a_lead_whose_approve_met_unheard_changes_is_told_to_approve_again() {
+    let undecided = "unless you approve again at this commit";
+    let is_done = "Else you are done";
+    for by_form in [false, true] {
+        let desk = Desk::new();
+        // Only a standing member has a form.
+        desk.case.hire("lead", "team-lead");
+        desk.judge(
+            "security-auditor",
+            &["changes", "--note", "it drops the row"],
+        );
+        let approves = || {
+            let mut out = Vec::new();
+            let words = [URL, "approve", "--sha", HEAD];
+            let left = match by_form {
+                true => {
+                    let form = desk.form("lead").expect("a form");
+                    let text = fs::read_to_string(&form).expect("the form");
+                    let text = text.replace(r#""read": """#, r#""read": "whole""#);
+                    let text = text.replace(r#""components": []"#, HELD);
+                    fs::write(&form, text).expect("the filled form");
+                    let line = [&["verdict"], &words[..]].concat();
+                    desk.verdict_by(&mut out, "lead", &line)
+                }
+                false => desk.verdict_into(&mut out, "lead", &words),
+            };
+            let said = String::from_utf8(out).expect("text");
+            (left.unwrap_or_else(|e| panic!("{e}\n{said}")), said)
+        };
+        let (left, said) = approves();
+        assert_eq!(left, Leaves::Undecided, "{said}");
+        assert_eq!(said.matches(undecided).count(), 1, "{said}");
+        assert!(said.contains("it drops the row"), "{said}");
+        assert!(!said.contains(is_done), "{said}");
+        let (left, said) = approves();
+        assert_ne!(left, Leaves::Undecided, "{said}");
+        assert!(!said.contains(undecided), "{said}");
+    }
+}
+
 /// Breaks: record it all the same; or ask the daemon for nothing, so that who lost the seat is not told.
 #[test]
 fn a_verdict_of_one_whose_seat_another_has_is_refused_with_their_name() {
