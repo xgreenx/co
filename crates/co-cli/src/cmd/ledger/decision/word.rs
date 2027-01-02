@@ -326,7 +326,8 @@ impl DecisionWord {
                 word.otherwise.iter().map(|one| one.id).collect();
             company.can_ask(write, &new, self.task.as_ref())?;
             office.answers_findings(&ledger, &word)?;
-            Ok(Some(WordTold::of(&word, &ledger, &*write, &office.reads()?)))
+            let after = Ledger::of(write)?;
+            Ok(Some(WordTold::of(&word, &after, &*write, &office.reads()?)))
         })
     }
 }

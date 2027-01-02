@@ -1393,7 +1393,7 @@ fn judgements_are_paid_out_of_the_readings_day() -> Outcome {
 }
 
 /// The reader's settings with `[order]`, for two readings a day at the most.
-const HOLDS: &str = "model = \"claude-opus-5-6\"\ndollars = 1.0\ndollars_a_day = 0.2\n\
+const HOLDS: &str = "model = \"claude-opus-5-6\"\ndollars = 0.1\ndollars_a_day = 0.2\n\
                      [order]\ndollars = 0.1\npoints = 8\n[repositories]\n";
 const BELL: &str = "| task | owner | feature | what | gives | points | state |\n|---|---|---|---|---|---|---|\n\
                     | Bell | free (developer) | Bell | hums | a bell | 8 | open |\n";
