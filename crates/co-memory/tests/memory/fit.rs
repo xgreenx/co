@@ -910,10 +910,11 @@ impl Behind {
 }
 
 /// A text that holds for other repositories than those that the step or the ones before it name takes no place in the search.
-/// Breaks: take the folder that the conversation stands in alone for the work's, or leave its texts out; leave out a text where one
-/// of the two sides is not known, or one that holds in one of several; miss one that is named by itself, by a link or below the home;
-/// take a program that a command runs for the work, or a program that is written for none; take the company's records for the work
-/// that they tell of; take one that no text names for another than those they do; or take a prompt for a part of the work before it.
+/// Breaks: take the folder that the conversation stands in alone for the work's, or leave its texts out; leave out a text where
+/// one of the two sides is not known, or one that holds in one of several; miss one that is named by itself, by a link, a call
+/// to GitHub or below the home; take any two words with a slash for one; take a program that a command runs for the work, or a
+/// program that is written for none; take the company's records for the work that they tell of; take one that no text names for
+/// another than those they do; or take a prompt for a part of the work before it.
 #[test]
 fn a_text_for_another_repository_takes_no_place() -> Outcomes {
     let call = |command: &str| About::Call {
@@ -983,7 +984,38 @@ fn a_text_for_another_repository_takes_no_place() -> Outcomes {
         (call("/shops/door/run"), "ls /shops/oven", yard, 0, 1),
         (call("ls; /shops/door/run a"), "ls /shops/oven", yard, 0, 1),
         (edit("/shops/door/run"), "ls /shops/oven", yard, 0, 0),
+        (call("ls src/main"), "ls", oven, 0, 0),
+        (call("gh api repos/acme/door/pulls/1"), "ls", yard, 1, 1),
+        (
+            call("gh api /repos/acme/door"),
+            "ls /shops/oven",
+            yard,
+            0,
+            0,
+        ),
+        (
+            call("open https://api.github.com/repos/acme/door"),
+            "ls",
+            yard,
+            1,
+            1,
+        ),
+        (call("code --at acme/door@1a2b3c"), "ls", yard, 1, 1),
         (prompt("Go on."), "cat /shops/door/a.rs", yard, 0, 0),
+        (
+            prompt("Mend this and/or that."),
+            "cat /shops/door/a",
+            yard,
+            0,
+            0,
+        ),
+        (
+            prompt("See /records/plan.md."),
+            "cat /shops/door/a",
+            yard,
+            0,
+            0,
+        ),
         (prompt("See acme/door#12."), "ls", yard, 1, 1),
         (prompt("See acme/door#12."), "ls /shops/oven", yard, 0, 0),
         (prompt("Mend /shops/door/a.rs."), "ls", yard, 1, 1),

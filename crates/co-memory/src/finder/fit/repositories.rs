@@ -41,7 +41,7 @@ impl Names for str {
     /// What stands in it between blanks, quotes and signs that no name holds.
     fn parts(&self) -> impl Iterator<Item = &str> {
         let parts = self.split(|sign: char| {
-            sign.is_whitespace() || "'\"`=:;,|&<>()[]#".contains(sign)
+            sign.is_whitespace() || "'\"`=:;,|&<>()[]#@".contains(sign)
         });
         parts.filter(|part| !part.is_empty())
     }
@@ -62,13 +62,15 @@ impl Names for str {
         })
     }
 
-    /// Each `owner/name` in it, and the repository of each link to GitHub. A folder and a file in it read as one too.
+    /// Each `owner/name` in it, and the repository of each link and each call to GitHub. A folder and a file in it read as one too.
     fn repositories(&self) -> impl Iterator<Item = Repo> {
         self.parts().filter_map(|part| {
             let link = part.split_once("github.com/").map(|(_, path)| path);
-            let mut names = link.unwrap_or(part).split('/');
+            let path = link.unwrap_or(part);
+            let called = path.trim_start_matches('/').strip_prefix("repos/");
+            let mut names = called.unwrap_or(path).split('/');
             let (owner, name) = (names.next()?, names.next()?);
-            if link.is_none() && names.next().is_some() {
+            if link.or(called).is_none() && names.next().is_some() {
                 return None;
             }
             let name = name.trim_end_matches('.');
@@ -117,30 +119,48 @@ impl Readable {
 }
 
 impl Look {
-    /// The repositories that the step and the `last` ones before it name, by themselves or by a file, with that of the folder that
-    /// the work stands in. Empty where they name none, and at a prompt that names none itself: it often begins other work.
-    fn repositories(&self, helpers: &dyn Helpers, last: &LastSteps) -> BTreeSet<Repo> {
-        let step = match &self.about {
+    /// The repositories that the step and the `last` ones before it name, by themselves or by a file, as far as `bounds`, those of the
+    /// texts, know them, with that of the folder that the work stands in. Empty where they name none, and at a prompt that names
+    /// none itself: it often begins other work.
+    fn repositories(
+        &self,
+        helpers: &dyn Helpers,
+        last: &LastSteps,
+        bounds: &[Option<Globs>],
+    ) -> BTreeSet<Repo> {
+        // One that no text names may be a fork or a copy of one that they do, or a folder with a file.
+        let known = |told: Told| {
+            let mut named = told.repositories(helpers);
+            named.retain(|one| {
+                let mut bounds = bounds.iter().flatten();
+                bounds.any(|bounds| bounds.holds(one.as_str()))
+            });
+            named
+        };
+        // The company's own holds the records of all work, whichever repository that is in.
+        let tells =
+            |named: &BTreeSet<Repo>| named.iter().any(|one| one.as_str() != REPOSITORY);
+        let mut named = known(match &self.about {
             About::Call { tool, input, .. } => Told::by_call(tool, input),
             About::Prompt(words) | About::Words(words) | About::Review(words) => Told {
                 words: vec![words.clone()],
                 runs: false,
             },
-        };
-        let mut repositories = step.repositories(helpers);
-        if matches!(self.about, About::Prompt(_)) && repositories.is_empty() {
-            return repositories;
+        });
+        if matches!(self.about, About::Prompt(_)) && !tells(&named) {
+            return BTreeSet::new();
         }
         for step in &last.steps {
             if let Last::Called { tool, input } = step {
-                repositories.extend(Told::by_call(tool, input).repositories(helpers));
+                named.extend(known(Told::by_call(tool, input)));
             }
         }
-        if !repositories.is_empty() {
-            let folder = last.folder.as_deref();
-            repositories.extend(folder.and_then(|folder| helpers.repository(folder)));
+        if !tells(&named) {
+            return BTreeSet::new();
         }
-        repositories
+        let folder = last.folder.as_deref();
+        named.extend(folder.and_then(|folder| helpers.repository(folder)));
+        named
     }
 
     /// Leaves out the texts that hold for repositories that the work is not in, so that they take no place of others; how many.
@@ -149,16 +169,10 @@ impl Look {
         helpers: &dyn Helpers,
         last: &LastSteps,
     ) -> usize {
-        let mut repositories = self.repositories(helpers, last);
-        // One that no text names may be a fork or a copy of one that they do, or a folder with a file.
         let bounds: Vec<Option<Globs>> =
             self.texts.iter().map(Readable::bounds).collect();
-        repositories.retain(|one| {
-            let mut bounds = bounds.iter().flatten();
-            bounds.any(|bounds| bounds.holds(one.as_str()))
-        });
-        // The company's own holds the records of all work, whichever repository that is in.
-        if repositories.iter().all(|one| one.as_str() == REPOSITORY) {
+        let repositories = self.repositories(helpers, last, &bounds);
+        if repositories.is_empty() {
             return 0;
         }
         let all = self.texts.len();
