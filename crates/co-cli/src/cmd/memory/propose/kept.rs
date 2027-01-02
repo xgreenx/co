@@ -35,8 +35,8 @@ pub(crate) const KEPT: &str = "a note is for every member, and its source, its w
 pub(crate) struct Letter {
     /// What it says.
     pub(crate) text: String,
-    /// What its sender addressed.
-    pub(crate) address: String,
+    /// What its sender addressed, and the work that it was sent from or is about, as far as its opener is told.
+    pub(crate) places: Vec<String>,
 }
 
 /// Opens the messages that notes rest on.
@@ -57,7 +57,7 @@ impl Letters for OwnLetters<'_> {
         })?;
         Ok(Letter {
             text: read.message.text,
-            address: read.message.envelope.address,
+            places: vec![read.message.envelope.address],
         })
     }
 }
@@ -67,9 +67,12 @@ impl Letters for Room {
     fn letter(&self, id: MessageId) -> Result<Letter, Refusal> {
         let sent = self.message(id)?;
         let sent = sent.ok_or_else(|| Refusal::new("it is not in the log"))?;
+        let about = sent.about.as_ref().map(ToString::to_string);
+        let from = sent.from.as_ref().map(ToString::to_string);
+        let places = [sent.address].into_iter().chain(about).chain(from);
         Ok(Letter {
             text: sent.text,
-            address: sent.address,
+            places: places.chain(sent.to).collect(),
         })
     }
 }
@@ -126,6 +129,7 @@ impl KeptTexts<'_> {
                 "{id} could not be read, so whether it may be shown is not known yet: {error}"
             ))
         })?;
-        Ok(self.any([letter.text.as_str(), letter.address.as_str()]))
+        let named = letter.places.iter().chain([&letter.text]);
+        Ok(self.any(named.map(String::as_str)))
     }
 }

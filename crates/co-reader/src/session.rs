@@ -378,6 +378,9 @@ pub enum ReadError {
         /// What it cost until then.
         spent: Tokens,
     },
+    /// claude ended and printed no result, so nobody knows what it cost.
+    #[error("the reader gave no answer: claude printed no result")]
+    Silent,
     /// Its answer is no verdict.
     #[error("{source}")]
     Unproved {
@@ -395,7 +398,7 @@ impl ReadError {
             ReadError::Unserved { spent }
             | ReadError::Unanswered { spent, .. }
             | ReadError::Unproved { spent, .. } => Some(spent),
-            ReadError::Json { .. } | ReadError::Run(_) => None,
+            ReadError::Json { .. } | ReadError::Run(_) | ReadError::Silent => None,
         }
     }
 }
@@ -592,10 +595,7 @@ impl Reader<'_> {
         })?;
         let Some(ending) = ending else {
             done.checked()?;
-            return Err(ReadError::Unanswered {
-                said: "claude printed no result".to_owned(),
-                spent: Tokens::counted(0, 0, 0, 0),
-            });
+            return Err(ReadError::Silent);
         };
         let spent = ending.spent();
         if !served {

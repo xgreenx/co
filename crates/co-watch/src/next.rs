@@ -108,7 +108,10 @@ use co_store::{
         Tasks as _,
     },
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -120,7 +123,6 @@ use crate::{
         Conflicts,
         ConflictsTold,
     },
-    day::DAY,
     duty::{
         PassError,
         Records,
@@ -605,6 +607,9 @@ pub struct Next {
     pub hold: Option<String>,
 }
 
+/// How long a note waits for its reader before a team lead hears of it.
+const LATE: SignedDuration = SignedDuration::from_hours(24);
+
 /// A note that its reader has not read yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LateNote {
@@ -627,9 +632,8 @@ impl LateNote {
                 .map_or(standing.note.at, |moved| moved.at),
             spent,
         });
-        let is_late = |one: &LateNote| {
-            spent || now.duration_since(one.since.into()).unsigned_abs() >= DAY
-        };
+        let is_late =
+            |one: &LateNote| spent || now.duration_since(one.since.into()) >= LATE;
         late.filter(is_late).collect()
     }
 }

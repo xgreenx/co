@@ -21,7 +21,10 @@ use co_core::{
     Config,
     Env,
 };
-use co_fixtures::Program as _;
+use co_fixtures::{
+    Program as _,
+    github::Repo as _,
+};
 use co_ledger::{
     Signature,
     decisions::Decision,
@@ -137,13 +140,12 @@ impl Own {
     /// Over the store of `desk`, where `ada` wrote to `to` what the note of [`Desk::rests_on_message`] quotes, with the settings
     /// `reader` in place of the sample's where there are some.
     fn of(desk: &Desk, to: &str, reader: Option<&str>) -> Outcome<Own> {
-        let history = History {
-            tasks: "9a8b7c".into(),
-            log: Vec::new(),
-        };
-        let folder = desk.folder("home/messages");
-        let room = Arc::new(Room::of(Mailroom::start(&folder, &history, AT.parse()?)?));
-        let sent = Sent {
+        Own::over(desk, Own::sent(to)?, reader)
+    }
+
+    /// What `ada` wrote to `to`.
+    fn sent(to: &str) -> Outcome<Sent> {
+        Ok(Sent {
             id: MESSAGE.parse()?,
             at: AT.parse()?,
             sender: "local_ada".to_owned(),
@@ -166,14 +168,25 @@ impl Own {
             about: None,
             from: None,
             teller: None,
+        })
+    }
+
+    /// The same with the message `sent`.
+    fn over(desk: &Desk, sent: Sent, reader: Option<&str>) -> Outcome<Own> {
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
         };
+        let folder = desk.folder("home/messages");
+        let room = Arc::new(Room::of(Mailroom::start(&folder, &history, AT.parse()?)?));
         room.add(vec![Record::Sent(sent)])?;
-        let build = desk.folder("build");
+        let build = desk.folder("company/build");
         let shipped = Build::compiled();
         let build = match reader {
             None => shipped,
             Some(text) => {
                 fs::create_dir_all(&build)?;
+                desk.folder("company").init("main");
                 for file in fs::read_dir(shipped.path())? {
                     let file = file?;
                     std::os::unix::fs::symlink(
@@ -181,6 +194,8 @@ impl Own {
                         build.join(file.file_name()),
                     )?;
                 }
+                let docs = shipped.path().with_file_name("docs");
+                std::os::unix::fs::symlink(docs, desk.folder("company/docs"))?;
                 fs::remove_file(build.join("reader.toml"))?;
                 fs::write(build.join("reader.toml"), text)?;
                 Build::at(build)
@@ -889,12 +904,37 @@ fn the_daemon_reads_within_the_dollars_of_a_day() -> Outcome {
         Some(&settings("dollars_a_day = 1.95\n")),
     )?;
     let sound = Found::Sound.stream(REST);
-    assert!(matches!(own.read(&desk, &sound)?, Reading::Done(_)));
+    let read = own.read(&desk, &sound)?;
+    assert!(matches!(read, Reading::Done(_)), "{read:?}");
     // A tenth of a dollar is gone, so another whole one fits; what never said its price counts whole.
     desk.wait(Desk::form("run waits 30 s.", Vec::new(), None)?)?;
     let silent = own.read(&desk, "")?;
     assert!(matches!(silent, Reading::Failed(_)), "{silent:?}");
     assert_eq!(desk.note()?.0, State::Waiting);
     assert_eq!(own.read(&desk, &sound)?, Reading::Spent);
+    Ok(())
+}
+
+/// Breaks: judge a message by its words and its address alone, and one sent from the work on a closed task, or about it, is handed to
+/// the reader.
+#[test]
+fn a_message_of_a_closed_task_s_work_reaches_no_reader() -> Outcome {
+    let about = Sent {
+        about: Some("T-0008/Key".parse()?),
+        ..Own::sent("local_dev-1")?
+    };
+    let from = Sent {
+        from: Some("developer/work/T-0008/Key".parse()?),
+        ..Own::sent("local_dev-1")?
+    };
+    for sent in [about, from] {
+        let desk = Desk::open()?;
+        desk.rests_on_message()?;
+        let own = Own::over(&desk, sent, None)?;
+        let read = own.read(&desk, &Found::Sound.stream(REST))?;
+        assert!(matches!(read, Reading::Done(_)), "{read:?}");
+        assert!(!desk.folder("home/asked").exists(), "no session began");
+        assert_eq!(desk.note()?.0, State::Ended(End::Moved(Ending::Refused)));
+    }
     Ok(())
 }

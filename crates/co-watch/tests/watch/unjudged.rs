@@ -36,7 +36,10 @@ use co_messages::messages::record::{
     Sent,
     Wake,
 };
-use co_store::roster::Change;
+use co_store::{
+    roster::Change,
+    store::Store,
+};
 use co_watch::{
     duty::{
         Duty as _,
@@ -73,6 +76,44 @@ impl ReadsNotes for Scripted {
     }
 }
 
+/// Keeps a member's note.
+pub(crate) trait KeepsNote {
+    /// A note that `by` wrote at `now` and that waits for its reader.
+    fn keeps_note(&self, by: &str, now: At) -> Outcome<NoteId>;
+}
+
+impl KeepsNote for Store {
+    fn keeps_note(&self, by: &str, now: At) -> Outcome<NoteId> {
+        let form = Form {
+            text: "Write what ends a hold.".parse()?,
+            needed: Needed::Topic(Topic {
+                topic: "holds".into(),
+                question: "What does a hold need?".into(),
+            }),
+            program: None,
+            without: Without::Harm(Place {
+                session: "local_dev".into(),
+                entry: "e1".into(),
+                quote: "waited".into(),
+            }),
+            source: Source::File {
+                repository: "ada/company".parse()?,
+                path: "docs/flow.md".into(),
+                quote: "a hold is written with what ends it".into(),
+            },
+            touches: Vec::new(),
+            roles: vec!["developer".into()],
+            repositories: Vec::new(),
+            learned_in: None,
+        };
+        let approvals = Config::load(&Build::compiled())?.approvals;
+        let (added, line) =
+            Notes::of(self)?.add(form.checked(&approvals)?, by, None, now)?;
+        self.write(|write| write.add_rows(slice::from_ref(&line), "note"))?;
+        Ok(added.note.id)
+    }
+}
+
 struct Case {
     desk: Desk,
     reads: Arc<Scripted>,
@@ -99,35 +140,7 @@ impl Case {
 
     /// A note `by` wrote, which waits for its reader.
     fn note(&self, by: &str) -> Outcome<NoteId> {
-        let store = &self.desk.store;
-        let form = Form {
-            text: "Write what ends a hold.".parse()?,
-            needed: Needed::Topic(Topic {
-                topic: "holds".into(),
-                question: "What does a hold need?".into(),
-            }),
-            program: None,
-            without: Without::Harm(Place {
-                session: "local_dev".into(),
-                entry: "e1".into(),
-                quote: "waited".into(),
-            }),
-            source: Source::File {
-                repository: "ada/company".parse()?,
-                path: "docs/flow.md".into(),
-                quote: "a hold is written with what ends it".into(),
-            },
-            touches: Vec::new(),
-            roles: vec!["developer".into()],
-            repositories: Vec::new(),
-            learned_in: None,
-        };
-        let approvals = Config::load(&Build::compiled())?.approvals;
-        let now: At = KEPT.parse()?;
-        let (added, line) =
-            Notes::of(&**store)?.add(form.checked(&approvals)?, by, None, now)?;
-        store.write(|write| write.add_rows(slice::from_ref(&line), "note"))?;
-        Ok(added.note.id)
+        self.desk.store.keeps_note(by, KEPT.parse()?)
     }
 
     fn moves(&self, id: NoteId, to: Move) -> Outcome {
