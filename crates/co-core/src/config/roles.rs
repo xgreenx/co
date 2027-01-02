@@ -175,14 +175,20 @@ impl Compaction {
     /// Whether what a conversation of about `tokens` is for decides when it is compacted: one of a review goes on where one of
     /// work does not.
     pub fn goes_by_use(&self, tokens: u64) -> bool {
-        self.review > self.at && tokens >= self.window / 2
+        self.review > self.at && self.fills_window(tokens)
     }
 
     /// Whether a compaction that Claude Code begins waits: only for a size above the window, of which the last call `read` less.
-    /// Claude Code counts what came since too and begins some ten thousand tokens under the window. Where the conversation holds
-    /// `about` less than three quarters of that, the compaction comes from a model with a smaller context, which would overflow.
+    /// Claude Code counts what came since too and begins some ten thousand tokens under the window. Where the conversation, of
+    /// `about` so many, does not fill the window, the compaction comes from a model with a smaller context, which would overflow.
     pub fn waits(&self, read: u64, about: u64) -> bool {
-        self.at > self.window && read < self.at && about >= self.window / 4 * 3
+        self.at > self.window && read < self.at && self.fills_window(about)
+    }
+
+    /// Whether `tokens` are as many as a conversation holds that Claude Code compacts for its window: three quarters of it, which
+    /// leaves room for a wrong estimate.
+    fn fills_window(&self, tokens: u64) -> bool {
+        tokens >= self.window / 4 * 3
     }
 
     /// Whether co begins one at `tokens`, between two turns: for a role with a size under the window, and for a session that

@@ -804,8 +804,8 @@ fn a_role_s_conversations_are_compacted_at_its_own_size() {
         !review.waits(299_999, 299_999),
         "a model with less context compacts it"
     );
-    assert!(!work.goes_by_use(199_999) && work.goes_by_use(200_000));
-    assert!(!review.goes_by_use(200_000), "nothing is later");
+    assert!(!work.goes_by_use(299_999) && work.goes_by_use(300_000));
+    assert!(!review.goes_by_use(300_000), "nothing is later");
     let [developer, _] = read("", "");
     assert_eq!(developer.expect("roles.toml reads"), None);
     for (common, own, why) in [
