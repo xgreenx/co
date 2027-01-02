@@ -414,7 +414,7 @@ impl Answers {
             .collect()
     }
 
-    /// What happened without it: a line of the session that is not its source already, else what the writer says, else the
+    /// What happened without it: the first line of the session that is not its source already, else what the writer says, else the
     /// source itself, where that is a step of the session, or a decision.
     pub fn without(&self) -> Result<Harm, Wrong> {
         if self.first(Field::Without).is_none() {
@@ -436,10 +436,13 @@ impl Answers {
         let proofs = self.proofs();
         let source = self.source().ok();
         let quoted = |line: &str| Harm::Line(Line::Quoted(line.to_owned()));
-        let session = proofs.iter().find_map(|shows| match shows {
-            Shows::At(Said::Session, words) => Some(*words),
-            _ => None,
-        });
+        let session: Vec<&str> = proofs
+            .iter()
+            .filter_map(|shows| match shows {
+                Shows::At(Said::Session, words) => Some(*words),
+                _ => None,
+            })
+            .collect();
         let told = proofs.iter().find_map(|shows| match shows {
             Shows::Told(line) => Some(*line),
             Shows::At(..) => None,
@@ -448,8 +451,11 @@ impl Answers {
             Shows::At(Said::Decision(id), _) => Some(*id),
             _ => None,
         });
-        let apart = session.filter(|_| source != Some(Said::Session));
-        match (apart, told, session, decision) {
+        // The first of them is the source where `proof` names no other place.
+        let is_source =
+            self.first(Field::Source).is_none() && source == Some(Said::Session);
+        let apart = session.get(usize::from(is_source)).copied();
+        match (apart, told, session.first().copied(), decision) {
             (Some(words), ..) | (None, None, Some(words), _) => Ok(quoted(words)),
             (None, Some(line), ..) => Ok(Harm::Line(Line::of(line))),
             (None, None, None, Some(id)) => Ok(Harm::Said(id)),

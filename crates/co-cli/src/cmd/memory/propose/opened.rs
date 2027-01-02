@@ -83,7 +83,9 @@ impl Evidence {
             decisions: &ledger,
             daemon: opening.daemon,
         };
-        if kept.any(standing.note.task.as_deref()) || kept.holds(&standing.note.form)? {
+        if kept.any(standing.note.task.as_deref())
+            || kept.holds(&standing.note.form, standing.event())?
+        {
             return Ok(Evidence {
                 kept: true,
                 ..Evidence::default()
@@ -145,6 +147,16 @@ impl Opening<'_> {
         let all = named.iter().map(|(_, place)| *place).chain(&came);
         let all = all.map(|place| (&*place.session, &*place.entry));
         let steps = Steps::of(self.transcripts, all).map_err(unread)?;
+        // The note itself holds the words that it quotes.
+        let mut stood = named
+            .iter()
+            .filter_map(|(_, place)| steps.at(&place.session, &place.entry));
+        if stood.any(|around| around.is_kept(self.screen.closed)) {
+            return Ok(Evidence {
+                kept: true,
+                ..Evidence::default()
+            });
+        }
         let named = named.into_iter();
         let opened = named.map(|(what, place)| self.opened(&steps, what, place));
         shown.opened.extend(opened);

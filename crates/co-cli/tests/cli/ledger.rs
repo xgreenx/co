@@ -2452,7 +2452,14 @@ fn a_note_is_given_the_event_that_brings_it() -> Outcome {
     let refused = give(Some(tone), why, true)
         .expect_err("no event")
         .to_string();
-    assert!(refused.contains("co gripe"), "{refused}");
+    assert!(
+        refused.contains("none of answer, written, created and call"),
+        "{refused}"
+    );
+    assert!(
+        !refused.contains("`when`"),
+        "no such line is read: {refused}"
+    );
     assert_eq!(give(None, "", false)?, "N-0002 Keep the owner's tense.\n");
     let wrong = give(Some(tone), "on: answer", true)
         .expect_err("no words")

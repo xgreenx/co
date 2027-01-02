@@ -5,13 +5,13 @@ use co_core::{
     Refusal,
     daemon::{
         Daemon,
-        Unanswered,
         ask,
     },
 };
 use co_ledger::{
     decisions::Ledger,
     notes::{
+        Event,
         Form,
         Source,
         Without,
@@ -43,9 +43,13 @@ impl KeptTexts<'_> {
             .any(|text| self.closed.named(text).is_some())
     }
 
-    /// Whether `form` names a closed task, or rests on a decision or a message of one. A daemon that does not answer leaves
-    /// that open, which is refused.
-    pub(crate) fn holds(&self, form: &Form) -> Result<bool, Refusal> {
+    /// Whether `form` or the `event` beside it names a closed task, or `form` rests on a decision or a message of one. A message
+    /// that the caller is not shown leaves that open, which is refused.
+    pub(crate) fn holds(
+        &self,
+        form: &Form,
+        event: Option<&Event>,
+    ) -> Result<bool, Refusal> {
         let said = match &form.without {
             Without::Said { id } => Some(*id),
             _ => None,
@@ -57,6 +61,7 @@ impl KeptTexts<'_> {
         let decisions = said.into_iter().chain(source);
         let mut decisions = decisions.filter_map(|id| self.decisions.recorded(id));
         if self.any(form.names().iter().map(String::as_str))
+            || self.any(event.map(Event::texts).unwrap_or_default())
             || decisions.any(|decision| decision.kept_by(self.closed).is_some())
         {
             return Ok(true);
@@ -67,16 +72,15 @@ impl KeptTexts<'_> {
         let Ok(named) = id.parse() else {
             return Ok(false);
         };
-        match ask::<ShowRoute>(self.daemon, &named, ANSWER) {
-            Ok(read) => Ok(self.any([
-                read.message.text.as_str(),
-                read.message.envelope.address.as_str(),
-            ])),
-            // One that is gone, or that the caller may not read, is shown to nobody.
-            Err(Unanswered::Refused(_)) => Ok(false),
-            Err(error) => Err(Refusal::new(format!(
-                "{id} could not be read, so whether it may be shown is not known yet: {error}"
-            ))),
-        }
+        let read = ask::<ShowRoute>(self.daemon, &named, ANSWER).map_err(|error| {
+            Refusal::new(format!(
+                "{id} could not be read, so whether it may be shown is not known yet: {error}. Who sent or got it can have \
+                 the note read"
+            ))
+        })?;
+        Ok(self.any([
+            read.message.text.as_str(),
+            read.message.envelope.address.as_str(),
+        ]))
     }
 }

@@ -392,7 +392,8 @@ impl Event {
         refuse_secret(texts, approvals)
     }
 
-    fn texts(&self) -> Vec<&str> {
+    /// Every text of it, the line where it was seen too.
+    pub fn texts(&self) -> Vec<&str> {
         let forms = self.has.iter().chain(&self.command).flat_map(AnyOf::forms);
         let words = forms.chain(&self.lacks).map(String::as_str);
         words.chain(self.seen.texts()).collect()

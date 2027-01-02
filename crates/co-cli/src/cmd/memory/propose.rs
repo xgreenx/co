@@ -342,11 +342,21 @@ impl From<Back> for Refusal {
                 for wrong in &wrong {
                     said += &format!("- {wrong}\n");
                 }
-                if wrong.iter().any(|wrong| wrong.field.is_of_event()) {
-                    said += WITHOUT_EVENT;
-                }
                 Refusal::new(said.trim_end())
             }
+        }
+    }
+}
+
+impl Back {
+    /// The refusal of a whole note: a wrong line of its event may go with the event.
+    fn of_note(self) -> Refusal {
+        let is_of_event = matches!(&self, Back::Wrong(wrong)
+            if wrong.iter().any(|wrong| wrong.field.is_of_event()));
+        let refusal = Refusal::from(self);
+        match is_of_event {
+            true => Refusal::new(format!("{}\n{WITHOUT_EVENT}", refusal.reason())),
+            false => refusal,
         }
     }
 }
@@ -394,7 +404,7 @@ pub struct Desk<'d> {
     pub workplace: Option<Workplace>,
     /// The member.
     pub by: String,
-    /// What its conversation works on, each by its name.
+    /// What its conversation knows and works on, each by its name.
     pub works_on: Vec<String>,
     /// The time.
     pub now: At,
@@ -467,7 +477,7 @@ impl Proposal<'_> {
             workplace,
             by: company.caller(store)?,
             works_on: Roster::of(store)?
-                .works_on(&company.session()?.id)
+                .has_before_it(&company.session()?.id, &checks.witness.session)
                 .map(ToString::to_string)
                 .collect(),
             now: At::from(company.now()),
@@ -511,14 +521,15 @@ impl Proposal<'_> {
             }
             .to_string());
         }
-        let Drafted { mut form, event } = checks.form(&answers).inspect_err(|back| {
+        let drafted = checks.form(&answers).inspect_err(|back| {
             if let Back::Wrong(wrong) = back {
                 desk.log(Outcome::Back {
                     fields: wrong.iter().map(|wrong| wrong.field.name()).collect(),
                 });
             }
-        })?;
-        if kept.holds(&form)? {
+        });
+        let Drafted { mut form, event } = drafted.map_err(Back::of_note)?;
+        if kept.holds(&form, event.as_ref())? {
             desk.log(Outcome::Back {
                 fields: vec![answers.given_in(Field::Source).name()],
             });

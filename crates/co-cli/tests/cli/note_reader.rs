@@ -33,6 +33,7 @@ use co_ledger::{
         Needed,
         Notes,
         On,
+        Place,
         Program,
         Shown,
         Source,
@@ -50,6 +51,8 @@ use tempfile::TempDir;
 
 use crate::ran::short_home;
 
+/// What a session writes of a note whose program is not asked for and whose text stays.
+const REST: &str = r#""program":"","say":"","changes":[]"#;
 /// The ledger's log, and the time of its lines.
 const LOG: &str = "tasks/notes/events.jsonl";
 const AT: &str = "2026-12-22T14:00:00+00:00";
@@ -577,5 +580,102 @@ fn a_note_ends_the_one_it_replaces_only_once_the_reader_saw_that_one_and_says_ye
         (state("N-0001")?, state("N-0002")?),
         (State::Ended(End::Replaced(new)), State::Live)
     );
+    Ok(())
+}
+
+/// Nothing of a closed task reaches a reader by an event or by a step of the session that the note quotes. Breaks: look at the
+/// form alone; or at the quoted words alone.
+#[test]
+fn a_note_that_shows_a_closed_task_elsewhere_reaches_no_reader() -> Outcome {
+    const CONVERSATION: &str = "0f0e0d0c-0b0a-4908-8706-050403020100";
+    let desk = Desk::open()?;
+    let chats = desk.folder("home/.claude/projects/-w");
+    fs::create_dir_all(&chats)?;
+    let steps = r#"{"type":"assistant","uuid":"asked","message":{"content":[{"type":"tool_use","id":"c","name":"Bash","input":{"command":"cat T-0008/plan.md"}}]}}
+{"type":"user","uuid":"read","message":{"content":[{"type":"tool_result","tool_use_id":"c","content":"the key lies below"}]}}
+"#;
+    fs::write(chats.join(format!("{CONVERSATION}.jsonl")), steps)?;
+    let mut event = desk.event()?.ok_or("no event")?;
+    event.lacks = vec!["T-0008".to_owned()];
+    desk.says_when(Some(event))?;
+    let by_event = fs::read_to_string(desk.folder(LOG))?;
+    let quoting = Form {
+        source: Source::Session(Place {
+            session: CONVERSATION.to_owned(),
+            entry: "read".to_owned(),
+            quote: "the key lies below".to_owned(),
+        }),
+        ..Form::from(Desk::form("It lies below.", Vec::new(), None)?)
+    };
+    desk.wait(quoting.checked(&approvals()?)?)?;
+    let by_step = fs::read_to_string(desk.folder(LOG))?;
+    for log in [by_event, by_step] {
+        fs::write(desk.folder(LOG), log)?;
+        let done = desk.read(&Found::Sound.stream(REST))?;
+        assert_eq!(done.status.code(), Some(0), "{done:?}");
+        assert_eq!(desk.note()?.0, State::Ended(End::Moved(Ending::Refused)));
+        assert!(!desk.folder("home/asked").exists(), "no session began");
+    }
+    Ok(())
+}
+
+/// The reader's word counts for the event that it read. Break: move the note whatever stands there by then.
+#[test]
+fn a_note_that_got_another_event_meanwhile_waits() -> Outcome {
+    let desk = Desk::open()?;
+    let first = desk.event()?.ok_or("no event")?;
+    let mut other = first.clone();
+    other.lacks = vec!["a dry run".to_owned()];
+    desk.says_when(Some(other.clone()))?;
+    fs::copy(desk.folder(LOG), desk.folder("home/later"))?;
+    desk.says_when(Some(first))?;
+    desk.folder("bin/claude").script(&format!(
+        "#!/bin/sh\ncat > /dev/null\ncp \"$HOME/later\" '{}'\ncat \"$HOME/printed\"\n",
+        desk.folder(LOG).display()
+    ))?;
+    for found in [Found::Sound, Found::Misplaced] {
+        let done = desk.read(&found.stream(REST))?;
+        assert_eq!(done.status.code(), Some(1), "{done:?}");
+        let said = String::from_utf8(done.stderr)?;
+        assert!(said.contains("got another event"), "{said}");
+        let notes = Notes::of(&Store::folder(desk.folder("tasks")))?;
+        let waits = notes.waiting().next().ok_or("it does not wait")?;
+        assert_eq!(waits.event(), Some(&other));
+        desk.says_when(desk.event()?)?;
+    }
+    Ok(())
+}
+
+/// A member whose conversation was given two rows of a closed task keeps no note of it. Break: go by the one action that a
+/// conversation was begun for.
+#[test]
+fn whoever_has_two_rows_of_a_closed_task_is_asked_nothing() -> Outcome {
+    const CONVERSATION: &str = "0f0e0d0c-0b0a-4908-8706-050403020100";
+    let desk = Desk::open()?;
+    let chats = desk.folder("home/.claude/projects/-w");
+    fs::create_dir_all(&chats)?;
+    fs::write(chats.join(format!("{CONVERSATION}.jsonl")), "")?;
+    fs::write(desk.folder("body"), "It stays dry.")?;
+    fs::create_dir_all(desk.folder("tasks/staff"))?;
+    for (task, code) in [("T-0008", 1), ("T-0001", 0)] {
+        let staff = format!(
+            r#"{{"v": 1, "kind": "hired", "at": "{AT}", "session": "local_desk", "name": "dev-1", "role": "developer"}}
+{{"v": 1, "kind": "began", "at": "{AT}", "session": "local_desk", "conversation": "{CONVERSATION}", "empty": true}}
+{{"v": 1, "kind": "holds", "at": "{AT}", "session": "local_desk", "conversation": "{CONVERSATION}", "actions": ["developer/work/{task}/Cellar", "developer/work/{task}/Roof"]}}
+"#
+        );
+        fs::write(desk.folder("tasks/staff/events.jsonl"), staff)?;
+        let done = Command::new(env!("CARGO_BIN_EXE_co"))
+            .args(["memory", "propose", "--body-file"])
+            .arg(desk.folder("body"))
+            .env("CO_STORE", desk.folder("tasks"))
+            .env("HOME", desk.folder("home"))
+            .env("CLAUDE_CODE_HOST_SESSION_ID", "local_desk")
+            .env("CLAUDE_CODE_SESSION_ID", CONVERSATION)
+            .output()?;
+        assert_eq!(done.status.code(), Some(code), "{task}: {done:?}");
+        let said = String::from_utf8(done.stderr)?;
+        assert_eq!(said.contains("stay with its members"), code == 1, "{said}");
+    }
     Ok(())
 }

@@ -22,6 +22,7 @@ use co_ledger::{
     Signature,
     notes::{
         Ending,
+        Event,
         Move,
         Moving,
         Note,
@@ -141,7 +142,7 @@ impl<'c, 'a> NoteReader<'c, 'a> {
             let refused = Move::Ended {
                 why: Ending::Refused,
             };
-            self.moves(store, id, refused, KEPT)?;
+            self.moves(store, (id, standing.event()), refused, KEPT)?;
             return out.print(format_args!("{id} is turned away: {KEPT}\n"));
         }
         let replaces = standing
@@ -206,11 +207,11 @@ impl<'c, 'a> NoteReader<'c, 'a> {
         self.move_note(store, (&asked, when), &judged, out)
     }
 
-    /// Moves the note `id` `to`, as the reader.
+    /// Moves the note `id`, read with `event`, `to`, as the reader. One that has another event by now waits for its own reading.
     fn moves(
         &self,
         store: &Store,
-        id: NoteId,
+        (id, event): (NoteId, Option<&Event>),
         to: Move,
         because: &str,
     ) -> Result<(), Refusal> {
@@ -218,6 +219,11 @@ impl<'c, 'a> NoteReader<'c, 'a> {
         let approvals = &self.company.config()?.approvals;
         store.write(|write| {
             let notes = Notes::of(write)?;
+            if notes.note(id)?.event() != event {
+                return Err(NoteReader::refused(&format!(
+                    "{id} got another event while it was read, so it waits: read it again"
+                )));
+            }
             let moving = Moving {
                 to: to.clone(),
                 because,
@@ -276,7 +282,7 @@ impl<'c, 'a> NoteReader<'c, 'a> {
                 )
             }
         };
-        self.moves(store, id, to, &because)?;
+        self.moves(store, (id, asked.event), to, &because)?;
         match &judged.verdict {
             Verdict::Live { mended, fallen } => {
                 let why = match mended {

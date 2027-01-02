@@ -21,7 +21,10 @@ use self::{
 use super::{
     awaited::Listed,
     hook::heard::Transcripts,
-    memory::propose::Told,
+    memory::propose::{
+        KEPT,
+        Told,
+    },
     msg::ANSWER,
     note::NoteCommand,
 };
@@ -405,6 +408,13 @@ impl Command for LedgerArgs {
                     let closed = company.build().closed_tasks().map_err(|error| {
                         Refusal::new(format!("the closed tasks: {error}"))
                     })?;
+                    if event
+                        .texts()
+                        .iter()
+                        .any(|text| closed.named(text).is_some())
+                    {
+                        return Err(Refusal::new(KEPT));
+                    }
                     let screen = Screen {
                         approvals: &pen.config.approvals,
                         closed: &closed,

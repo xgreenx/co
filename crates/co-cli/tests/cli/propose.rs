@@ -565,7 +565,7 @@ fn a_wrong_answer_in_plain_words_names_its_own_line() -> Outcome {
 }
 
 /// Nothing of a task whose texts stay with its members becomes a note, and the refusal names neither. Breaks: look at the decision
-/// alone; or ask the questions of somebody who works there.
+/// alone; leave out the event beside a sentence; or ask the questions of somebody who works there.
 #[test]
 fn nothing_of_a_closed_task_becomes_a_note() -> Outcome {
     let mut member = Member::new()?;
@@ -576,6 +576,7 @@ fn nothing_of_a_closed_task_becomes_a_note() -> Outcome {
         proved("ada/company/docs/git.md: merge main into\nproof: P-0004 was missed"),
         proved("P-0001").replace("dry", "dry, as T-0008 found"),
         format!("{GOOD}when: I go down to T-0008\n"),
+        format!("{}when: I go down\n", with("lacks", "T-0008")),
     ];
     for form in &forms {
         let refused = member.propose(form, true).expect_err(form);
@@ -592,6 +593,30 @@ fn nothing_of_a_closed_task_becomes_a_note() -> Outcome {
         assert!(member.propose(body, true).is_err(), "{body}");
     }
     assert_eq!(member.notes()?.waiting().count(), 1);
+    Ok(())
+}
+
+/// Of two lines of the session the first shows that the note is true, and the second what went wrong without it. Break: keep the
+/// first as both.
+#[test]
+fn two_lines_of_the_session_are_two_places() -> Outcome {
+    let member = Member::new()?;
+    let form = "text: Commit a workflow file apart.\nwhen: I push one\n\
+                proof: session: refusing to allow … create or update\nproof: I looked for ten minutes\n\
+                proof: session: docs/a.md:3: a workflow file";
+    member.propose(form, false)?;
+    let notes = member.notes()?;
+    let kept = &notes.waiting().next().ok_or("no note")?.note.form;
+    let Source::Session(source) = &kept.source else {
+        return Err(format!("{:?}", kept.source).into());
+    };
+    let Without::Harm(harm) = &kept.without else {
+        return Err(format!("{:?}", kept.without).into());
+    };
+    assert_eq!(
+        (source.entry.as_str(), harm.entry.as_str()),
+        ("rejected", "searched")
+    );
     Ok(())
 }
 
