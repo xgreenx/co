@@ -9,6 +9,10 @@ use serde::{
     Deserialize,
     Serialize,
 };
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 use thiserror::Error;
 
 use crate::{
@@ -29,6 +33,11 @@ pub struct NotASum;
 impl Sum {
     /// How many hex digits it has.
     const DIGITS: usize = 64;
+
+    /// That of these bytes.
+    pub fn of(bytes: impl AsRef<[u8]>) -> Sum {
+        Sum::from(<[u8; 32]>::from(Sha256::digest(bytes)))
+    }
 }
 
 crate::checked_text!(

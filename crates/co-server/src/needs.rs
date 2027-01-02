@@ -7,10 +7,6 @@ use std::{
 };
 
 use co_core::attached::Sum;
-use sha2::{
-    Digest as _,
-    Sha256,
-};
 use shlex::QuoteError;
 
 use crate::{
@@ -233,7 +229,7 @@ impl From<&Tool> for Need {
         };
         // A tool that is finished otherwise is another one, though its file is the same.
         let whole = format!("{sha256}\n{unpack}\n{then}");
-        let whole = Sum::from(<[u8; 32]>::from(Sha256::digest(whole)));
+        let whole = Sum::of(whole);
         let fetch = Fetch {
             url,
             sum: &sha256.to_string(),

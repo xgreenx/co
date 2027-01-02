@@ -16,6 +16,7 @@ mod contracts;
 mod copies;
 mod find;
 mod growth;
+mod kept;
 mod lints;
 mod project;
 mod script;
@@ -43,6 +44,19 @@ pub use find::{
     LintName,
     Linted,
     Origin,
+};
+pub use kept::{
+    Kept,
+    KeptAnswer,
+    KeptCheck,
+    KeptError,
+    KeptName,
+    KeptPlace,
+    KeptRules,
+    KeptSaid,
+    KeptStands,
+    PlaceIn,
+    RepoChecks,
 };
 pub use lints::{
     Bounds,

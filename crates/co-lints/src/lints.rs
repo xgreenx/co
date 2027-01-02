@@ -78,8 +78,8 @@ pub enum Finds {
     InChange,
 }
 
-/// What a lint does with what it finds.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+/// What a lint or a kept check does with what it finds.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(rename_all = "kebab-case")]
 pub enum LintMode {
     /// Nothing.
