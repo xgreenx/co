@@ -95,6 +95,13 @@ impl<'t> Script<'t> {
         self.tree.root_node().parts()
     }
 
+    /// The lines of each statement at the top, counted from one, in the text's order, with the comment right above it.
+    pub fn lines(&self) -> Vec<Range<usize>> {
+        let tops = self.tops().into_iter();
+        tops.filter_map(|(lines, node)| node.map(|_| lines))
+            .collect()
+    }
+
     /// What stands around each of `lines`, counted from one: of the statement at the top and each node within the one before it
     /// the first that `fits`, or the innermost function around that. A comment right above a statement stands with it. None
     /// where nothing stands there. What `fits` has to take each part of what it takes.
