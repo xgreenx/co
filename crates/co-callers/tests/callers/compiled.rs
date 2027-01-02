@@ -59,6 +59,7 @@ use crate::{
         Linked as _,
         Machine,
     },
+    lints::MANIFEST,
 };
 
 #[cfg(target_os = "macos")]
@@ -1848,10 +1849,7 @@ fn a_constant_longer_than_all_facts_may_be_ends_no_build() -> Outcome {
     let numbers = "4096, ".repeat(many);
     let table = format!("pub const TABLE: [u16; {many}] = [{numbers}];\n");
     let program = Program::of(&[
-        (
-            "Cargo.toml",
-            &crate::lints::MANIFEST.replace("NAME", "kiln"),
-        ),
+        ("Cargo.toml", &MANIFEST.replace("NAME", "kiln")),
         ("src/lib.rs", &table),
     ])?;
     let commit: Sha = program.clone.path().commit_all("the program").parse()?;
