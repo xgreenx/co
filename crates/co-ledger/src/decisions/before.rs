@@ -185,26 +185,6 @@ pub enum Quoted {
     Beside,
 }
 
-/// How far the work is that an older decision is held against.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Progress {
-    /// Something is left to do by it.
-    Open,
-    /// Nothing is.
-    Done,
-}
-
-impl Progress {
-    /// Whether an older decision that is `over` settles nothing here. What was done by it stays settled once its own rows or task are
-    /// done as well.
-    fn is_ended_by(self, over: &Over) -> bool {
-        match (self, over) {
-            (Progress::Done, Over::Rows | Over::Task) => false,
-            (Progress::Done, _) | (Progress::Open, _) => true,
-        }
-    }
-}
-
 /// What an older decision is held against at a moment: the plans, the calendar and the projects.
 pub struct Scales<'a, 't, T: Tasks + ?Sized> {
     /// The decisions.
@@ -220,19 +200,11 @@ impl<T: Tasks + ?Sized> Scales<'_, '_, T> {
     /// a go for one act, is not older than the order, or has nothing that shows its words but whoever recorded them, and where the
     /// owner did not say the quoted ones or said them in another decision.
     pub fn quoted(&self, order: &Decision, before: &Before) -> Result<Quoted, Refusal> {
-        self.quoted_at(order, before, Progress::Open)
-    }
-
-    fn quoted_at(
-        &self,
-        order: &Decision,
-        before: &Before,
-        progress: Progress,
-    ) -> Result<Quoted, Refusal> {
         let (ledger, id) = (self.ledger, before.decision);
         let older = ledger.known(id)?;
         match ledger.hold(older, self.moment) {
-            Hold::Over(why) if progress.is_ended_by(&why) => {
+            Hold::Holds => {}
+            Hold::Over(why) => {
                 return Err(Refusal::new(format!(
                     "{id} settles nothing here: it is over, {why}"
                 )));
@@ -242,7 +214,6 @@ impl<T: Tasks + ?Sized> Scales<'_, '_, T> {
                     "{id} settles nothing here: nobody has said for whom it holds"
                 )));
             }
-            Hold::Holds | Hold::Over(_) => {}
         }
         if !older.is_before(order) {
             return Err(Refusal::new(format!(
@@ -355,18 +326,8 @@ impl<T: Tasks + ?Sized> Scales<'_, '_, T> {
         before: &Before,
         rows: &[RowWork],
     ) -> Result<Quoted, Refusal> {
-        self.check_at(difference, before, rows, Progress::Open)
-    }
-
-    fn check_at(
-        &self,
-        difference: &Difference,
-        before: &Before,
-        rows: &[RowWork],
-        progress: Progress,
-    ) -> Result<Quoted, Refusal> {
         let order = self.ledger.known(difference.id.order)?;
-        let quoted = self.quoted_at(order, before, progress)?;
+        let quoted = self.quoted(order, before)?;
         let older = self.ledger.known(before.decision)?;
         let whole = difference.not_built || rows.is_empty();
         let uncovered = match whole {
@@ -400,42 +361,6 @@ impl<T: Tasks + ?Sized> Scales<'_, '_, T> {
         rows: &[RowWork],
         told: DifferenceState,
     ) -> DifferenceStand {
-        self.stand_at(difference, rows, told, Progress::Open)
-    }
-
-    /// How `difference` stands by `plans`, for a reader of finished work too: on its open rows, or where none is left on those that are
-    /// done. None where nothing rests on it: no row has it any more, or its work is over and no second person spoke.
-    pub fn stand_by(
-        &self,
-        difference: &Difference,
-        plans: &DifferencePlans,
-        told: DifferenceState,
-    ) -> Option<DifferenceStand> {
-        let (ledger, works) = (self.ledger, self.ledger.works_of(difference, plans));
-        let needed = ledger.is_needed(difference, plans, self.moment);
-        let (rows, progress) = match (works.open.is_empty(), works.done.is_empty()) {
-            (false, _) => (works.open, Progress::Open),
-            (true, false) => (works.done, Progress::Done),
-            (true, true) if needed => (Vec::new(), Progress::Open),
-            (true, true)
-                if told == DifferenceState::NotAsked
-                    && ledger.is_for_rows(difference) =>
-            {
-                return None;
-            }
-            (true, true) => (Vec::new(), Progress::Done),
-        };
-        let stand = self.stand_at(difference, &rows, told, progress);
-        (needed || stand != DifferenceStand::Unconfirmed).then_some(stand)
-    }
-
-    fn stand_at(
-        &self,
-        difference: &Difference,
-        rows: &[RowWork],
-        told: DifferenceState,
-        progress: Progress,
-    ) -> DifferenceStand {
         let Some(before) = &difference.by else {
             return DifferenceStand::Asked(told);
         };
@@ -444,13 +369,54 @@ impl<T: Tasks + ?Sized> Scales<'_, '_, T> {
         }
         let fits = self.ledger.fits_of(difference.id);
         let doubted = fits.is_some_and(|fits| fits.doubt.is_some());
-        if doubted || self.check_at(difference, before, rows, progress).is_err() {
+        if doubted || self.check(difference, before, rows).is_err() {
             return DifferenceStand::Lapsed;
         }
         match fits {
             Some(_) => DifferenceStand::Settled,
             None => DifferenceStand::Unconfirmed,
         }
+    }
+
+    /// How `difference` stands by `plans`, for a reader of finished work too. None where nothing rests on it: no row has it any more, or
+    /// its work is over and no second person spoke.
+    pub fn stand_by(
+        &self,
+        difference: &Difference,
+        plans: &DifferencePlans,
+        told: DifferenceState,
+    ) -> Option<DifferenceStand> {
+        let (ledger, works) = (self.ledger, self.ledger.works_of(difference, plans));
+        let needed = ledger.is_needed(difference, plans, self.moment);
+        if !works.open.is_empty() || needed && !works.done {
+            let stand = self.stand(difference, &works.open, told);
+            return (needed || stand != DifferenceStand::Unconfirmed).then_some(stand);
+        }
+        if told != DifferenceState::NotAsked {
+            return Some(DifferenceStand::Asked(told));
+        }
+        if !works.done && ledger.is_for_rows(difference) {
+            return None;
+        }
+        self.stand_of_finished(difference)
+    }
+
+    /// How `difference` stands once its work is over and the owner was not asked. The second person held the older decision against the
+    /// rows that were open then, so its reach is not asked again, and its own end, by its rows, its task or its last day, takes nothing
+    /// back.
+    fn stand_of_finished(&self, difference: &Difference) -> Option<DifferenceStand> {
+        let before = difference.by.as_ref()?;
+        let fits = self.ledger.fits_of(difference.id)?;
+        let older = self.ledger.recorded(before.decision)?;
+        let taken_back = match self.ledger.hold(older, self.moment) {
+            Hold::Over(Over::Replaced(_) | Over::Ended(_)) | Hold::Unsorted => true,
+            Hold::Over(Over::Used | Over::Rows | Over::Task | Over::Past(_))
+            | Hold::Holds => false,
+        };
+        Some(match taken_back || fits.doubt.is_some() {
+            true => DifferenceStand::Lapsed,
+            false => DifferenceStand::Settled,
+        })
     }
 }
 

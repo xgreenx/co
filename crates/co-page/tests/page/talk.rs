@@ -1036,7 +1036,7 @@ fn a_difference_on_a_row_stands_by_that_row_also_once_it_is_done() {
     assert_eq!(said.one_by_older().stands, None);
 }
 
-/// Break: hold an older decision against a row that is done while an open one waits for it.
+/// Breaks: hold an older decision against a row that is done while an open one waits for it, or once none does.
 #[test]
 fn a_difference_stands_by_its_open_rows_while_one_is_left() {
     let said = Said::on_rows(&["Cart", "Till"], "Till");
@@ -1045,12 +1045,13 @@ fn a_difference_stands_by_its_open_rows_while_one_is_left() {
     for (cart, till, stands) in [
         ("done", "open", OlderStands::Settled),
         ("open", "done", OlderStands::Unsettled),
+        ("done", "done", OlderStands::Settled),
     ] {
         let rows = [("Cart", cart), ("Till", till)];
         let rows = rows.map(|(row, state)| format!("{row} | dev-1 | {state}"));
         let rows = plan(&[&rows[0], &rows[1]]);
         said.page.write("T-0001", "plan.md", &rows);
-        assert_eq!(said.one_by_older().stands, Some(stands), "Cart is {cart}");
+        assert_eq!(said.one_by_older().stands, Some(stands), "{rows}");
     }
 }
 

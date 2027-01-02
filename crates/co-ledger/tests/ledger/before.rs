@@ -50,6 +50,7 @@ use co_store::{
         Tasks as _,
     },
 };
+use jiff::civil::Date;
 
 use crate::{
     decisions::approvals,
@@ -158,14 +159,27 @@ impl Shop {
         id: DifferenceId,
         told: DifferenceState,
     ) -> Outcome<Option<DifferenceStand>> {
+        self.stand_on(self.0.store().now().utc_day(), id, told)
+    }
+
+    /// The same on `day`.
+    fn stand_on(
+        &self,
+        day: Date,
+        id: DifferenceId,
+        told: DifferenceState,
+    ) -> Outcome<Option<DifferenceStand>> {
         let (store, ledger) = (self.0.store(), self.ledger()?);
         let tasks = store.tasks()?.tasks;
         let all = ledger.all_by_older();
         let plans = DifferencePlans::of(&ledger, &tasks, |id| store.plan(id), all)?;
-        self.scales(|scales| {
-            let held = scales.ledger.difference(id).expect("the difference");
-            scales.stand_by(held, &plans, told)
-        })
+        let scales = Scales {
+            ledger: &ledger,
+            moment: &Moment::at(store, day),
+            projects: &Projects::default(),
+        };
+        let held = ledger.difference(id).ok_or("no difference")?;
+        Ok(scales.stand_by(held, &plans, told))
     }
 
     /// An older decision that holds for `rows` of [`TASK`] until `ends`, and a difference on the feature of the tea that it is said
@@ -406,7 +420,7 @@ fn a_difference_goes_ahead_by_an_older_decision_once_it_is_confirmed() -> Outcom
     Ok(())
 }
 
-/// Break: hold an older decision against a row that is done while an open one is left.
+/// Breaks: hold an older decision against a row that is done while an open one is left, or once none is.
 #[test]
 fn a_difference_stands_by_its_open_rows_before_those_that_are_done() -> Outcome {
     let shop = Shop::open()?;
@@ -415,10 +429,11 @@ fn a_difference_stands_by_its_open_rows_before_those_that_are_done() -> Outcome 
     for (tea, pot, stand) in [
         ("done", "open", DifferenceStand::Settled),
         ("open", "done", DifferenceStand::Lapsed),
+        ("done", "done", DifferenceStand::Settled),
     ] {
         shop.rows_are(tea, pot)?;
         let stands = shop.stand_by(id, DifferenceState::NotAsked)?;
-        assert_eq!(stands, Some(stand), "the tea is {tea}");
+        assert_eq!(stands, Some(stand), "the tea is {tea}, the pot {pot}");
     }
     Ok(())
 }
@@ -450,6 +465,49 @@ fn finished_work_stays_settled_until_the_older_decision_is_overturned() -> Outco
         let lapsed = Some(DifferenceStand::Lapsed);
         assert_eq!(shop.stand_by(id, none)?, lapsed, "it was replaced");
     }
+    Ok(())
+}
+
+/// Breaks: take a last day that went by for the end of what was done before it; or go on with open work after that day.
+#[test]
+fn finished_work_stays_settled_after_the_last_day_of_the_older_decision() -> Outcome {
+    let shop = Shop::open()?;
+    let none = DifferenceState::NotAsked;
+    let last = "2099-12-30".parse()?;
+    let older = shop.order(
+        TASK,
+        &message(1, COFFEE)?,
+        &[],
+        rule(Level::Company, Ends::On(last))?,
+    )?;
+    let id =
+        shop.differs(&format!("{older}=Coffee will do; fits: it is the same cup"))?;
+    shop.fits(id, "bob", None)?;
+    let after = "2099-12-31".parse()?;
+    let lapsed = Some(DifferenceStand::Lapsed);
+    assert_eq!(shop.stand_on(after, id, none)?, lapsed, "a row is open");
+    shop.rows_are("done", "done")?;
+    let settled = Some(DifferenceStand::Settled);
+    assert_eq!(shop.stand_on(after, id, none)?, settled);
+    Ok(())
+}
+
+/// Break: hold an older decision against the whole order for a difference on a feature that the order asks for no more.
+#[test]
+fn a_difference_on_a_feature_that_is_not_wanted_stands_nowhere() -> Outcome {
+    let shop = Shop::open()?;
+    let said = message(9, "Pour the tea. Bake the cake.")?;
+    let (tea, cake) = ("T-0001/Tea=Pour the tea.", "T-0001/Cake=Bake the cake.");
+    let older = shop.rules(1, COFFEE)?;
+    let order = shop.order(TASK, &said, &[tea, cake], |d| d)?;
+    let by = format!("by {older}=Coffee will do; fits: it is the same cup");
+    let says = otherwise(&[&format!("Tea: coffee; why: the tea is out; {by}")])?;
+    let id = shop.says(order, &says, &[])?.otherwise[0].id;
+    shop.fits(id, "bob", None)?;
+    let none = DifferenceState::NotAsked;
+    assert_eq!(shop.stand_by(id, none)?, Some(DifferenceStand::Settled));
+    shop.asks_for(order, &said, &[cake])?;
+    assert_eq!(shop.stand_by(id, none)?, None);
     Ok(())
 }
 
