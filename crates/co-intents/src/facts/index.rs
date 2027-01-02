@@ -99,6 +99,25 @@ impl Index {
     }
 }
 
+impl Index {
+    /// The names that a list of places has, each once.
+    pub(crate) fn names(&self) -> BTreeSet<Name> {
+        let spots = [
+            &self.callers,
+            &self.ends,
+            &self.taken,
+            &self.handed,
+            &self.makers,
+            &self.setters,
+            &self.lenders,
+            &self.closures,
+            &self.asked,
+        ];
+        let spots = spots.into_iter().flat_map(Lists::names);
+        spots.chain(self.implementing.names()).collect()
+    }
+}
+
 type Spots = BTreeMap<Name, Vec<Spot>>;
 
 /// An index on its way.

@@ -33,7 +33,10 @@ use std::{
         BTreeSet,
         HashMap,
         HashSet,
+        hash_map,
     },
+    iter,
+    mem,
     rc::Rc,
 };
 
@@ -637,10 +640,55 @@ pub struct Program<'f> {
     types: HashMap<&'f str, Type<&'f str>>,
     by_path: HashMap<&'f str, Vec<usize>>,
     elsewhere: OnceCell<HashMap<&'f str, Vec<usize>>>,
-    /// The crates that have a text, each with its name there, of those texts that were asked about.
-    named: RefCell<HashMap<String, Rc<[(usize, Name)]>>>,
+    named: OnceCell<Named<'f>>,
+    /// The calls of a trait's function that may run any type's, by that function.
+    dynamic: RefCell<HashMap<String, Rc<[Spot]>>>,
     functions: OnceCell<BTreeSet<&'f str>>,
     own: OnceCell<BTreeSet<&'f str>>,
+}
+
+/// The texts that the crates' indexes name, and what each crate calls them.
+#[derive(Default)]
+struct Named<'f> {
+    /// For each text its first and its last entry.
+    texts: HashMap<&'f str, (usize, usize)>,
+    entries: Vec<Entry>,
+}
+
+/// What one crate calls a text.
+struct Entry {
+    home: usize,
+    name: Name,
+    /// The entry of the next crate that has the text.
+    next: Option<usize>,
+}
+
+impl<'f> Named<'f> {
+    fn put(&mut self, text: &'f str, home: usize, name: Name) {
+        let at = self.entries.len();
+        match self.texts.entry(text) {
+            hash_map::Entry::Vacant(new) => {
+                new.insert((at, at));
+            }
+            hash_map::Entry::Occupied(mut known) => {
+                let (_, last) = known.get_mut();
+                let before = &mut self.entries[mem::replace(last, at)];
+                before.next = Some(at);
+            }
+        }
+        self.entries.push(Entry {
+            home,
+            name,
+            next: None,
+        });
+    }
+
+    /// The crates that name a text, in their order, each with its name there.
+    fn of(&self, text: &str) -> impl Iterator<Item = (usize, Name)> {
+        let first = self.texts.get(text).map(|(first, _)| *first);
+        let entries = iter::successors(first, |at| self.entries[*at].next);
+        entries.map(|at| (self.entries[at].home, self.entries[at].name))
+    }
 }
 
 /// A crate among all.
@@ -659,7 +707,8 @@ impl<'f> Program<'f> {
             types: HashMap::new(),
             by_path: HashMap::new(),
             elsewhere: OnceCell::new(),
-            named: RefCell::new(HashMap::new()),
+            named: OnceCell::new(),
+            dynamic: RefCell::new(HashMap::new()),
             functions: OnceCell::new(),
             own: OnceCell::new(),
         };
@@ -700,28 +749,25 @@ impl<'f> Program<'f> {
         program
     }
 
-    /// The crates that have this text, each with its name there.
-    fn named(&self, path: &str) -> Rc<[(usize, Name)]> {
-        if let Some(named) = self.named.borrow().get(path) {
-            return Rc::clone(named);
-        }
-        let homes = self.crates.iter().enumerate();
-        let named: Rc<[_]> = homes
-            .filter_map(|(at, home)| Some((at, home.facts.named(path)?)))
-            .collect();
-        let mut all = self.named.borrow_mut();
-        all.insert(path.to_owned(), Rc::clone(&named));
-        named
+    fn named(&self) -> &Named<'f> {
+        self.named.get_or_init(|| {
+            let mut named = Named::default();
+            for (at, home) in self.crates.iter().enumerate() {
+                for name in home.facts.index().names() {
+                    named.put(home.facts.text(name), at, name);
+                }
+            }
+            named
+        })
     }
 
     /// What `list` of each crate has for `path`, the bodies by their numbers among all.
     fn spots(&self, path: &str, list: impl Fn(&Index) -> &Lists<Spot>) -> Vec<Spot> {
-        let named = self.named(path);
-        named
-            .iter()
+        self.named()
+            .of(path)
             .flat_map(|(at, name)| {
-                let home = &self.crates[*at];
-                let spots = list(home.facts.index()).of(*name);
+                let home = &self.crates[at];
+                let spots = list(home.facts.index()).of(name);
                 spots.iter().map(|spot| Spot {
                     body: home.first + spot.body,
                     ..*spot
@@ -731,12 +777,11 @@ impl<'f> Program<'f> {
     }
 
     fn numbers(&self, path: &str, list: impl Fn(&Index) -> &Lists<usize>) -> Vec<usize> {
-        let named = self.named(path);
-        named
-            .iter()
+        self.named()
+            .of(path)
             .flat_map(|(at, name)| {
-                let home = &self.crates[*at];
-                let bodies = list(home.facts.index()).of(*name);
+                let home = &self.crates[at];
+                let bodies = list(home.facts.index()).of(name);
                 bodies.iter().map(|body| home.first + body)
             })
             .collect()
@@ -788,6 +833,20 @@ impl<'f> Program<'f> {
     /// Where a function is called, by its own path or as the trait's function that it is.
     pub(crate) fn callers(&self, path: &str) -> Vec<Spot> {
         self.spots(path, |index| &index.callers)
+    }
+
+    /// Where this trait's function is called so that only the running program knows which type's runs.
+    pub(crate) fn dynamic(&self, of: &str) -> Rc<[Spot]> {
+        if let Some(calls) = self.dynamic.borrow().get(of) {
+            return Rc::clone(calls);
+        }
+        let calls = self.callers(of).into_iter();
+        let calls: Rc<[Spot]> = calls
+            .filter(|spot| self.call(*spot).is_some_and(|call| call.dynamic))
+            .collect();
+        let mut all = self.dynamic.borrow_mut();
+        all.insert(of.to_owned(), Rc::clone(&calls));
+        calls
     }
 
     /// Where a value's end runs this function `Drop::drop`, or one that is not told where that is empty.
@@ -881,8 +940,7 @@ impl<'f> Program<'f> {
         let mut runs: BTreeSet<Spot> = self.callers(facts.path).into_iter().collect();
         let mut handed = self.handed(facts.path).first().copied();
         if let Some(of) = facts.implements {
-            let dynamic = |spot: &Spot| self.call(*spot).is_some_and(|call| call.dynamic);
-            runs.extend(self.callers(of).into_iter().filter(dynamic));
+            runs.extend(self.dynamic(of).iter());
             handed = handed.or_else(|| self.handed(of).first().copied());
         }
         let name = names::short(facts.path);

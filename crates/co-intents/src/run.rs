@@ -309,10 +309,8 @@ impl<'p, 'f> Run<'p, 'f> {
                 .filter_map(|body| program.bodies[*body].facts.implements)
                 .filter(|of| traits_seen.insert(*of));
             for of in traits {
-                let called = program.callers(of).into_iter();
-                let maybe = called
-                    .filter(|spot| program.call(*spot).is_some_and(|call| call.dynamic));
-                maybe.for_each(|spot| put(spot, Kind::Maybe(path)));
+                let maybe = program.dynamic(of);
+                maybe.iter().for_each(|spot| put(*spot, Kind::Maybe(path)));
                 let handed = program.handed(of).into_iter();
                 handed.for_each(|spot| put(spot, Kind::Handed));
             }

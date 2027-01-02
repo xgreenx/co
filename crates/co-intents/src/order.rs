@@ -27,6 +27,7 @@ use std::{
         BTreeSet,
         HashMap,
     },
+    mem,
     rc::Rc,
 };
 
@@ -44,10 +45,10 @@ pub(crate) struct Order<'p, 'f> {
     program: &'p Program<'f>,
     /// The functions asked about.
     of: BTreeSet<&'f str>,
-    /// The bodies that may run one of them, themselves or through others.
-    may: BTreeSet<usize>,
+    /// Of each body whether it may run one of them, themselves or through others.
+    may: Vec<bool>,
     /// Those that have run one whenever they come back.
-    always: BTreeSet<usize>,
+    always: Vec<bool>,
     /// The types whose traits have a function that may run one of them, where code that was not read calls those.
     types: BTreeSet<&'f str>,
     /// Whether one of them, or one that may run it, is handed on as a value.
@@ -74,8 +75,8 @@ impl<'p, 'f> Order<'p, 'f> {
             types: BTreeSet::new(),
             known: RefCell::new(HashMap::new()),
             above: Above::new(program, Rc::clone(&bound)),
-            may: BTreeSet::new(),
-            always: BTreeSet::new(),
+            may: vec![false; program.bodies.len()],
+            always: vec![false; program.bodies.len()],
             of,
             bound,
             whole: true,
@@ -96,10 +97,10 @@ impl<'p, 'f> Order<'p, 'f> {
             if self.bound.is_over() {
                 return;
             }
-            if self.always.contains(&body) || !self.each_time(body) {
+            if self.always[body] || !self.each_time(body) {
                 continue;
             }
-            self.always.insert(body);
+            self.always[body] = true;
             // One that runs another may turn out to run it always once that one does.
             todo.extend(callers(program.bodies[body].facts.path));
         }
@@ -133,9 +134,10 @@ impl<'p, 'f> Order<'p, 'f> {
                 .filter_map(|one| program.bodies[one].facts.implements)
                 .filter(|of| traits_seen.insert(*of))
                 .collect();
-            let through = traits.iter().flat_map(|of| program.callers(of));
-            let through = through
-                .filter(|spot| program.call(*spot).is_some_and(|call| call.dynamic));
+            let through: Vec<Spot> = traits
+                .iter()
+                .flat_map(|of| program.dynamic(of).to_vec())
+                .collect();
             let handed: Vec<Spot> = traits
                 .iter()
                 .copied()
@@ -183,7 +185,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 .collect();
             self.bound.take(by.len() / 64);
             for body in by {
-                if !self.may.insert(body) {
+                if mem::replace(&mut self.may[body], true) {
                     continue;
                 }
                 let code = &program.bodies[body];
@@ -223,7 +225,7 @@ impl<'p, 'f> Order<'p, 'f> {
     fn does_run(&self, body: usize, call: &Call<&str>) -> bool {
         let known = || self.program.body(body, call.real);
         self.is_one(call)
-            || (!call.dynamic && known().is_some_and(|one| self.always.contains(&one)))
+            || (!call.dynamic && known().is_some_and(|one| self.always[one]))
     }
 
     /// Whether the call is of one of them.
@@ -273,13 +275,10 @@ impl<'p, 'f> Order<'p, 'f> {
     /// How a call may run one of them without saying so.
     fn may_run(&self, body: usize, call: &Call<&str>) -> Option<String> {
         let program = self.program;
-        let name = short(call.real);
+        let name = || short(call.real);
         let may = |path: &str| {
             self.of.contains(path)
-                || program
-                    .bodies_of(path)
-                    .iter()
-                    .any(|one| self.may.contains(one))
+                || program.bodies_of(path).iter().any(|one| self.may[*one])
         };
         if self.is_untold(call) {
             return self
@@ -287,14 +286,17 @@ impl<'p, 'f> Order<'p, 'f> {
                 .then(|| "a function that was handed on runs there".to_owned());
         }
         if may(call.real) {
-            return Some(format!("{name} runs it in some cases"));
+            return Some(format!("{} runs it in some cases", name()));
         }
-        let behind_trait = program.implementing(call.to).into_iter().any(|one| {
-            self.may.contains(&one) || self.of.contains(program.bodies[one].facts.path)
-        });
-        if call.dynamic && behind_trait {
+        let behind_trait = || {
+            program.implementing(call.to).into_iter().any(|one| {
+                self.may[one] || self.of.contains(program.bodies[one].facts.path)
+            })
+        };
+        if call.dynamic && behind_trait() {
             return Some(format!(
-                "{name} is a trait's function, and one type's runs it"
+                "{} is a trait's function, and one type's runs it",
+                name()
             ));
         }
         let code = &program.bodies[body];
@@ -309,7 +311,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 Value::Fixed(_) | Value::Untold => call.run.contains(&at),
             });
         if given {
-            return Some(format!("{name} is handed a function that runs it"));
+            return Some(format!("{} is handed a function that runs it", name()));
         }
         let given = |of: &&&str| {
             self.types.contains(**of)
@@ -318,8 +320,12 @@ impl<'p, 'f> Order<'p, 'f> {
         };
         let of = call.types.iter().find(given)?;
         Some(match *of {
-            "" => format!("{name} may run a trait's function that runs it"),
-            of => format!("{name} may run a function of {} that runs it", short(of)),
+            "" => format!("{} may run a trait's function that runs it", name()),
+            of => format!(
+                "{} may run a function of {} that runs it",
+                name(),
+                short(of)
+            ),
         })
     }
 
@@ -335,7 +341,7 @@ impl<'p, 'f> Order<'p, 'f> {
                     .program
                     .bodies_of(path)
                     .iter()
-                    .any(|one| self.may.contains(one))
+                    .any(|one| self.may[*one])
         };
         Some(match *runs.iter().find(may)? {
             "" => "a value ends, and what it holds may run it".to_owned(),
