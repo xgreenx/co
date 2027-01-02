@@ -46,9 +46,10 @@ impl WaitsFor {
     pub(crate) fn of(wait: Option<Wait>, stage: Option<Stage>) -> WaitsFor {
         match (wait, stage) {
             (Some(wait @ Wait::For(_)), _)
-            | (Some(wait @ Wait::State(_)), None | Some(Stage::Stopped)) => {
-                WaitsFor::Plan(wait)
-            }
+            | (
+                Some(wait @ (Wait::State(_) | Wait::Word { .. })),
+                None | Some(Stage::Stopped),
+            ) => WaitsFor::Plan(wait),
             (_, Some(Stage::Waiting | Stage::NotStarted | Stage::Working)) => {
                 WaitsFor::Work
             }
@@ -69,6 +70,7 @@ impl fmt::Display for WaitsFor {
                 let names: Vec<String> = needed.iter().map(ToString::to_string).collect();
                 return f.write_str(&names.join(" and "));
             }
+            WaitsFor::Plan(Wait::Word { .. }) => "the word on its order",
             WaitsFor::Asking => "its member's question to the owner",
             WaitsFor::Plan(Wait::State(_)) | WaitsFor::Work => "other work",
             WaitsFor::Review => "its review",

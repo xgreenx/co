@@ -34,8 +34,6 @@ use crate::kept::{
 const DATA: [&str; 10] = [
     "b64", "csv", "hex", "html", "json", "lock", "md", "snap", "svg", "txt",
 ];
-/// The most bytes of the line of code that names a piece: the whole head of most functions, and of each test its full name.
-const NAME: usize = 200;
 /// The bytes at most that the name of a piece takes beside the line of code in it: its place, its size and the marks.
 const NAMED: usize = 50;
 /// The bytes at most of the numbers of a place in a command, with the signs around them.
@@ -154,12 +152,10 @@ impl Piece {
             (None, Some(function)) => ("in ", function),
             (None, None) => ("", loose),
         };
-        let name = &name[..name.floor_char_boundary(NAME)];
-        let name = name.trim_end_matches([' ', '{']).replace('`', "'");
         Piece {
             chunk: number,
             place: start..start + stand,
-            name: format!("{holds}{name}"),
+            name: format!("{holds}{}", Item::name(name)),
             kind: Kind::of(path, cut.is_new),
             size: size.sum(),
             gone: first..last + usize::from(stand < own.len()),
@@ -190,7 +186,7 @@ impl Piece {
             1 => format!("line {}", self.place.start),
             _ => format!("lines {}-{}", self.place.start, self.place.end - 1),
         };
-        format!("- `{}` {places}, {} bytes\n", self.name, self.size)
+        Item::line(&self.name, &places, self.size)
     }
 }
 
@@ -487,8 +483,6 @@ pub(crate) struct Left<'d> {
     files: Vec<InPieces<'d>>,
     /// What is told of each of them.
     told: Vec<Vec<String>>,
-    /// What is told of those whose names have no room.
-    more: String,
 }
 
 impl<'d> Left<'d> {
@@ -500,14 +494,14 @@ impl<'d> Left<'d> {
     }
 
     /// The `files` of a change, whose code is in `texts`, with as much of it as `most` bytes take together with the names of
-    /// what left. Nothing leaves that the reader has by what is `held`.
+    /// what left; none where not even a line for each file has room. Nothing leaves that the reader has by what is `held`.
     pub(crate) fn of(
         files: Vec<OfFile<'d>>,
         texts: &BTreeMap<String, String>,
         prints: Prints<'_>,
         held: Option<&Held>,
         most: usize,
-    ) -> Left<'d> {
+    ) -> Option<Left<'d>> {
         let files = files.into_iter().map(|file| {
             let text = texts.get(file.path).map(String::as_str);
             InPieces::of(file, text, prints.git, held)
@@ -515,7 +509,6 @@ impl<'d> Left<'d> {
         let mut left = Left {
             files: files.collect(),
             told: Vec::new(),
-            more: String::new(),
         };
         loop {
             let told = left.files.iter().map(|file| file.told(prints, true));
@@ -527,8 +520,7 @@ impl<'d> Left<'d> {
                     || left.files_leave(kind, prints, over)
             };
             if over == 0 || !kinds.any(&mut leaves) {
-                left.shortens(over, prints);
-                return left;
+                return (left.shortens(over) == 0).then_some(left);
             }
         }
     }
@@ -591,43 +583,24 @@ impl<'d> Left<'d> {
         leaves
     }
 
-    /// Takes `over` bytes off the list, one kind after the other in the order in which they leave, the smallest files first: of each
-    /// kind the names of the pieces, then whole files, which are counted with the command that lists them.
-    fn shortens(&mut self, mut over: usize, prints: Prints<'_>) {
+    /// Takes `over` bytes off the list by the names of pieces, those of the kind first that leaves first, and of the smallest files.
+    /// What a review then lacks for a line of each file is left over, and the files are too many for one.
+    fn shortens(&mut self, mut over: usize) -> usize {
         let mut order: Vec<usize> = (0..self.files.len()).collect();
         order.sort_by_key(|at| {
             let file = &self.files[*at];
             (file.kind(), file.size_left())
         });
-        for kind in order
-            .chunk_by(|one, next| self.files[*one].kind() == self.files[*next].kind())
-        {
-            for (keeps, at) in [1, 0]
-                .into_iter()
-                .flat_map(|keeps| kind.iter().map(move |at| (keeps, at)))
-            {
-                let told = &mut self.told[*at];
-                if over > 0 && told.len() > keeps {
-                    let goes = told.drain(keeps..).map(|line| line.len());
-                    over = over.saturating_sub(goes.sum());
-                }
+        for at in order {
+            let told = &mut self.told[at];
+            if over > 0 && told.len() > 1 {
+                let goes = told.drain(1..).map(|line| line.len());
+                over = over.saturating_sub(goes.sum());
             }
         }
-        let files = self.files.iter().zip(&self.told);
-        let more = files.filter(|(file, told)| told.is_empty() && file.size_left() > 0);
-        let more = more.count();
-        if more > 0 {
-            let Prints { git, head, from } = prints;
-            let lists = from.map(|from| {
-                format!(
-                    ": `{git} diff --stat {from} {}` lists them, and with `-- <path>` in place of `--stat` it prints one",
-                    head.commit
-                )
-            });
-            self.more = format!(
-                "\n{more} files more, which have no room here by name{}\n",
-                lists.unwrap_or_default()
-            );
+        match self.told.iter().all(Vec::is_empty) {
+            true => 0,
+            false => over,
         }
     }
 
@@ -658,7 +631,6 @@ impl<'d> Left<'d> {
             told.push(self.above_briefs(prints));
             told.extend(briefs);
         }
-        told.extend((!self.more.is_empty()).then(|| self.more.clone()));
         told
     }
 

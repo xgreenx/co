@@ -387,3 +387,72 @@ fn a_difference_is_named_by_each_row_that_it_stands_on() {
         "{printed}"
     );
 }
+
+impl Worded {
+    /// `co plan` with each `from` of the plan as `to`, and `--otherwise <says>`, by the team lead.
+    fn rewrites(&self, [from, to]: [&str; 2], says: &str) -> Result<String, String> {
+        let plan = self.0.plan();
+        let body = self.0.saved("body.md", &plan.replace(from, to));
+        let base = self.0.saved("base.md", &plan);
+        let line = [
+            "plan",
+            self.0.task(),
+            "plan.md",
+            "--body-file",
+            &body,
+            "--base-file",
+            &base,
+            "--otherwise",
+            says,
+        ];
+        self.0
+            .runs("team-lead", &line)
+            .map_err(|why| why.to_string())
+    }
+}
+
+/// Breaks: put a difference that stands on one row on each row of the same write, so that one dropped comes back; or take one that
+/// stands on none of them for said.
+#[test]
+fn a_write_of_several_rows_leaves_a_difference_on_its_own() {
+    let desk = Worded::new();
+    let differs = [
+        "--asked",
+        "Talk=Talk to me.",
+        "--no-wish",
+        "2-3",
+        "--otherwise",
+        "Talk: it writes; why: nobody hears",
+    ];
+    desk.adds(SAID, "Talk", &differs).expect("it is recorded");
+    for row in ["Door", "Gate"] {
+        desk.opens(row, &["--otherwise", "d1"])
+            .expect("it is named");
+    }
+    let drops = |row: &str| {
+        let row = format!("{}/{row}", desk.0.task());
+        desk.decides(
+            "team-lead",
+            &["word", "P-0001", "--row", &row, "--drop", "d1"],
+        )
+    };
+    drops("Door").expect("it stands there");
+
+    desk.rewrites(["opens a door", "shuts a door"], "d1")
+        .expect("it stands on one of both");
+    let refused = drops("Door").expect_err("it came back");
+    assert!(refused.contains("stands on none of the rows"), "{refused}");
+    drops("Gate").expect("it stays there");
+
+    let before = desk.0.plan();
+    let refused = desk
+        .rewrites(["shuts a door", "paints a door"], "d1")
+        .expect_err("it stands on none");
+    assert!(
+        refused.contains("stands on none of these 2 rows"),
+        "{refused}"
+    );
+    assert_eq!(desk.0.plan(), before);
+    desk.rewrites(["shuts a door", "paints a door"], "nothing")
+        .expect("no row holds it");
+}

@@ -45,6 +45,7 @@ use co_ledger::{
         KeptLedger,
         Ledger,
         Message,
+        Place as SentencePlace,
         RowName,
         Saying,
     },
@@ -387,6 +388,29 @@ pub struct Settled {
     pub text: Option<Line>,
     /// The decision that replaced it.
     pub replaced_by: Option<DecisionId>,
+    /// The sentences of the owner's that get no work of their own, for the page to fold: each that the line holds, and each that
+    /// asks for nothing. Those that the page may not show are left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub without_work: Vec<WithoutWork>,
+}
+
+/// A sentence of the owner's that gets no work of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WithoutWork {
+    /// The sentence.
+    pub text: Line,
+    /// Why it gets none.
+    pub why: NoWork,
+}
+
+/// Why a sentence gets no work of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoWork {
+    /// The decision's line holds it.
+    Settled,
+    /// It asks for nothing.
+    NoWish,
 }
 
 /// A member that got a word.
@@ -552,7 +576,7 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
         let lead = lead.map(str::to_owned);
         let goes_to = goes.map(|goes| self.reads(goes, &judge));
         let part = Place::part(all, before.as_ref(), TalkRoute::MOST, |place, piece| {
-            self.entry(place.clone(), &piece, lead.as_deref(), &judge)
+            self.entry(place.clone(), &piece, lead.as_deref(), (&judge, &ledger))
         })?;
         Ok(Talk { part, goes_to })
     }
@@ -675,7 +699,7 @@ impl<S> TaskTalk<S> {
         place: Place,
         piece: &Piece<'_>,
         lead: Option<&str>,
-        judge: &Judge<'_>,
+        (judge, ledger): (&Judge<'_>, &Ledger),
     ) -> Result<Option<Entry>, Refusal> {
         let (at, what) = match piece {
             Piece::Word {
@@ -683,7 +707,7 @@ impl<S> TaskTalk<S> {
                 recorded,
             } => {
                 let (Some(text), Some(settled)) =
-                    (judge.word(said), judge.settled(recorded))
+                    (judge.word(said), judge.settled(recorded, ledger))
                 else {
                     return Ok(None);
                 };
@@ -705,13 +729,13 @@ impl<S> TaskTalk<S> {
                 (Some(said.at), Some(what))
             }
             Piece::Saying { saying, recorded } => {
-                (saying.said.moment(), judge.saying(saying, recorded))
+                (saying.said.moment(), judge.saying(saying, recorded, ledger))
             }
             Piece::Message { message, recorded } => {
-                (Some(message.at), judge.message(message, recorded))
+                (Some(message.at), judge.message(message, recorded, ledger))
             }
             Piece::Decided { first, recorded } => {
-                (first.said.moment(), judge.decided(first, recorded))
+                (first.said.moment(), judge.decided(first, recorded, ledger))
             }
             Piece::Answer { message, .. } => (Some(message.at), judge.mail(piece)),
             Piece::Note { .. }
@@ -843,18 +867,28 @@ impl Judge<'_> {
         )
     }
 
-    fn saying(&self, saying: &Saying, recorded: &[Recorded<'_>]) -> Option<What> {
+    fn saying(
+        &self,
+        saying: &Saying,
+        recorded: &[Recorded<'_>],
+        ledger: &Ledger,
+    ) -> Option<What> {
         Some(What::Said {
             message: None,
             // Judged with its line, whose head says where it was said and to whom.
             text: self.passage(&saying.words, &[&saying.line], self.repos)?,
-            settled: self.settled(recorded)?,
+            settled: self.settled(recorded, ledger)?,
         })
     }
 
     /// `message` whole: the owner reads all that they said.
-    fn message(&self, message: &Message, recorded: &[Recorded<'_>]) -> Option<What> {
-        let settled = self.settled(recorded)?;
+    fn message(
+        &self,
+        message: &Message,
+        recorded: &[Recorded<'_>],
+        ledger: &Ledger,
+    ) -> Option<What> {
+        let settled = self.settled(recorded, ledger)?;
         if settled.is_empty() {
             return None;
         }
@@ -867,8 +901,13 @@ impl Judge<'_> {
 
     /// The words of `first`, on which every decision of `recorded` stands. Without one that the page may show, they
     /// would stand as words that settled nothing.
-    fn decided(&self, first: &Decision, recorded: &[Recorded<'_>]) -> Option<What> {
-        let settled = self.settled(recorded)?;
+    fn decided(
+        &self,
+        first: &Decision,
+        recorded: &[Recorded<'_>],
+        ledger: &Ledger,
+    ) -> Option<What> {
+        let settled = self.settled(recorded, ledger)?;
         if settled.is_empty() {
             return None;
         }
@@ -975,7 +1014,11 @@ impl Judge<'_> {
 
     /// Those of `recorded` that the page may show, less each whose replacement it may not: it would stand as one that
     /// holds. None where the page may not show one of them, whose words these are.
-    fn settled(&self, recorded: &[Recorded<'_>]) -> Option<Vec<Settled>> {
+    fn settled(
+        &self,
+        recorded: &[Recorded<'_>],
+        ledger: &Ledger,
+    ) -> Option<Vec<Settled>> {
         let mut settled = Vec::new();
         for &(decision, by) in recorded {
             let repos = self.reader.repos_of(decision, self.places)?;
@@ -984,10 +1027,29 @@ impl Judge<'_> {
                     id: decision.id,
                     text: self.reader.line(&decision.settles, &repos),
                     replaced_by: by.map(|by| by.id),
+                    without_work: self.without_work(ledger.placed(decision.id), &repos),
                 });
             }
         }
         Some(settled)
+    }
+
+    /// Those of `placed`, sentences of a decision in `repos`, that get no work.
+    fn without_work(
+        &self,
+        placed: Vec<(&str, SentencePlace)>,
+        repos: &[Repo],
+    ) -> Vec<WithoutWork> {
+        let placed = placed.into_iter().filter_map(|(sentence, place)| {
+            let why = match place {
+                SentencePlace::Settled => NoWork::Settled,
+                SentencePlace::NoWish => NoWork::NoWish,
+                SentencePlace::NotBuilt(_) | SentencePlace::Follows => return None,
+            };
+            let text = self.reader.line(sentence, repos)?;
+            Some(WithoutWork { text, why })
+        });
+        placed.collect()
     }
 
     /// How far a word is with `reader`, the member with session `session`, which it reached at `came` and who read it at

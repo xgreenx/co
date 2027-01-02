@@ -42,6 +42,7 @@ use co_facts::flow::{
 use co_fixtures::github::Repo as _;
 use co_intents::{
     Check,
+    Groups,
     WORDS,
 };
 use co_watch::{
@@ -523,6 +524,44 @@ fn a_check_that_does_not_run_says_why() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read the groups of another repository, or none; or pass over a list that does not read.
+#[test]
+fn a_check_says_the_groups_of_its_repository() -> Outcome {
+    let (world, _) = World::station()?;
+    let world = world.beside_a_company()?;
+    let named = YES.replace("call of warm", "warming");
+    let lists = world.folder.path().join("company/build/intents/acme");
+    fs::create_dir_all(lists.join("station"))?;
+    fs::create_dir_all(lists.join("other"))?;
+    let list = lists.join("station/groups.txt");
+    fs::write(lists.join("other/groups.txt"), "warming\n")?;
+    let none = world.check(&named, &[])?;
+    assert_eq!(none.code, Some(2), "{none}");
+    fs::write(&list, "group warming\ncall of warm or call of wram\n")?;
+    let gone = world.check(&named, &[])?;
+    assert_eq!(gone.code, Some(3), "{gone}");
+    assert!(
+        gone.stdout
+            .contains("gone from the group `warming`, line 2 of the list"),
+        "{gone}"
+    );
+    fs::write(&list, "group warming\ncall of warm\n")?;
+    for args in [&[][..], &["--at", &world.head]] {
+        let yes = world.check(&named, args)?;
+        assert_eq!(yes.code, Some(0), "{yes}");
+    }
+    fs::write(&list, "warming\n")?;
+    let misread = world.check(YES, &[])?;
+    assert_eq!(misread.code, Some(2), "{misread}");
+    assert!(
+        misread
+            .stderr
+            .contains("intents/acme/station/groups.txt: line 1, column 1"),
+        "{misread}"
+    );
+    Ok(())
+}
+
 /// Breaks: build a stranger's commit, or take the facts of an older one for it; or say nothing of what to do next.
 #[test]
 fn a_stranger_s_commit_is_not_built() -> Outcome {
@@ -716,9 +755,13 @@ fn the_words_hold_an_example_of_each_question() -> Outcome {
     let examples = WORDS.split("```text\n").skip(1);
     let examples: Vec<&str> =
         examples.filter_map(|one| one.split("```").next()).collect();
-    assert_eq!(examples.len(), 6);
+    assert_eq!(examples.len(), 7);
     for one in examples {
-        assert_eq!(Check::read(one)?.len(), 1, "{one}");
+        if one.starts_with("group") {
+            Groups::read(one)?;
+        } else {
+            assert_eq!(Check::read(one)?.len(), 1, "{one}");
+        }
     }
     Ok(())
 }

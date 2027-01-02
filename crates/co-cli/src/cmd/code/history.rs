@@ -38,16 +38,6 @@ use super::{
     },
 };
 
-/// The most commits that one answer tells of.
-const COMMITS: usize = 20;
-/// The most items of one name whose history is told.
-const ITEMS: usize = 3;
-/// The most lines of a commit's message.
-const MESSAGE: usize = 12;
-/// The most lines that a commit changed there: fewer where all of these have no room.
-const CHANGED: [usize; 3] = [30, 6, 0];
-/// How many commits more git is asked for at first: it counts the merges that changed nothing by themselves.
-const BESIDE: usize = 60;
 /// The lines of a message that say who sent it, and nothing of the change.
 const SENT_BY: [&str; 3] = ["Signed-off-by:", "Co-authored-by:", "Assisted-by:"];
 
@@ -144,8 +134,8 @@ struct Log<'l> {
 impl Log<'_> {
     /// Where the switches of `log` begin among the words, before a commit and paths.
     const SWITCHES: usize = 3;
-    /// As many commits as git counts.
-    const ALL: usize = i32::MAX as usize;
+    /// Those by which it tells the lines that a commit changed.
+    const PATCH: [&str; 2] = ["-p", "-U0"];
 
     /// What git answers to `asked`.
     fn reads(&self, asked: &[&str]) -> Result<Vec<Commit>, Refusal> {
@@ -161,72 +151,55 @@ impl Log<'_> {
         })
     }
 
-    /// The first `most` commits, asked for with these `switches` too.
-    fn first(&self, switches: &[&str], most: usize) -> Result<Vec<Commit>, Refusal> {
+    /// All commits, asked for with these `switches` too.
+    fn all(&self, switches: &[&str]) -> Result<Vec<Commit>, Refusal> {
         let (log, rest) = self.asked.split_at(Self::SWITCHES);
-        let most = most.to_string();
-        self.reads(&[log, &["-n", &most], switches, rest].concat())
+        self.reads(&[log, switches, rest].concat())
     }
 
-    /// The first `needs` commits or more, all where there are fewer, and of the merges those that differ from what git makes of
-    /// their sides: they brought something by themselves, or threw away what a side brought.
-    fn with_merges(&self, needs: usize) -> Result<Vec<Commit>, Refusal> {
+    /// All commits, and of the merges those that differ from what git makes of their sides: they brought something by themselves,
+    /// or threw away what a side brought.
+    fn with_merges(&self) -> Result<Vec<Commit>, Refusal> {
         if self.holds.is_none() {
-            return self.merged(self.followed(needs)?);
+            return self.merged(self.followed()?);
         }
-        let first = needs.saturating_add(BESIDE);
-        let (mut commits, is_whole) = self.sides(first, needs)?;
-        if !is_whole {
-            (commits, _) = self.sides(Self::ALL, needs)?;
-        }
-        self.merged(commits)
-    }
-
-    /// Of the first `most` commits, each merge among them that differs from one of its sides, those up to the last one of `needs`
-    /// that are no merge; and whether more of them would tell nothing new.
-    fn sides(&self, most: usize, needs: usize) -> Result<(Vec<Commit>, bool), Refusal> {
-        let mut commits = self.first(&["-m"], most)?;
+        // By the same walk git would tell all that each merge took from each of its sides.
+        let mut commits = self.all(&["-m"])?;
         let mut told = BTreeSet::new();
         // Git tells a merge once for each side.
         commits.retain(|one| told.insert(one.id.clone()));
-        let is_all = commits.len() < most;
-        let mut own = commits
-            .iter()
-            .enumerate()
-            .filter(|(_, one)| !one.is_merge());
-        // Each of these is told, whatever the merges between them are.
-        let last = needs.checked_sub(1).and_then(|nth| own.nth(nth));
-        let last = last.map(|(at, _)| at);
-        if let Some(last) = last {
-            commits.truncate(last + 1);
-        }
-        Ok((commits, is_all || last.is_some()))
+        self.merged(Log::ordered(commits, self.all(&Log::PATCH)?))
     }
 
-    /// The first `needs` commits that changed a file under its names, and each merge between them that differs there from one of
-    /// its sides. At a merge that is compared with a side git would follow another file, one that is like this and older.
-    fn followed(&self, needs: usize) -> Result<Vec<Commit>, Refusal> {
-        let mut own = self.first(&[], needs)?;
-        let is_all = own.len() < needs;
+    /// The merges of `all`, and between them, as they stand there, the commits of `own`, which tell what they changed.
+    fn ordered(all: Vec<Commit>, own: Vec<Commit>) -> Vec<Commit> {
+        let order: Vec<Sha> = own.iter().map(|one| one.id.clone()).collect();
+        let mut own: BTreeMap<Sha, Commit> =
+            own.into_iter().map(|one| (one.id.clone(), one)).collect();
+        let mut ordered = Vec::new();
+        for one in all {
+            if one.is_merge() {
+                ordered.push(one);
+            } else if let Some(one) = own.remove(&one.id) {
+                ordered.push(one);
+            }
+        }
+        ordered.extend(order.iter().filter_map(|id| own.remove(id)));
+        ordered
+    }
+
+    /// The commits that changed a file under its names, and each merge between them that differs there from one of its sides. At a
+    /// merge that is compared with a side git would follow another file, one that is like this and older.
+    fn followed(&self) -> Result<Vec<Commit>, Refusal> {
+        let own = self.all(&[])?;
         let form = self.form.switch();
         let mut asked = Log::begins(&form);
         asked.extend(["--full-history", self.at.as_str(), "--"]);
         asked.extend(self.paths());
         let files = Log::files(&own);
         asked.extend(files.iter().map(String::as_str));
-        let mut ordered = Vec::new();
-        for one in self.reads(&asked)? {
-            if own.is_empty() && !is_all {
-                break;
-            }
-            if one.is_merge() {
-                ordered.push(one);
-            } else if let Some(at) = own.iter().position(|own| own.id == one.id) {
-                ordered.push(own.remove(at));
-            }
-        }
-        ordered.extend(own);
-        Ok(ordered)
+        let all = self.reads(&asked)?;
+        Ok(Log::ordered(all, own))
     }
 
     /// The paths that it asks for.
@@ -321,28 +294,44 @@ struct Change {
 #[derive(Default)]
 pub(crate) struct Histories {
     pub(crate) text: String,
+    /// The same with the first line of each commit alone.
+    pub(crate) essential: String,
     /// Whether one of them has a commit.
     pub(crate) is_found: bool,
 }
 
+impl Histories {
+    /// What says the same in both forms.
+    fn of(text: String) -> Histories {
+        Histories {
+            essential: text.clone(),
+            text,
+            is_found: false,
+        }
+    }
+
+    /// Adds what stands behind these.
+    fn add(&mut self, other: Histories) {
+        self.text += &other.text;
+        self.essential += &other.essential;
+        self.is_found |= other.is_found;
+    }
+}
+
 impl Indexed {
-    /// The history of all that `asked` names for it, up to the commit that is read, within `room` bytes. A question that git does
-    /// not answer says so, and the others have their answers.
-    pub(crate) fn histories(
-        &self,
-        asked: &CodeArgs,
-        room: usize,
-    ) -> Result<Histories, Refusal> {
+    /// The history of all that `asked` names for it, up to the commit that is read. A question that git does not answer says so,
+    /// and the others have their answers.
+    pub(crate) fn histories(&self, asked: &CodeArgs) -> Result<Histories, Refusal> {
         let Tree::Commit(at) = &self.tree else {
             return Err(Refusal::new(
                 "co code: a history is of commits, and not of a folder".to_owned(),
             ));
         };
         let runner = SteadyGit::default();
-        let mut source = self.source(&runner)?;
+        let mut source = self.source(&runner)?.of_history();
         let within = source.within(&asked.places, &here()?)?;
         let mut told = Histories::default();
-        for (nth, what) in asked.history.iter().enumerate() {
+        for what in &asked.history {
             let question = Question {
                 what,
                 at,
@@ -350,39 +339,26 @@ impl Indexed {
                 is_text: asked.text,
                 skip: asked.skip,
             };
-            // What one leaves goes to the next.
-            let left = room.saturating_sub(told.text.len());
-            let share = left / (asked.history.len() - nth);
-            let mut answer = self.history(&mut source, &question, share);
+            let mut answer = self.history(&mut source, &question);
             // Past the newest ones it may have no others, and it was found.
             if asked.skip == 0
                 && let Some(bare) = Choice::between_marks(what)
                 && answer.as_ref().is_ok_and(|one| !one.is_found)
             {
-                writeln!(
-                    told.text,
-                    "\nNo commit changed `{what}`: it is looked for without the marks around it."
-                )
-                .ok();
+                told.add(Histories::of(format!(
+                    "\nNo commit changed `{what}`: it is looked for without the marks around it.\n"
+                )));
                 let question = Question {
                     what: &bare,
                     ..question
                 };
-                answer = self.history(&mut source, &question, share);
+                answer = self.history(&mut source, &question);
             }
-            match answer {
-                Ok(one) => {
-                    told.text += &one.text;
-                    told.is_found |= one.is_found;
-                }
-                Err(error) => {
-                    writeln!(
-                        told.text,
-                        "\n## History of `{what}`\nIt is not told: {error}"
-                    )
-                    .ok();
-                }
-            }
+            told.add(answer.unwrap_or_else(|error| {
+                Histories::of(format!(
+                    "\n## History of `{what}`\nIt is not told: {error}\n"
+                ))
+            }));
         }
         Ok(told)
     }
@@ -391,7 +367,6 @@ impl Indexed {
         &self,
         source: &mut Source<'_>,
         question: &Question<'_>,
-        room: usize,
     ) -> Result<Histories, Refusal> {
         let what = question.what;
         let subjects = match question.is_text {
@@ -406,30 +381,17 @@ impl Indexed {
             );
         if is_name && source.has_folder(what) {
             let below = self.command(&["--history", &format!("{what}/")]);
-            writeln!(
-                told.text,
-                "\n`{what}` is a folder too: `{below}` tells its history."
-            )
-            .ok();
+            told.add(Histories::of(format!(
+                "\n`{what}` is a folder too: `{below}` tells its history.\n"
+            )));
         }
-        if subjects.is_empty() {
-            writeln!(
-                told.text,
-                "\n## History of `{what}`\nMore than {ITEMS} have that name: ask for one by more of it, or by its file and line."
-            )
-            .ok();
-        }
-        for (nth, subject) in subjects.iter().enumerate() {
-            let left = room.saturating_sub(told.text.len());
-            let share = left / (subjects.len() - nth);
-            let one = self.commits(source, (question, subject), share)?;
-            told.text += &one.text;
-            told.is_found |= one.is_found;
+        for subject in &subjects {
+            told.add(self.commits(source, (question, subject))?);
         }
         Ok(told)
     }
 
-    /// What the word means: a file, an item, a folder, else a text; none where it means too many.
+    /// What the word means: files, items, a folder, else a text.
     fn subjects(
         &self,
         source: &mut Source<'_>,
@@ -453,7 +415,6 @@ impl Indexed {
         };
         match self.meant(word, question.within) {
             Meant::One(one, _) => return Ok(vec![item(&one)]),
-            Meant::Several(all) if all.len() > ITEMS => return Ok(Vec::new()),
             Meant::Several(all) => return Ok(all.iter().map(item).collect()),
             Meant::Parts(all) if all.len() > ITEMS => return Ok(Vec::new()),
             Meant::Parts(all) => {
@@ -463,7 +424,6 @@ impl Indexed {
                 return Ok(lines.collect());
             }
             Meant::File(file, _) => return Ok(vec![Subject::File(file)]),
-            Meant::Files(files) if files.len() > ITEMS => return Ok(Vec::new()),
             Meant::Files(files) => {
                 return Ok(files.into_iter().map(Subject::File).collect());
             }
@@ -511,12 +471,11 @@ impl Indexed {
         Ok(None)
     }
 
-    /// The commits that changed `subject`, the newest first, as many as have room.
+    /// The commits that changed `subject`, the newest first.
     fn commits(
         &self,
         source: &Source<'_>,
         (question, subject): (&Question<'_>, &Subject),
-        room: usize,
     ) -> Result<Histories, Refusal> {
         let Question {
             what,
@@ -564,19 +523,11 @@ impl Indexed {
             Subject::Text => {
                 searched = format!("-S{what}");
                 // By itself git passes over a side whose change a merge threw away.
-                asked.extend([
-                    "-p",
-                    "-U0",
-                    "--full-history",
-                    &searched,
-                    at.as_str(),
-                    "--",
-                ]);
+                asked.extend(["--full-history", &searched, at.as_str(), "--"]);
                 let places = within.iter().flat_map(|within| &within.paths);
                 asked.extend(places.map(String::as_str));
             }
         }
-        let needs = skip.saturating_add(COMMITS + 1);
         let log = Log {
             source,
             form: &form,
@@ -587,12 +538,15 @@ impl Indexed {
         let mut lacks = "";
         let commits = match subject {
             // Of lines git names a merge alone, and not what it changed there.
-            Subject::Lines(..) | Subject::Folder(_) => log.first(&[], needs)?,
+            Subject::Lines(..) | Subject::Folder(_) => log.all(&[])?,
             Subject::File(_) | Subject::Gone(_) | Subject::Text => {
-                log.with_merges(needs).or_else(|error| {
+                log.with_merges().or_else(|error| {
                     tracing::warn!(%error, "co code: what merges changed is not told");
                     lacks = " What a merge changed by itself was not found in time.";
-                    log.first(&[], needs)
+                    match log.holds {
+                        Some(_) => log.all(&Log::PATCH),
+                        None => log.all(&[]),
+                    }
                 })?
             }
         };
@@ -607,51 +561,20 @@ impl Indexed {
             };
             let none = if *skip == 0 { "None." } else { "No others." };
             writeln!(text, "{none}{reads}{lacks}{}", self.begins_late(source)?).ok();
-            return Ok(Histories {
-                text,
-                is_found: false,
-            });
+            return Ok(Histories::of(text));
         }
-        let next = |nth: usize, commit: &Commit| {
-            format!(
-                "Older ones: `{}` goes on with {}.{lacks}\n",
-                self.goes_on(question, skip + nth),
-                commit.id.short_sha()
-            )
-        };
-        let longest = commits
-            .iter()
-            .enumerate()
-            .map(|(nth, commit)| next(nth, commit).len());
-        let longest = longest.max().unwrap_or_default();
-        let mut left = room.saturating_sub(text.len() + longest);
         let git = self.git();
-        for (nth, commit) in commits.iter().enumerate() {
-            let told = |most: &[usize]| {
-                let mut forms = most.iter().map(|most| commit.told(*most, &git));
-                forms.find(|one| one.len() <= left)
-            };
-            // The newest one is told wherever it is asked for, by its message at least.
-            let one = match nth {
-                COMMITS.. => None,
-                0 => Some(told(&CHANGED).unwrap_or_else(|| commit.told(0, &git))),
-                _ => told(&CHANGED[..2]),
-            };
-            let Some(one) = one else {
-                text += &next(nth, commit);
-                return Ok(Histories {
-                    text,
-                    is_found: true,
-                });
-            };
-            left = left.saturating_sub(one.len());
-            text += &one;
+        let mut told = Histories::of(text);
+        told.is_found = true;
+        for commit in &commits {
+            told.text += &commit.told(&git);
+            told.essential += &commit.first();
         }
-        writeln!(text, "These are all.{lacks}{}", self.begins_late(source)?).ok();
-        Ok(Histories {
-            text,
-            is_found: true,
-        })
+        writeln!(told.essential, "`{git} show <commit>` prints one.").ok();
+        let ends = format!("These are all.{lacks}{}\n", self.begins_late(source)?);
+        told.text += &ends;
+        told.essential += &ends;
+        Ok(told)
     }
 
     /// What is said where the clone holds the newer part of the history alone.
@@ -674,25 +597,6 @@ impl Indexed {
             true => format!("git -C {}", super::quoted(&self.clone.to_string_lossy())),
             false => "git".to_owned(),
         }
-    }
-
-    /// The command that asks the same and passes over `skip` commits. It names the same commit: in an older one the file may
-    /// have another name, and the lines another place.
-    fn goes_on(&self, question: &Question<'_>, skip: usize) -> String {
-        let at = question.at;
-        let at = match self.is_named {
-            true => format!("{}@{at}", self.repo),
-            false => at.short_sha().to_string(),
-        };
-        let mut command = format!("{} --at {at} --skip {skip}", self.program());
-        if question.is_text {
-            command += " --text";
-        }
-        for place in question.within.iter().flat_map(|within| within.typed()) {
-            write!(command, " --in {}", super::quoted(place)).ok();
-        }
-        write!(command, " --history {}", super::quoted(question.what)).ok();
-        command
     }
 }
 
@@ -724,24 +628,25 @@ impl Commit {
         })
     }
 
-    /// Its lines in an answer, with `most` at most of those that it changed; `git` prints the others.
-    fn told(&self, most: usize, git: &str) -> String {
+    /// Its first line in an answer.
+    fn first(&self) -> String {
+        let first = self.message.lines().find(Commit::is_said);
         let id = self.id.short_sha();
-        let is_said = |line: &&str| !SENT_BY.iter().any(|sent| line.starts_with(sent));
-        let mut message = self.message.lines().filter(is_said);
-        let first = message.next().unwrap_or_default().within_line();
-        let mut told = format!("- {id} {}: {first}\n", self.date);
-        let message: Vec<&str> = message.filter(|line| !line.trim().is_empty()).collect();
-        for line in message.iter().take(MESSAGE) {
-            writeln!(told, "    {}", line.within_line()).ok();
-        }
-        let more = message.len().saturating_sub(MESSAGE);
-        if more > 0 {
-            writeln!(
-                told,
-                "    [… {more} more lines of its message: `{git} show -s {id}`]"
-            )
-            .ok();
+        format!("- {id} {}: {}\n", self.date, first.unwrap_or_default())
+    }
+
+    /// Whether a line of a message says something of the change.
+    fn is_said(line: &&str) -> bool {
+        !SENT_BY.iter().any(|sent| line.starts_with(sent))
+    }
+
+    /// Its lines in an answer, with those that it changed; `git` shows a merge.
+    fn told(&self, git: &str) -> String {
+        let id = self.id.short_sha();
+        let mut told = self.first();
+        let message = self.message.lines().filter(Commit::is_said).skip(1);
+        for line in message.filter(|line| !line.trim().is_empty()) {
+            writeln!(told, "    {line}").ok();
         }
         if self.is_merge() && self.changes.is_empty() {
             writeln!(
@@ -750,27 +655,13 @@ impl Commit {
             )
             .ok();
         }
-        let count: usize = self.changes.iter().map(|change| change.lines.len()).sum();
-        let mut left = most;
         for Change { file, lines } in &self.changes {
-            if left == 0 {
-                break;
-            }
             if !file.is_empty() {
                 writeln!(told, "  {}:", file.escape_debug()).ok();
             }
-            for line in lines.iter().take(left) {
-                writeln!(told, "    {}", line.within_line()).ok();
+            for line in lines {
+                writeln!(told, "    {line}").ok();
             }
-            left = left.saturating_sub(lines.len());
-        }
-        let more = count.saturating_sub(most);
-        if more > 0 {
-            writeln!(
-                told,
-                "    [… {more} more lines of what it changed there: `{git} show {id}`]"
-            )
-            .ok();
         }
         told
     }

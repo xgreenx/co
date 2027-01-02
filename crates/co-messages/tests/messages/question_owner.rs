@@ -2518,6 +2518,17 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
         DEVELOPER,
         &vec![task.clone()],
     )?;
+    let elsewhere = Desk::ask::<RaisedRoute, _>(
+        office.kitchen.questioning.clone(),
+        DEVELOPER,
+        &Vec::new(),
+    )?;
+    let states = elsewhere.differences().ok_or("how each stands")?;
+    assert_eq!(
+        states.of("P-0001/d1".parse()?),
+        DifferenceState::Agreed,
+        "whatever task it was asked under"
+    );
     let what = |id: QuestionId| {
         let asked = raised.asked(task.as_str());
         let mut asked = asked.filter(move |one| one.id.question() == Some(id));
