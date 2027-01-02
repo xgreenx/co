@@ -35,6 +35,7 @@ use co_core::{
     StaffLimits,
     TaskId,
 };
+use co_ledger::decisions::OrderWords;
 use co_messages::{
     members::KeptStaff,
     messages::{
@@ -215,6 +216,9 @@ pub struct ResolvedTold {
     /// The holds for nothing that `co` can see end, which the managers were asked about.
     #[serde(default)]
     stuck: BTreeSet<Stuck>,
+    /// The rows that rest until the word on the owner's orders behind them is whole, whose lead heard so.
+    #[serde(default)]
+    unworded: Rows,
     /// The tasks without an open row whose lead heard so.
     #[serde(default)]
     bare: BTreeSet<String>,
@@ -422,7 +426,8 @@ impl Look {
             .collect();
         let questions = room.of(&open).map_err(ResolvedError::Questions)?;
         let needs: Vec<Need> = room.read(|mailroom| mailroom.needs().cloned().collect());
-        let waits = Waits::with(&tasks, |id| store.plan(id), &questions, &needs)?;
+        let word = OrderWords::read(store, store.now()).map_err(Refusal::of)?;
+        let waits = Waits::with(&tasks, |id| store.plan(id), &questions, &word, &needs)?;
         let roster = store.roster()?;
         Ok(Look {
             parked: needs.into_iter().map(|need| waits.alone(need)).collect(),
@@ -721,6 +726,44 @@ impl Look {
         found
     }
 
+    /// Each free row that rests until the word on the owner's orders behind it is whole, with why.
+    fn unworded(&self) -> BTreeMap<&str, BTreeMap<&str, Wait>> {
+        let mut found: BTreeMap<&str, BTreeMap<&str, Wait>> = BTreeMap::new();
+        for task in self.open().filter(|task| task.paused.is_none()) {
+            for row in self.rows(task) {
+                if let Some(wait @ Wait::Word { .. }) = self.waits.wait(&task.id, row) {
+                    let rows = found.entry(&task.id).or_default();
+                    rows.insert(row.id(), wait);
+                }
+            }
+        }
+        found
+    }
+
+    /// Tells each lead of the rows of `now` that began to rest so since `told`.
+    fn rests(
+        &self,
+        now: &BTreeMap<&str, BTreeMap<&str, Wait>>,
+        told: &Rows,
+    ) -> Vec<Tell> {
+        let tells = self.open().filter_map(|task| {
+            let heard = told.get(&task.id);
+            let rows = now.get(task.id.as_str())?.iter();
+            let new = rows
+                .filter(|(row, _)| !heard.is_some_and(|heard| heard.contains(**row)));
+            let new: String = new
+                .map(|(row, wait)| format!("\n- {} `{row}` {wait}", task.id))
+                .collect();
+            (!new.is_empty()).then(|| {
+                let text = format!(
+                    "Nobody begins these rows before the word on the owner's order behind them is whole:{new}"
+                );
+                Tell::act(self.lead(task), text, Wake::Now)
+            })
+        });
+        tells.collect()
+    }
+
     /// Asks the managers what each of `stuck` waits for.
     fn unstick<'l>(&self, stuck: impl Iterator<Item = &'l Stuck>) -> Option<Tell> {
         let rows: String = stuck
@@ -872,6 +915,11 @@ impl Look {
                 "What {id} row `{name}` names has come, and its state still holds it: `{state}`. Open it, or leave it \
                  held.\n{came}"
             );
+            return self.to_lead(task, text);
+        }
+        if let Some(wait @ Wait::Word { .. }) = self.waits.wait(id, row) {
+            let text =
+                format!("What {id} row `{name}` names has come, and it {wait}.\n{came}");
             return self.to_lead(task, text);
         }
         let text = format!(
@@ -1430,6 +1478,8 @@ impl<O: Offering> Duty for Resolved<O> {
         tells.extend(look.let_go(lapsed.difference(&told.lapsed)));
         let stuck = look.stuck(&told.stuck);
         tells.extend(look.unstick(stuck.difference(&told.stuck)));
+        let unworded = look.unworded();
+        tells.extend(look.rests(&unworded, &told.unworded));
         let bare = look.bare(&told.bare);
         tells.extend(look.unfilled(&bare, &told.bare));
         let ends = look
@@ -1442,6 +1492,13 @@ impl<O: Offering> Duty for Resolved<O> {
             never,
             lapsed,
             stuck,
+            unworded: unworded
+                .into_iter()
+                .map(|(task, rows)| {
+                    let rows = rows.into_keys().map(str::to_owned);
+                    (task.to_owned(), rows.collect())
+                })
+                .collect(),
             bare,
             ended: ends.collect(),
             paused: paused.map(|task| task.id.clone()).collect(),

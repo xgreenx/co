@@ -25,6 +25,7 @@ use serde::{
 };
 
 use crate::{
+    difference::DifferenceStates,
     order::Subtask,
     task::{
         Recorded,
@@ -167,6 +168,10 @@ pub struct TaskQuestions {
     /// The rows that a message waits at.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     asks_wait: BTreeSet<Subtask>,
+    /// How each difference stands that was ever put to the owner, whatever task it was asked in, since an order reaches over
+    /// tasks; none where nobody told them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    differences: Option<DifferenceStates>,
 }
 
 impl FromIterator<(TaskId, Raised)> for TaskQuestions {
@@ -209,6 +214,19 @@ impl TaskQuestions {
     pub fn with_asks_at(mut self, rows: impl IntoIterator<Item = Subtask>) -> Self {
         self.asks_wait.extend(rows);
         self
+    }
+
+    /// These, with how the differences stand that were put to the owner.
+    pub fn with_differences(self, states: DifferenceStates) -> TaskQuestions {
+        TaskQuestions {
+            differences: Some(states),
+            ..self
+        }
+    }
+
+    /// How each difference stands, one that was never put as not asked; none where nobody told them.
+    pub fn differences(&self) -> Option<&DifferenceStates> {
+        self.differences.as_ref()
     }
 
     /// The rows that a message waits at.

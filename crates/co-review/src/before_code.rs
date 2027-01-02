@@ -12,6 +12,7 @@ use std::{
 
 use co_core::{
     AnsweredPoint,
+    DecisionId,
     Elsewhere,
     PointAnswer,
     PointAnswered,
@@ -58,6 +59,10 @@ use crate::{
         CompanyError,
         NotOne as _,
     },
+    differs::{
+        Again,
+        Differences,
+    },
     sets::QuestionSets,
 };
 
@@ -81,6 +86,8 @@ pub(crate) struct Built {
     designed: BTreeMap<String, RowsDesigned>,
     /// The questions to the owner behind the answers that stand for the rows.
     asked: BTreeSet<QuestionId>,
+    /// The ids of the rows.
+    rows: BTreeSet<String>,
 }
 
 impl Built {
@@ -91,6 +98,7 @@ impl Built {
             ..Built::default()
         };
         for row in rows {
+            built.rows.insert(row.id().to_owned());
             let features = row.features.iter();
             built
                 .features
@@ -123,6 +131,8 @@ pub(crate) struct BeforeCode {
     designed: BTreeMap<String, BTreeSet<PointId>>,
     /// What the owner said no to: the point it is about is open again.
     refused: BTreeMap<QuestionId, NoYes>,
+    /// The differences from his orders that stand on each row, by the row's id.
+    differences: BTreeMap<String, Differences>,
 }
 
 /// An answer of the owner that is not a yes to what a member proposed.
@@ -244,6 +254,8 @@ pub(crate) struct PointsTaken {
     pub(crate) open: Vec<OpenPoint>,
     /// The answers given with the take.
     pub(crate) answered: Vec<PointAnswered>,
+    /// The orders behind open points on which a word was given, which is shown once they are answered.
+    worded: BTreeSet<DecisionId>,
 }
 
 impl PointsTaken {
@@ -288,6 +300,15 @@ impl fmt::Display for PointsTaken {
         f.write_str(&self.text)?;
         for point in &self.open {
             write!(f, "\n- {point}")?;
+        }
+        if !self.worded.is_empty() {
+            let orders: Vec<String> =
+                self.worded.iter().map(DecisionId::to_string).collect();
+            write!(
+                f,
+                "\nA word on {} was given; it comes after your answer.",
+                orders.join(", ")
+            )?;
         }
         f.write_str(
             "\nThe answer to each: `as asked`, `changed: <what>; why: <why>`, or `in <row>: <why>` where another open row \
@@ -337,9 +358,21 @@ impl Company<'_> {
         if points.0.is_empty() {
             return Ok(None);
         }
+        let task: TaskId = built.task.parse().map_err(Refusal::of)?;
+        let mut differences = BTreeMap::new();
+        for row in &built.rows {
+            let on = self.differences_on(&task, [row.as_str()])?;
+            differences.insert(row.clone(), on);
+        }
         let mut designed = BTreeMap::new();
         for (row, design) in &built.designed {
-            let said = self.points_designed(&built.task, design)?;
+            let mut said = self.points_designed(&built.task, design)?;
+            let stands = |id| {
+                differences
+                    .get(row)
+                    .is_some_and(|on: &Differences| on.has(id))
+            };
+            said.retain(|_, said| said.difference.is_none_or(stands));
             designed.insert(row.clone(), said.into_keys().collect());
         }
         let refused = match built.asked.is_empty() {
@@ -357,6 +390,7 @@ impl Company<'_> {
             points,
             designed,
             refused,
+            differences,
         }))
     }
 
@@ -416,6 +450,8 @@ impl BeforeCode {
         for row in rows {
             let before = task.points.get(row.id());
             let designed = self.designed.get(row.id());
+            let none = Differences::default();
+            let on = self.differences.get(row.id()).unwrap_or(&none);
             for point in self
                 .points
                 .0
@@ -425,10 +461,23 @@ impl BeforeCode {
                 let answer = given.iter().rfind(|one| one.point == point.id);
                 let said = before.and_then(|said| said.get(&point.id));
                 let refused = said.and_then(|said| self.refused.get(&said.asked?));
+                // It was a difference that a word dropped since, so how the row builds the point is open again.
+                let is_dropped = said
+                    .and_then(|said| said.difference)
+                    .is_some_and(|difference| !on.has(difference));
                 match answer {
                     Some(answered) => {
+                        let mut difference = None;
                         match &answered.answer {
                             PointAnswer::Asked => {}
+                            PointAnswer::Changed(instead) => {
+                                difference = on.same(point.id, instead)?;
+                            }
+                            PointAnswer::In(_) => {}
+                        }
+                        match &answered.answer {
+                            PointAnswer::Asked => {}
+                            PointAnswer::Changed(_) if difference.is_some() => {}
                             PointAnswer::Changed(instead) => {
                                 let change = Change::before_code(
                                     &task.id,
@@ -445,7 +494,9 @@ impl BeforeCode {
                         let proposed = answered.answer.proposed();
                         let same = said
                             .filter(|said| said.answered.answer.proposed() == proposed);
-                        if let (Some(_), Some(refused)) = (same, refused) {
+                        if let (Some(_), Some(refused), None) =
+                            (same, refused, difference)
+                        {
                             return Err(Refusal::new(format!(
                                 "{} is proposed as before. {refused}. Answer how it is built after that.",
                                 point.id
@@ -455,19 +506,27 @@ impl BeforeCode {
                             row: row.id().to_owned(),
                             answered: answered.clone(),
                             // The same proposal again stays with the question it was put by.
-                            asked: same.and_then(|said| said.asked),
+                            asked: same
+                                .and_then(|said| said.asked)
+                                .filter(|_| difference.is_none()),
+                            difference,
                         });
                     }
                     None if refused.is_none()
+                        && !is_dropped
                         && (said.is_some()
                             || designed.is_some_and(|said| said.contains(&point.id))) => {
                     }
-                    None => taken.open.push(OpenPoint {
-                        row: row.id().to_owned(),
-                        id: point.id,
-                        said: point.said.clone(),
-                        refused: refused.cloned(),
-                    }),
+                    None => {
+                        let order = point.id.decision;
+                        taken.worded.extend(on.worded.get(&order));
+                        taken.open.push(OpenPoint {
+                            row: row.id().to_owned(),
+                            id: point.id,
+                            said: point.said.clone(),
+                            refused: refused.cloned(),
+                        });
+                    }
                 }
             }
         }
@@ -549,6 +608,9 @@ impl fmt::Display for PointAgreed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let AnsweredPoint { point, answer } = &self.said.answered;
         write!(f, "{point}, {answer}")?;
+        if let Some(difference) = self.said.difference {
+            return write!(f, ". It is {difference}");
+        }
         match (&self.said.asked, &self.words) {
             (Some(asked), Some(words)) => {
                 write!(f, ". The owner answered {asked}: \"{words}\"")
@@ -588,6 +650,8 @@ pub struct PointsPut {
     pub row: String,
     /// The points that would be built otherwise than the owner said, each with the question that asks him now.
     pub asked: Vec<PointAnswered>,
+    /// The points that were answered before the word on their order was shown, and that are answered once more.
+    pub again: Vec<Again>,
 }
 
 /// Each question with what it proposes, and that the row rests.
@@ -600,7 +664,24 @@ impl fmt::Display for PointsPut {
                 .map(|asked| format!("{asked} asks the owner about "));
             writeln!(f, "{}{point}, {answer}", asked.unwrap_or_default())?;
         }
+        for again in &self.again {
+            writeln!(
+                f,
+                "{again}: `co point <task> {row} \"{point}=agreed d{number}\"`, or the same call with your `changed`, which then \
+                 goes to the owner.",
+                row = self.row,
+                point = again.point,
+                number = again.stand.first().map_or(1, |id| id.number),
+            )?;
+        }
         match self.asked.is_empty() {
+            true if !self.again.is_empty() => {
+                writeln!(
+                    f,
+                    "Row {} rests until then: build nothing of it before.",
+                    self.row
+                )
+            }
             true => Ok(()),
             false => writeln!(
                 f,
@@ -718,19 +799,24 @@ impl Company<'_> {
     }
 
     /// Asks the owner by `owner` about each point that `row` of `task` would build otherwise than he said and that he
-    /// was not asked about, or whose question was taken back, and keeps each question with its answer.
+    /// was not asked about, or whose question was taken back, and keeps each question with its answer. A difference from his
+    /// order asks him by itself. Unless the member has `read` the word on the order, a point on which he agreed to a
+    /// difference is answered once more first.
     pub fn put_points(
         &mut self,
         task: &TaskId,
         row: &str,
         owner: &dyn AsksOwner,
+        read: bool,
     ) -> Result<PointsPut, CompanyError> {
         let store = self.store;
         let known = store.load(task.as_str())?;
         let mut put = PointsPut {
             row: row.to_owned(),
             asked: Vec::new(),
+            again: Vec::new(),
         };
+        let on = self.differences_on(task, [row])?;
         let points = known.points.get(row).into_iter().flat_map(BTreeMap::values);
         let asked: Vec<QuestionId> =
             points.clone().filter_map(|said| said.asked).collect();
@@ -741,7 +827,17 @@ impl Company<'_> {
             let PointAnswer::Changed(instead) = answer else {
                 continue;
             };
-            if said.asked.is_some_and(|asked| !taken_back.contains(&asked)) {
+            if said.difference.is_some()
+                || said.asked.is_some_and(|asked| !taken_back.contains(&asked))
+            {
+                continue;
+            }
+            let stand = on.agreed(*point);
+            if !read && !stand.is_empty() {
+                put.again.push(Again {
+                    point: *point,
+                    stand,
+                });
                 continue;
             }
             // The daemon asks him, and it may write: the store is not held meanwhile. Killed here, the same call finds

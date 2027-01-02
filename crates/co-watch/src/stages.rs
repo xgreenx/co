@@ -40,6 +40,7 @@ use co_github::{
     Part as Worker,
 };
 use co_ledger::{
+    decisions::OrderWords,
     stages::{
         Ask,
         LateAnswer,
@@ -529,7 +530,9 @@ impl<G> StageReads<G> {
             .collect();
         let questions = self.room.of(&ids)?;
         let unread = |error: StoreError| Refusal::new(format!("stages.read: {error}"));
-        let waits = Waits::of(&tasks, |id| self.store.plan(id), &questions);
+        let word =
+            OrderWords::read(&*self.store, self.store.now()).map_err(Refusal::of)?;
+        let waits = Waits::of(&tasks, |id| self.store.plan(id), &questions, &word);
         let waits = waits.map_err(unread)?;
 
         let mut rows = Vec::new();

@@ -58,7 +58,7 @@ card = "cards/developer.md:4"
 "#;
 
 /// The first point's answer, by its place.
-const FIRST: Entry = Entry {
+pub(crate) const FIRST: Entry = Entry {
     set: "points",
     place: Place::One(1),
     question: "as-asked",
@@ -90,7 +90,7 @@ pub(crate) const AS_ASKED: [Entry; 2] = [
 ];
 
 /// A judge's word on each answer.
-const HELD: [Entry; 2] = [
+pub(crate) const HELD: [Entry; 2] = [
     Entry {
         held: Some(true),
         ..FIRST
@@ -205,7 +205,7 @@ impl Case {
     }
 
     /// A merge of PR 9 needs a review of the developer, the team lead and the architect.
-    fn seats(&self) -> Outcome {
+    pub(crate) fn seats(&self) -> Outcome {
         let seat = PrTagged {
             url: pull(URL).into(),
             importance: "design:architect".to_owned(),
@@ -219,7 +219,7 @@ impl Case {
     }
 
     /// Why the approve of `key` with `answers` is refused; empty where it goes through.
-    fn approve(&self, key: &str, answers: &[Entry]) -> Outcome<String> {
+    pub(crate) fn approve(&self, key: &str, answers: &[Entry]) -> Outcome<String> {
         let weighed = self.weigh(key, &[], answers)?;
         Ok(weighed
             .refused
@@ -747,6 +747,7 @@ fn a_new_answer_tells_which_question_still_asks_about_the_old_one() -> Outcome {
         row: "Stream".to_owned(),
         answered: "P-0001.1=changed: a page; why: a list is long".parse()?,
         asked: Some("Q-0042".parse()?),
+        difference: None,
     };
     case.desk.write_as("local_developer", said)?;
     let left = |entry: Entry| -> Outcome<Vec<String>> {
@@ -794,6 +795,7 @@ fn a_change_put_to_the_owner_before_the_code_is_not_asked_again() -> Outcome {
         row: "Stream".to_owned(),
         answered: "P-0001.1=changed: a count; why: a list is long".parse()?,
         asked: Some("Q-0042".parse()?),
+        difference: None,
     };
     case.desk.write_as("local_developer", said)?;
     let changes = |proposed| {

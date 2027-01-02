@@ -608,6 +608,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         github: &impl GitHub,
         at: AskedAt<'_>,
     ) -> Result<Option<AnswersWait>, CompanyError> {
+        // Whatever the settings ask of an author, nothing that the owner did not agree to goes in.
+        if let Some(PointsWait { why, by }) =
+            self.differences_at(at.task_id, at.pr)?.waits()
+        {
+            return Ok(Some(AnswersWait {
+                why,
+                by,
+                answers: 0,
+            }));
+        }
         let (questions, unread) = Questions::of_approve(self.build)?;
         if let Some(why) = unread {
             tracing::warn!(%why, "the sets of questions do not read; a merge waits for none of them");
@@ -626,7 +636,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut texts = HeadTexts::new(github, at);
         let head = self.head_now(&mut texts, &questions, Sides::Unread)?;
         let changed = head.as_ref().map_or(&[][..], |head| &head.changed);
-        let points = self.owners_answers(at.task_id, changed)?.waits();
+        let points = self.owners_answers((at.task_id, at.pr), changed)?.waits();
         let points = points.map(|PointsWait { why, by }| AnswersWait {
             why,
             by,
@@ -778,6 +788,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             grounds,
             point,
             asked: None,
+            difference: None,
             mended: given
                 .mended
                 .as_ref()
@@ -951,7 +962,7 @@ impl Company<'_, Store> {
             all,
         };
         Ok(ToldAuthor {
-            text: asked.to_string(),
+            text: format!("{asked}{}", put.again),
             changed: put.changed,
             left: put.left,
         })
@@ -993,6 +1004,19 @@ impl Company<'_, Store> {
             }
             None => Weighed::default(),
         };
+        let decision = asked.typed.map(|typed| typed.decision()).or(asked.decision);
+        if let (Some(Decision::Approve), Some(pr)) =
+            (decision, asked.subject.pull_request())
+            && let Some(PointsWait { why, .. }) = self.keeps_approve(asked.task_id, pr)?
+        {
+            let refused = Refusal::new(format!(
+                "approve refused: {why}. What differs from the owner's words merges once they agreed."
+            ));
+            weighed.refused = Some(match weighed.refused.take() {
+                Some(other) => refused.and(other),
+                None => refused,
+            });
+        }
         if let Some(why) = unread {
             weighed
                 .said
@@ -1203,7 +1227,7 @@ impl Company<'_, Store> {
             true => &head.changed[..],
             false => &[],
         };
-        let agreed = self.owners_answers(asked.task_id, changed)?;
+        let agreed = self.owners_answers((asked.task_id, pr), changed)?;
         let mut weighed = Weighed {
             said: format!(
                 "{}{}{agreed}",

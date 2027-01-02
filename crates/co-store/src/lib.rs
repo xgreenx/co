@@ -19,6 +19,7 @@ pub mod board;
 pub mod by_id;
 pub mod called;
 pub mod chain;
+pub mod difference;
 pub mod exchanges;
 pub mod fresh_reviews;
 pub mod goal;
@@ -64,6 +65,7 @@ pub use plan::{
     NoOwner,
     NoState,
     OffScale,
+    OrderWord,
     Outside,
     OwnerCell,
     OwnerWords,
@@ -95,6 +97,7 @@ pub use plan::{
     Wait,
     Waits,
     What,
+    WordLack,
     holds_name,
     unmarked,
 };

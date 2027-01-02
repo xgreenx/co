@@ -118,6 +118,7 @@ use co_store::{
     Next,
     Stood,
     action::Action,
+    difference::DifferenceStates,
     log::LogRow as _,
     order::Subtask,
     raised::{
@@ -299,6 +300,8 @@ pub(crate) struct AskedOf(
     pub(crate) RefCell<BTreeMap<QuestionId, TaskId>>,
     /// The rows that an ask waits at.
     pub(crate) RefCell<BTreeSet<Subtask>>,
+    /// How the differences stand that were put to the owner.
+    pub(crate) RefCell<DifferenceStates>,
 );
 
 /// `wanted` by a member that has another row in work: the mend of what it broke.
@@ -368,7 +371,9 @@ impl TellsQuestions for AskedOf {
         };
         let told: TaskQuestions = tasks.iter().flat_map(each).collect();
         let told = told.answered(self.1.borrow().clone());
-        Ok(told.with_asks_at(self.3.borrow().clone()))
+        Ok(told
+            .with_asks_at(self.3.borrow().clone())
+            .with_differences(self.4.borrow().clone()))
     }
 }
 
@@ -473,6 +478,7 @@ impl Desk {
                 RefCell::new(Some(Vec::new())),
                 RefCell::new(Vec::new()),
                 RefCell::new(BTreeMap::new()),
+                RefCell::default(),
                 RefCell::default(),
             ),
             owner: PutToOwner::default(),

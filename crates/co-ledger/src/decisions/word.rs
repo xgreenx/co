@@ -27,6 +27,10 @@ use co_core::{
 use co_store::{
     Plan,
     Row as PlanRow,
+    difference::{
+        DifferenceState,
+        DifferenceStates,
+    },
     order::Subtask,
     spec::FeatureName,
     store::StoreError,
@@ -153,53 +157,6 @@ impl fmt::Display for Difference {
             On::Feature(feature) => feature.to_string(),
         };
         write!(f, "{}, {on}: {proposed}{WHY}{why}", self.id)
-    }
-}
-
-/// How a difference stands with the owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DifferenceState {
-    /// No question asks about it: none went out, or it was taken back.
-    NotAsked,
-    /// The owner has the question.
-    Waits,
-    /// The owner said yes to it.
-    Agreed,
-    /// The owner said no, or something else.
-    Refused,
-}
-
-impl fmt::Display for DifferenceState {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            DifferenceState::NotAsked => write!(f, "{OWNER} is not asked yet"),
-            DifferenceState::Waits => write!(f, "it waits for {OWNER}"),
-            DifferenceState::Agreed => write!(f, "{OWNER} agreed"),
-            DifferenceState::Refused => write!(f, "{OWNER} did not agree"),
-        }
-    }
-}
-
-/// How each of some differences stands.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DifferenceStates(BTreeMap<DifferenceId, DifferenceState>);
-
-impl FromIterator<(DifferenceId, DifferenceState)> for DifferenceStates {
-    fn from_iter<I: IntoIterator<Item = (DifferenceId, DifferenceState)>>(
-        states: I,
-    ) -> DifferenceStates {
-        DifferenceStates(states.into_iter().collect())
-    }
-}
-
-impl DifferenceStates {
-    /// That of `id`.
-    pub fn of(&self, id: DifferenceId) -> DifferenceState {
-        self.0
-            .get(&id)
-            .copied()
-            .unwrap_or(DifferenceState::NotAsked)
     }
 }
 
@@ -650,9 +607,35 @@ impl Ledger {
         self.given.iter().filter(move |given| given.order == order)
     }
 
+    /// The sentences of `order` that a word on it placed, in the order first named, each with its last place.
+    pub fn placed(&self, order: DecisionId) -> Vec<(&str, Place)> {
+        let mut placed: Vec<(&str, Place)> = Vec::new();
+        for Placed { sentence, place } in
+            self.words_on(order).flat_map(|given| &given.places)
+        {
+            match placed
+                .iter_mut()
+                .find(|(known, _)| *known == sentence.as_str())
+            {
+                Some((_, last)) => *last = *place,
+                None => placed.push((sentence, *place)),
+            }
+        }
+        placed
+    }
+
     /// The differences from `order`, as they were given.
     pub fn differences(&self, order: DecisionId) -> impl Iterator<Item = &Difference> {
         self.words_on(order).flat_map(|given| &given.otherwise)
+    }
+
+    /// Whether somebody gave a difference from an order in place, so that how it stands has to be known.
+    pub fn has_differences(&self) -> bool {
+        let differs = |given: &&WordGiven| !given.otherwise.is_empty();
+        self.given
+            .iter()
+            .filter(differs)
+            .any(|given| self.stands(given.order))
     }
 
     /// The difference `id`.
@@ -793,21 +776,8 @@ impl Ledger {
         row: &RowText,
         moment: &Moment<'_, impl Tasks + ?Sized>,
     ) -> Vec<&Decision> {
-        let names = |order: &&Decision| {
-            let by_feature = order
-                .points()
-                .iter()
-                .any(|point| row.features.contains(&point.feature.to_string()));
-            by_feature
-                || matches!(
-                    order.reach.as_ref().map(Reach::level),
-                    Some(Level::Task { task, rows })
-                        if *task == row.row.task
-                            && rows.iter().any(|name| name.to_string() == row.row.row)
-                )
-        };
         self.current()
-            .filter(names)
+            .filter(|order| order.is_behind(row))
             .filter(|order| !matches!(self.hold(order, moment), Hold::Over(_)))
             .collect()
     }
@@ -819,14 +789,14 @@ impl Ledger {
         moment: &Moment<'_, impl Tasks + ?Sized>,
     ) -> Vec<&Decision> {
         let mut orders = self.behind(row, moment);
-        orders.retain(|order| {
-            if !order.owes_word {
-                return false;
-            }
-            let given = self.words_on(order.id).flat_map(|given| &given.rows);
-            given.filter(|given| given.row == row.row).last() != Some(row)
-        });
+        orders.retain(|order| self.owes(order, row));
         orders
+    }
+
+    /// Whether `order` owes `row` a word on the text that it has now.
+    pub(crate) fn owes(&self, order: &Decision, row: &RowText) -> bool {
+        let given = self.words_on(order.id).flat_map(|given| &given.rows);
+        order.owes_word && given.filter(|given| given.row == row.row).last() != Some(row)
     }
 
     /// The differences from `order` that stand on `row`, whoever gave them, until a word for the row drops each.
@@ -1098,6 +1068,21 @@ impl Ledger {
 }
 
 impl Decision {
+    /// Whether it stands behind `row`: it names the row or one of its features.
+    pub(crate) fn is_behind(&self, row: &RowText) -> bool {
+        let by_feature = self
+            .points()
+            .iter()
+            .any(|point| row.features.contains(&point.feature.to_string()));
+        by_feature
+            || matches!(
+                self.reach.as_ref().map(Reach::level),
+                Some(Level::Task { task, rows })
+                    if *task == row.row.task
+                        && rows.iter().any(|name| name.to_string() == row.row.row)
+            )
+    }
+
     /// The feature it asks for that `text` names, with its task or without.
     fn feature_named(&self, text: &str) -> Result<FeatureName, Refusal> {
         let named = FeatureName::from(text);

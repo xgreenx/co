@@ -16,6 +16,7 @@ use co_core::{
     Repo,
     TaskId,
 };
+use co_ledger::decisions::OrderWords;
 use co_messages::members::KeptStaff;
 use co_shown::Line;
 use co_store::{
@@ -122,7 +123,8 @@ impl RowsNow {
                 .inspect_err(|error| tracing::warn!(%task, %error, "co-page: a task's plan is not read"))
                 .unwrap_or_default())
         };
-        Ok(RowsNow(Waits::of(tasks, plan, told)?))
+        let word = OrderWords::read(store, store.now()).map_err(Refusal::of)?;
+        Ok(RowsNow(Waits::of(tasks, plan, told, &word)?))
     }
 
     /// How far `row` of `task` is. Nobody works on a row that a closed task left without an end.

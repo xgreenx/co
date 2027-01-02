@@ -19,6 +19,7 @@ use co_core::{
     StaffLimits,
     TaskId,
 };
+use co_ledger::decisions::OrderWords;
 use co_store::{
     Plan,
     Row,
@@ -567,7 +568,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             true => Ok(Arc::new(Plan::from(text))),
             false => store.plan(id),
         };
-        let board = Board::of(self.crew(&roster).past_hold(), open, plan, &told)?;
+        let word = OrderWords::read(store, store.now())?;
+        let board = Board::of(self.crew(&roster).past_hold(), open, plan, &told, &word)?;
         Ok(Split::of(
             &board,
             task,

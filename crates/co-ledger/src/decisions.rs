@@ -10,6 +10,7 @@
 mod asked_for;
 mod asker;
 mod kept;
+mod lacking;
 mod message;
 mod near;
 mod own_words;
@@ -34,10 +35,15 @@ pub use asker::{
     Asker,
     Work,
 };
+pub use co_store::difference::{
+    DifferenceState,
+    DifferenceStates,
+};
 pub use kept::{
     KeptLedger,
     ReadLedger,
 };
+pub use lacking::OrderWords;
 pub use message::{
     Cuts,
     EntryId,
@@ -114,8 +120,6 @@ pub use wanted::Wanted;
 pub use word::{
     Difference,
     DifferencePlans,
-    DifferenceState,
-    DifferenceStates,
     Named,
     NotBuilt,
     Numbers,

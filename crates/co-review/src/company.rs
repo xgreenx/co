@@ -84,6 +84,7 @@ use co_store::{
     Row,
     RowState,
     Stands,
+    Wait,
     Waits,
     What,
     called::called,
@@ -484,14 +485,16 @@ impl<'a, S> Company<'a, S> {
 /// Which open tasks' questions must be asked of the daemon before a write.
 pub(crate) trait QuestionTasks: Tasks {
     /// The open tasks of `tasks` whose questions a row waits for; empty when no open task has a left row, a point put to
-    /// the owner or a row waiting on a question.
+    /// the owner, no order a difference from it, or a row waiting on a question.
     fn question_tasks(&self, tasks: &[Arc<Task>]) -> Result<Vec<TaskId>, CompanyError> {
         let open: Vec<&Arc<Task>> = tasks.iter().filter(|task| task.open()).collect();
+        let differs = Ledger::of(self)?.has_differences();
         let mut named = false;
         for task in &open {
             let question = |need: &Need| matches!(need.what, What::Question { .. });
             let rows = self.plan(&task.id)?.rows();
             named = !task.row_lefts.is_empty()
+                || differs
                 || task.points_asked().next().is_some()
                 || rows.iter().flat_map(|row| &row.needs).any(question);
             if named {
@@ -550,6 +553,12 @@ impl From<StoreError> for AskFirst {
 impl From<CompanyError> for AskFirst {
     fn from(error: CompanyError) -> AskFirst {
         AskFirst::Error(error)
+    }
+}
+
+impl From<LogError> for AskFirst {
+    fn from(error: LogError) -> AskFirst {
+        AskFirst::Error(error.into())
     }
 }
 
@@ -1361,7 +1370,12 @@ impl Company<'_> {
                 // Work that has begun goes on past what the row waits for, and past its other open requests.
                 let state = waits.state(&task.id, row);
                 let stops = match state {
-                    RowState::Held(_) => true,
+                    // What is built before the word on its order is built before the owner knows of it.
+                    RowState::Held(_)
+                    | RowState::Waits {
+                        wait: Wait::Word { .. },
+                        ..
+                    } => true,
                     // Its member builds the rows of one feature in their order, in one request.
                     RowState::Waits { ref wait, .. }
                         if wait.is_for(task_id, |id| {

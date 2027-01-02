@@ -6,6 +6,7 @@ use std::{
 };
 
 use co_core::Refusal;
+use co_ledger::decisions::OrderWords;
 use co_messages::msg::acted::{
     AskedAct,
     Named,
@@ -111,11 +112,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let member = roster.by_session(&self.session.id);
         let store = self.store.as_ref();
         // Which rows a member holds hangs on no question, so the daemon is asked for none.
+        let word = OrderWords::read(store, store.now())?;
         let board = Board::of(
             self.crew(&roster),
             Open::of(store)?,
             |id| store.plan(id),
             &TaskQuestions::default(),
+            &word,
         )?;
         let held: BTreeSet<Subtask> =
             member.map(|member| board.held(member)).unwrap_or_default();

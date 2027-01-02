@@ -37,6 +37,7 @@ use co_core::{
     TaskId,
     WATCHER,
 };
+use co_ledger::decisions::OrderWords;
 use co_messages::{
     messages::{
         mailroom::Mailroom,
@@ -443,7 +444,8 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         let still = Still::between(steps, now);
         let roster = self.store.roster()?;
         let staff = self.attendance.rows()?;
-        let waits = Waits::of(all, |id| self.store.plan(id), &questions)?;
+        let word = OrderWords::read(&*self.store, now)?;
+        let waits = Waits::of(all, |id| self.store.plan(id), &questions, &word)?;
         let rows = open.iter().flat_map(|task| waits.rows(&task.id));
         let takers = rows
             .filter(|row| row.open())

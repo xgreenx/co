@@ -158,6 +158,7 @@ use co_messages::{
 };
 use co_store::{
     action::Action,
+    difference::DifferenceStates,
     log::LogRow as _,
     order::Subtask,
     raised::TaskQuestions,
@@ -409,7 +410,10 @@ impl Desk {
             movers: None,
             conflicts: self.conflicts.as_ref(),
             holds: &|_| self.holds.clone(),
-            questions: &|_| Ok(TaskQuestions::default()),
+            questions: &|_| {
+                let states = DifferenceStates::default();
+                Ok(TaskQuestions::default().with_differences(states))
+            },
         };
         Next::of(&format!("local_{key}"), &reads, Vec::new())
     }
@@ -639,6 +643,8 @@ fn marked(line: usize, words: &str, because: &str, beside: Option<&str>) -> Mark
 
 fn every() -> Next {
     Next {
+        unworded: Vec::new(),
+        unplaced: Vec::new(),
         questions: Vec::new(),
         moves: vec![
             Move {
@@ -1131,6 +1137,7 @@ fn a_member_sees_the_rows_whose_question_they_did_not_put() {
                 .parse()
                 .expect("an answer"),
             asked: None,
+            difference: None,
         };
         desk.write("developer", said);
     }

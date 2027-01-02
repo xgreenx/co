@@ -17,11 +17,15 @@ use co_core::{
     StaffLimits,
     TaskId,
 };
-use co_ledger::stages::{
-    Stages,
-    Standing,
+use co_ledger::{
+    decisions::OrderWords,
+    stages::{
+        Stages,
+        Standing,
+    },
 };
 use co_store::{
+    OrderWord,
     Plan,
     Row,
     RowState,
@@ -257,6 +261,7 @@ impl<'r> Board<'r> {
         }: Open,
         plan: impl Fn(&str) -> Result<Arc<Plan>, StoreError>,
         told: &TaskQuestions,
+        word: &impl OrderWord,
     ) -> Result<Board<'r>, StoreError> {
         let Crew {
             roster,
@@ -266,7 +271,7 @@ impl<'r> Board<'r> {
         listing
             .tasks
             .sort_by(|one, other| orders.by_task(one, other));
-        let waits = Waits::of(&listing.tasks, plan, told)?;
+        let waits = Waits::of(&listing.tasks, plan, told, word)?;
         let open = listing.tasks.into_iter().filter(|task| task.open());
         let sole = |row: &Row| {
             let mut owners = roster
@@ -334,7 +339,7 @@ impl<'r> Board<'r> {
             Wait::For(needed) => needed
                 .iter()
                 .any(|one| matches!(one.need.what, What::Run(_))),
-            Wait::State(_) => false,
+            Wait::State(_) | Wait::Word { .. } => false,
         }
     }
 
@@ -522,7 +527,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let told = self.questions_of(open.tasks())?;
         let plan = |id: &str| store.plan(id);
         let needs = self.offer_needs(store, &open);
-        let board = Board::of(self.crew(roster), open, plan, &told)?;
+        let word = OrderWords::read(store, store.now())?;
+        let board = Board::of(self.crew(roster), open, plan, &told, &word)?;
         Ok(board.offering(needs).told(self.stages.stages()))
     }
 
@@ -537,7 +543,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Board<'r>, CompanyError> {
         let needs = self.offer_needs(write, &open);
         let plan = |id: &str| write.plan(id);
-        let board = Board::of(self.crew(roster), open, plan, &known.questions)?;
+        let word = OrderWords::read(write, write.now())?;
+        let board = Board::of(self.crew(roster), open, plan, &known.questions, &word)?;
         Ok(board.offering(needs).told(known.stages))
     }
 

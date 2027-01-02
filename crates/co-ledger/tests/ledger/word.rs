@@ -30,6 +30,7 @@ use co_ledger::{
         Named,
         NotBuilt,
         Numbers,
+        OrderWords,
         Otherwise,
         Part,
         Reach,
@@ -42,6 +43,8 @@ use co_ledger::{
     },
 };
 use co_store::{
+    OrderWord as _,
+    WordLack,
     stamp::UtcDay as _,
     task::Tasks as _,
 };
@@ -199,6 +202,18 @@ impl Shop {
         let tasks = store.tasks()?.tasks;
         let plans = DifferencePlans::of(&tasks, |id| store.plan(id), [held])?;
         Ok(ledger.is_needed(held, &plans))
+    }
+
+    /// What `row` lacks where the differences stand as `states` tells.
+    fn lacks(
+        &self,
+        row: &str,
+        states: Option<&DifferenceStates>,
+    ) -> Outcome<Vec<WordLack>> {
+        let store = self.0.store();
+        let words = OrderWords::read(store, store.now())?;
+        let mut lacks = words.lacks(TASK, &*store.plan(TASK)?, states);
+        Ok(lacks.remove(row).unwrap_or_default())
     }
 
     /// The differences from `order` that stand on `row`.
@@ -409,6 +424,82 @@ fn a_row_needs_a_word_on_the_text_it_has_now() -> Outcome {
     assert!(unsaid()?.is_empty(), "another owner");
     shop.plans(&PLAN.replace("pours it", "pours it cold"))?;
     assert_eq!(unsaid()?, [order]);
+    Ok(())
+}
+
+/// Breaks: let a row begin with a sentence of its order open, without a word on its text, or before the owner agreed to what it does
+/// otherwise; take an answer that nobody told for one; or keep a row for an order that owes no word, for one on the whole task that
+/// does not name it, or for a difference on another feature.
+#[test]
+fn a_row_lacks_what_its_order_leaves_open() -> Outcome {
+    let shop = Shop::open()?;
+    let none = DifferenceStates::default();
+    let old = |draft| Draft {
+        owes_word: false,
+        ..draft
+    };
+    shop.order(
+        TASK,
+        &message(1, "Bake. Sing.")?,
+        &["T-0001/Cake=Bake."],
+        old,
+    )?;
+    shop.order(TASK, &message(2, "Be kind to all.")?, &[], |d| d)?;
+    for row in ["Tea", "Cake"] {
+        assert!(shop.lacks(row, Some(&none))?.is_empty(), "{row}");
+    }
+
+    let said = message(3, "Pour the tea. Bake the cake. Sing.")?;
+    let parts = ["T-0001/Tea=Pour the tea.", "T-0001/Cake=Bake the cake."];
+    let order = shop.order(TASK, &said, &parts, |d| d)?;
+    let (place, word) = (WordLack::Place(order), WordLack::Word(order));
+    assert_eq!(
+        shop.lacks("Tea", Some(&none))?,
+        [place.clone(), word.clone()]
+    );
+    shop.says(order, &otherwise(&["nothing"])?, &["Tea", "Cake"])?;
+    assert_eq!(shop.lacks("Tea", Some(&none))?, [place.clone()]);
+    let follows = Says {
+        follows: "3".parse()?,
+        ..Says::default()
+    };
+    shop.says(order, &follows, &[])?;
+    assert_eq!(
+        shop.lacks("Tea", Some(&none))?,
+        [place],
+        "it is still to come"
+    );
+    let settled = Says {
+        settled: "3".parse()?,
+        ..Says::default()
+    };
+    shop.says(order, &settled, &[])?;
+    assert!(shop.lacks("Tea", Some(&none))?.is_empty());
+
+    let coffee = otherwise(&["Tea: coffee is poured; why: the tea is out"])?;
+    let d1 = shop.says(order, &coffee, &[])?.otherwise[0].id;
+    let stands = |state| -> DifferenceStates { [(d1, state)].into_iter().collect() };
+    assert_eq!(shop.lacks("Tea", None)?, [WordLack::Difference(d1, None)]);
+    for state in [
+        DifferenceState::NotAsked,
+        DifferenceState::Waits,
+        DifferenceState::Refused,
+    ] {
+        let lacks = shop.lacks("Tea", Some(&stands(state)))?;
+        assert_eq!(lacks, [WordLack::Difference(d1, Some(state))]);
+        assert!(shop.lacks("Cake", Some(&stands(state)))?.is_empty());
+    }
+    let agreed = stands(DifferenceState::Agreed);
+    assert!(shop.lacks("Tea", Some(&agreed))?.is_empty());
+
+    shop.says(order, &drops("d1")?, &["Tea"])?;
+    let refused = stands(DifferenceState::Refused);
+    assert!(
+        shop.lacks("Tea", Some(&refused))?.is_empty(),
+        "built as said"
+    );
+    shop.plans(&PLAN.replace("pours it", "pours it cold"))?;
+    assert_eq!(shop.lacks("Tea", Some(&agreed))?, [word]);
     Ok(())
 }
 

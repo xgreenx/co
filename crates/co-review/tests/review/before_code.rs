@@ -30,6 +30,7 @@ use co_fixtures::tasks::{
     commit_id,
     pull,
 };
+use co_ledger::decisions::OrderWords;
 use co_review::{
     answers::StillAsks,
     at_rest::Moves,
@@ -83,7 +84,7 @@ card = "cards/developer.md:4"
 impl Case {
     /// The points of [`Case::of_points`], with a free row `Oven` that builds P-0001.1 and P-0002.1, `Later` that builds
     /// them too, `Alone` that builds none, and `Silent` that leaves it open.
-    fn of_free_rows() -> Outcome<Case> {
+    pub(crate) fn of_free_rows() -> Outcome<Case> {
         let case = Case::of_points()?;
         case.frees_rows()?;
         Ok(case)
@@ -113,7 +114,7 @@ impl Case {
     }
 
     /// The ids of the rows that `dev-a` is offered.
-    fn offered(&self) -> Outcome<Vec<String>> {
+    pub(crate) fn offered(&self) -> Outcome<Vec<String>> {
         let co = self.desk.co("dev-a");
         let roster = self.desk.store().roster()?;
         let free = co.free_rows(co.standing(&roster)?, &Moves::default())?.0;
@@ -121,7 +122,7 @@ impl Case {
     }
 
     /// Takes `row` with `points`: why it is refused, or nothing.
-    fn takes(&self, row: &str, points: &[&str]) -> Outcome<String> {
+    pub(crate) fn takes(&self, row: &str, points: &[&str]) -> Outcome<String> {
         self.takes_as("dev-a", row, points)
     }
 
@@ -144,7 +145,7 @@ impl Case {
     }
 
     /// The answers kept for `row`, each as `<point>=<answer>`.
-    fn kept(&self, row: &str) -> Outcome<Vec<String>> {
+    pub(crate) fn kept(&self, row: &str) -> Outcome<Vec<String>> {
         let task = self.desk.store().load(&self.desk.task)?;
         let said = task.points.get(row).into_iter().flatten();
         Ok(said
@@ -155,11 +156,12 @@ impl Case {
 
 impl Case {
     /// Whether nobody goes on with `row` now, for what it waits for.
-    fn rests(&self, row: &str) -> Outcome<Option<String>> {
+    pub(crate) fn rests(&self, row: &str) -> Outcome<Option<String>> {
         let store = self.desk.store();
         let tasks = store.tasks()?.tasks;
         let told = self.desk.questions.of(&[self.desk.id().clone()])?;
-        let waits = Waits::of(&tasks, |id| store.plan(id), &told)?;
+        let word = OrderWords::read(store, store.now())?;
+        let waits = Waits::of(&tasks, |id| store.plan(id), &told, &word)?;
         let plan = store.plan(&self.desk.task)?;
         let row = plan.every().iter().find(|one| one.id() == row);
         let row = row.ok_or("the row")?;
@@ -188,9 +190,9 @@ impl Case {
     }
 
     /// Puts what `row` changes to the owner: what its taker reads.
-    fn put(&self, row: &str) -> Outcome<String> {
+    pub(crate) fn put(&self, row: &str) -> Outcome<String> {
         let mut co = self.desk.co("dev-a");
-        let put = co.put_points(self.desk.id(), row, &self.desk.owner)?;
+        let put = co.put_points(self.desk.id(), row, &self.desk.owner, false)?;
         Ok(put.to_string())
     }
 
