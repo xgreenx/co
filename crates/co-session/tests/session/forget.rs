@@ -147,20 +147,21 @@ fn a_silent_transcript_with_marks_is_found_while_another_look_reads_it() {
     current.marks(CO, &reads).expect("marks");
 
     let over = AtomicBool::new(false);
+    let reads_on = || {
+        while !over.load(Ordering::Relaxed) {
+            current.marks(CO, &reads).expect("marks");
+        }
+    };
+    let is_missed = |_: &u32| {
+        let all = Conversations::of(&current, &reads, instant(8.0 * DAY));
+        let all = all.expect("conversations");
+        !all.transcripts().iter().any(|one| one.path() == old)
+    };
     let missed = thread::scope(|scope| {
         for _ in 0..3 {
-            scope.spawn(|| {
-                while !over.load(Ordering::Relaxed) {
-                    current.marks(CO, &reads).expect("marks");
-                }
-            });
+            scope.spawn(reads_on);
         }
-        let missed = (0..2_000).filter(|_| {
-            let all = Conversations::of(&current, &reads, instant(8.0 * DAY));
-            let all = all.expect("conversations");
-            !all.transcripts().iter().any(|one| one.path() == old)
-        });
-        let missed = missed.count();
+        let missed = (0..2_000).filter(is_missed).count();
         over.store(true, Ordering::Relaxed);
         missed
     });

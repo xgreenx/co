@@ -324,7 +324,7 @@ fn a_program_that_a_daemon_leaves_is_ended_with_its_group() {
     let mut duty = Checks::new(
         checkout.load(row).expect("the check"),
         checkout.root().to_owned(),
-        running.clone(),
+        running,
         Env::current(),
         own(),
     );
@@ -334,8 +334,11 @@ fn a_program_that_a_daemon_leaves_is_ended_with_its_group() {
         (tells, told, duty.tried().len())
     });
     let own = checkout.root().join("own");
-    // No event tells that the program wrote its line.
     while fs::read_to_string(&own).unwrap_or_default().is_empty() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "nothing announces a file or another's child"
+        )]
         thread::sleep(Duration::from_millis(20));
     }
     OwnChecks::programs(state.path()).end().expect("its end");
@@ -348,6 +351,10 @@ fn a_program_that_a_daemon_leaves_is_ended_with_its_group() {
         let pid = fs::read_to_string(checkout.root().join(file)).expect("a pid");
         let pid = Pid(pid.trim().parse().expect("a number"));
         while pid.read().is_some() {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "nothing announces a file or another's child"
+            )]
             thread::sleep(Duration::from_millis(20));
         }
     }

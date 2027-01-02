@@ -486,7 +486,10 @@ impl Update<'_> {
             Err(KickError::Launchctl(RunError::Timeout { .. })) => {
                 let mut took = self.took_over(before, launched.pid(&launchctl)?);
                 if matches!(took, Err(Late::Starting { .. })) {
-                    // Nothing announces that a process became another program.
+                    #[expect(
+                        clippy::disallowed_methods,
+                        reason = "nothing announces that a process became another program"
+                    )]
                     thread::sleep(self.waits.begins);
                     took = self.took_over(before, launched.pid(&launchctl)?);
                 }
