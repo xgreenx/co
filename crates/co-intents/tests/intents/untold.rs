@@ -1,0 +1,78 @@
+//! Changes that no rule tells of leave neither a yes nor a no.
+
+use super::{
+    Says::{
+        Holds,
+        Not,
+        Open,
+    },
+    says,
+    told,
+};
+
+#[test]
+fn what_is_changed_by_an_unknown_step_is_not_known() {
+    for must in ["must", "must not"] {
+        let check = format!(
+            "find call of Store::write\nwhere in untold::*\n\
+             {must} arg path from call of Home::path"
+        );
+        assert_eq!(
+            says(&check),
+            told([
+                ("into_a_filled", Open),
+                ("into_an_empty", Open),
+                ("into_one_of_two", Open),
+                ("by_first_mut", Open),
+                ("by_iter_mut", Open),
+                ("over_the_path", Open),
+                ("put_in_and_cleared", Open),
+                ("by_a_function_of_ours", Open),
+                ("through_a_struct", Open),
+                ("from_kept", Open),
+                ("by_the_run_before", Open),
+                ("by_its_text", Open),
+                ("text_of_any", Open),
+                ("string_of_any", Open),
+            ]),
+            "{must}"
+        );
+    }
+}
+
+/// A part that is set again may be the one that was from there.
+#[test]
+fn a_part_that_is_set_again_leaves_no_yes() {
+    assert_eq!(
+        says("find call of untold::holds\nmust arg 1 from call of Home::path"),
+        told([("a_part_set_again", Open), ("a_part_set_to_it", Holds)])
+    );
+}
+
+/// What failed there may be a later step, where a function on the way may make a failure of its own.
+#[test]
+fn a_failure_is_the_steps_own_only_behind_known_functions() {
+    let after = |function: &str, step: &str| {
+        says(&format!(
+            "find way out of {function}\nwhere by ?\nmust after call of {step}"
+        ))
+    };
+    let ways = |function: &str| after(function, "checked");
+    assert_eq!(
+        after("the_language_itself_fails", "fs::rename"),
+        told([("the_language_itself_fails", Not)])
+    );
+    assert_eq!(
+        ways("what_it_answers_fails"),
+        told([
+            ("what_it_answers_fails", Not),
+            ("what_it_answers_fails", Holds)
+        ])
+    );
+    assert_eq!(ways("itself_fails"), told([("itself_fails", Not)]));
+    assert_eq!(
+        ways("a_later_one_fails"),
+        told([("a_later_one_fails", Open)])
+    );
+    assert_eq!(ways("one_of_two_fails"), told([("one_of_two_fails", Open)]));
+}
