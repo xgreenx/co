@@ -15,7 +15,10 @@ use crate::{
     },
 };
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeSet,
+        HashSet,
+    },
     rc::Rc,
 };
 
@@ -48,11 +51,20 @@ impl<'f> Program<'f> {
 
     /// Whether a function or a closure runs one that it was handed or took from around it.
     fn asks(&self, path: &str) -> bool {
-        let bodies = self.bodies_of(path).iter();
-        let mut bodies = bodies.copied().filter(|_| self.is_function(path));
-        bodies.any(|one| {
-            let mut calls = self.bodies[one].calls();
-            calls.any(|(_, call)| self.is_unnamed(call))
+        self.asking().contains(path)
+    }
+
+    fn asking(&self) -> &HashSet<&'f str> {
+        self.asking.get_or_init(|| {
+            let named = self.functions().iter().copied().filter(|path| {
+                fits(LOCAL, path) || RUNS.iter().any(|one| fits(one, path))
+            });
+            let calls = named.chain([""]).flat_map(|path| self.callers(path));
+            let calls = calls.filter(|spot| {
+                self.call(*spot).is_some_and(|call| self.is_unnamed(call))
+            });
+            let paths = calls.map(|spot| self.bodies[spot.body].facts.path);
+            paths.filter(|path| self.is_function(path)).collect()
         })
     }
 
@@ -97,8 +109,20 @@ impl<'f> Program<'f> {
                 .copied()
                 .filter(|path| fits(LOCAL, path));
             let local = local.flat_map(|path| self.callers(path));
+            // A closure and a function by its name are seen through: only one that asks, in the same body, makes a difference.
+            let asking = self.asking().iter();
+            let asking: HashSet<usize> = asking
+                .flat_map(|path| self.handed(path).into_iter().chain(self.closures(path)))
+                .map(|spot| spot.body)
+                .collect();
+            let plain = self.running(|index| &index.plain);
+            let plain = plain.filter(|spot| asking.contains(&spot.body));
             let mut found = BTreeSet::new();
-            for spot in self.running().chain(local) {
+            for spot in self
+                .running(|index| &index.running)
+                .chain(plain)
+                .chain(local)
+            {
                 let code = &self.bodies[spot.body];
                 let runs = |call| self.runs_unnamed(code, call);
                 if !found.contains(&spot.body) && self.call(spot).is_some_and(runs) {

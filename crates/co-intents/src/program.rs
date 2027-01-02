@@ -727,6 +727,8 @@ pub struct Program<'f> {
     types: HashMap<&'f str, Type<&'f str>>,
     by_path: HashMap<&'f str, Vec<usize>>,
     elsewhere: OnceCell<HashMap<&'f str, Vec<usize>>>,
+    /// The functions and closures that run one which they were handed or took from around them.
+    pub(crate) asking: OnceCell<HashSet<&'f str>>,
     /// The bodies that may run a function which nothing in them names.
     pub(crate) unnamed: OnceCell<BTreeSet<usize>>,
     named: OnceCell<Named<'f>>,
@@ -800,6 +802,7 @@ impl<'f> Program<'f> {
             rules: RefCell::new(HashMap::new()),
             functions: OnceCell::new(),
             own: OnceCell::new(),
+            asking: OnceCell::new(),
             unnamed: OnceCell::new(),
         };
         for (home, of) in facts.iter().enumerate() {
@@ -856,10 +859,13 @@ impl<'f> Program<'f> {
             .collect()
     }
 
-    /// Where a call runs a function that it does not name, or hands on what may run one.
-    pub(crate) fn running(&self) -> impl Iterator<Item = Spot> {
-        self.crates.iter().flat_map(|home| {
-            let spots = home.facts.index().running.iter();
+    /// Where a call runs a function that it does not name, or hands on what may run one: what `list` of each crate has.
+    pub(crate) fn running(
+        &self,
+        list: impl Fn(&Index) -> &[Spot],
+    ) -> impl Iterator<Item = Spot> {
+        self.crates.iter().flat_map(move |home| {
+            let spots = list(home.facts.index()).iter();
             spots.map(|spot| Spot {
                 body: home.first + spot.body,
                 ..*spot
@@ -1086,6 +1092,11 @@ impl<'f> Program<'f> {
     /// Where a function is handed on as a value.
     pub(crate) fn handed(&self, path: &str) -> Vec<Spot> {
         self.spots(path, |index| &index.handed)
+    }
+
+    /// Where a closure is made.
+    pub(crate) fn closures(&self, path: &str) -> Vec<Spot> {
+        self.spots(path, |index| &index.closures)
     }
 
     /// Where a struct or a variant is made.

@@ -72,8 +72,10 @@ pub(crate) struct Index {
     pub(crate) asked: Lists<Spot>,
     /// The fields that are read somewhere.
     pub(crate) read: Vec<Name>,
-    /// The calls that run a function which they do not name, or hand on what may run one.
+    /// The calls that run a function which they do not name, or hand on what may run one, but for those in `plain`.
     pub(crate) running: Vec<Spot>,
+    /// Those that hand on nothing but functions by their names and closures that the body makes for them alone.
+    pub(crate) plain: Vec<Spot>,
 }
 
 impl Index {
@@ -101,6 +103,7 @@ impl Index {
             asked: found.asked.into(),
             read: found.read.into_iter().collect(),
             running: found.running,
+            plain: found.plain,
         }
     }
 
@@ -121,6 +124,8 @@ impl Index {
             closures,
             asked,
             read: _,
+            running: _,
+            plain: _,
         } = self;
         let spots = [
             callers, ends, taken, handed, makers, setters, lenders, closures, asked,
@@ -149,10 +154,39 @@ struct Found {
     asked: Spots,
     read: BTreeSet<Name>,
     running: Vec<Spot>,
+    plain: Vec<Spot>,
+}
+
+/// The locals of a body that are given a closure and read once: what lies in one is that closure and what it took.
+fn closures_alone(inside: &Inside<Name>) -> BTreeSet<usize> {
+    let writes = || inside.blocks.iter().flat_map(|block| &block.writes);
+    let calls = || {
+        inside.blocks.iter().filter_map(|block| match &block.end {
+            End::Call(call) => Some(call),
+            _ => None,
+        })
+    };
+    let given = writes().map(|write| &write.to);
+    let given = given.chain(calls().map(|call| &call.result));
+    let values = writes().flat_map(|write| &write.of);
+    let values = values.chain(calls().flat_map(|call| call.args.iter().chain(&call.by)));
+    let read = values.filter_map(|value| match value {
+        Value::Place(place) => Some(place),
+        _ => None,
+    });
+    let mut times = BTreeMap::new();
+    for place in given.chain(read) {
+        *times.entry(place.local).or_insert(0) += 1;
+    }
+    let closures = writes().filter(|write| matches!(write.makes, Makes::Closure(_)));
+    let whole = closures.filter(|write| write.to.steps.is_empty());
+    let locals = whole.map(|write| write.to.local);
+    locals.filter(|local| times[local] == 2).collect()
 }
 
 impl Found {
     fn take(&mut self, body: usize, inside: &Inside<Name>) {
+        let alone = closures_alone(inside);
         for (block, one) in inside.blocks.iter().enumerate() {
             let spot = |at| Spot { body, block, at };
             for (at, write) in one.writes.iter().enumerate() {
@@ -201,7 +235,19 @@ impl Found {
                     self.taken.entry(*of).or_default().push(end);
                 }
                 if call.by.is_some() || (0..call.args.len()).any(|at| call.may_run(at)) {
-                    self.running.push(end);
+                    let plain = |(at, arg): (usize, &Value<Name>)| match arg {
+                        Value::Place(place) => {
+                            !call.may_run(at)
+                                || (place.steps.is_empty()
+                                    && alone.contains(&place.local))
+                        }
+                        Value::Function(_) | Value::Fixed(_) => true,
+                        Value::Untold(_) => !call.may_run(at),
+                    };
+                    match call.by.is_none() && call.args.iter().enumerate().all(plain) {
+                        true => self.plain.push(end),
+                        false => self.running.push(end),
+                    }
                 }
                 self.values(call.by.as_slice(), end);
                 self.values(&call.args, end);
