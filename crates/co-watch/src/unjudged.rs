@@ -202,6 +202,26 @@ impl Unjudged {
         Ok(lead.unwrap_or_else(|| TEAM_LEAD.to_owned()))
     }
 
+    /// What `writer` hears of the note `id`, which has moved: no later pass tells of it.
+    fn outcome(
+        &self,
+        id: NoteId,
+        writer: String,
+        said: String,
+        brief: String,
+    ) -> Option<Tell> {
+        let text = match self.sends.reaches(&writer) {
+            Ok(true) => said,
+            // Whoever would hear it in the writer's place may not open what it quotes.
+            Ok(false) => return None,
+            Err(error) => {
+                tracing::warn!(%id, %error, "who hears of a note that was read is not known");
+                brief
+            }
+        };
+        Some(Tell::notice(To::chat(writer), text, Wake::Ride))
+    }
+
     /// Reads the oldest note that is due. Under a stop that leaves some rows out none is read either.
     fn reads_one(
         &mut self,
@@ -242,20 +262,7 @@ impl Unjudged {
                     told.failed.remove(&id);
                     told.spent = None;
                     done = Some(id);
-                    if let Some(writer) = writer {
-                        // Whoever would hear it in the writer's place may not open what it quotes. The note has moved, so
-                        // no later pass tells of it: where nobody knows who would hear it, the outcome goes out alone.
-                        let text = match self.sends.reaches(&writer) {
-                            Ok(reaches) => reaches.then_some(said),
-                            Err(error) => {
-                                tracing::warn!(%id, %error, "who hears of a note that was read is not known");
-                                Some(brief)
-                            }
-                        };
-                        tells.extend(text.map(|text| {
-                            Tell::notice(To::chat(writer), text, Wake::Ride)
-                        }));
-                    }
+                    tells.extend(writer.and_then(|to| self.outcome(id, to, said, brief)));
                 }
                 Reading::Spent => {
                     told.spent = Some(now.utc_day());
