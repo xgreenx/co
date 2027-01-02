@@ -4,7 +4,6 @@ use co_core::{
     Env,
     Refusal,
     SessionRecords,
-    System,
 };
 use co_watch::conversations::{
     exchange::Exchange,
@@ -21,7 +20,6 @@ use crate::cmd::{
             LiveChats,
         },
         opening::{
-            ClaudeCount,
             Reader,
             TakesReviews,
             WithRules,
@@ -74,10 +72,6 @@ impl Starting<'_> {
                 ringer: ringer.as_ref().map(OwnRinger::live),
             },
             opens: Box::new(WithSize {
-                counts: ClaudeCount {
-                    runner: System::default(),
-                    env: Env::current(),
-                },
                 store: Arc::clone(&daemon.store),
                 build: daemon.build.clone(),
                 home: daemon.home.clone(),

@@ -2,33 +2,22 @@
 //! reads the rules that the member works by.
 
 use std::{
-    cmp::Reverse,
-    env,
     ffi::OsString,
-    path::Path,
     process,
     sync::{
         Arc,
         Mutex,
     },
-    time::Duration,
 };
 
-use co_command::count::{
-    CountCall,
-    TextRequest,
-    Uncounted,
-};
 use co_core::{
     Build,
     CompanySession,
     Env,
     Home,
     Refusal,
-    System,
     SystemClock,
     Whole as _,
-    company::WAKE_MODEL,
     daemon::Caller,
 };
 use co_github::Mirrors;
@@ -63,7 +52,6 @@ use co_store::{
     task::Tasks as _,
 };
 use co_sys::Process;
-use co_usage::headless::SignedIn as _;
 use co_watch::{
     calls::{
         SeatTakes,
@@ -73,7 +61,6 @@ use co_watch::{
         Came,
         Crowded,
         LaidCalls,
-        Laying,
         Marks,
         Opened,
         Opens,
@@ -212,7 +199,6 @@ impl Reader {
             keeps,
             words,
             head,
-            kinds,
         } = SeatArgs::opened((&place, &self.store), (taken, &owed), &self.copies)?;
         let parts = calls.iter().flat_map(|call| SeenPart::marks(&call.printed));
         let look = keeps.map(|keeps| serde_json::to_string(&keeps));
@@ -225,10 +211,6 @@ impl Reader {
         Ok(Opened {
             calls,
             marks,
-            kinds: kinds
-                .into_iter()
-                .map(|kind| (kind.title, kind.bytes))
-                .collect(),
             ..Opened::default()
         })
     }
@@ -472,45 +454,10 @@ impl<O: Opens> Opens for WithRules<O> {
     }
 }
 
-/// How many kinds of a review are named where it does not fit.
-const KINDS: usize = 3;
-
-/// What counts the tokens of a text.
-pub trait CountsTokens: Send + 'static {
-    /// The tokens of `text`, as a model reads it.
-    fn tokens(&self, text: &str) -> Result<u64, Uncounted>;
-}
-
-/// Claude's API, asked as the user who signed in.
-pub struct ClaudeCount {
-    /// What runs curl.
-    pub runner: System,
-    /// The environment of the daemon.
-    pub env: Env,
-}
-
-impl ClaudeCount {
-    /// How long the count may take: the next chat waits for it.
-    const WITHIN: Duration = Duration::from_secs(10);
-    const CURL: &str = "/usr/bin/curl";
-}
-
-impl CountsTokens for ClaudeCount {
-    fn tokens(&self, text: &str) -> Result<u64, Uncounted> {
-        let env = self.env.clone().signed_in();
-        let call = CountCall::as_claude(&env, Path::new(Self::CURL), Self::WITHIN)?;
-        // The model that the members run on.
-        let request = TextRequest::of(&WAKE_MODEL, text);
-        call.count(&request, &env::temp_dir(), &self.runner)
-    }
-}
-
 /// Opens an action as `opens` does, and says of a review that it does not fit into the conversation it is laid into.
-pub struct WithSize<O, C> {
+pub struct WithSize<O> {
     /// What opens the action, with all that is laid for it.
     pub opens: O,
-    /// What counts the tokens.
-    pub counts: C,
     /// The staff log.
     pub store: Arc<Store>,
     /// The settings.
@@ -519,7 +466,7 @@ pub struct WithSize<O, C> {
     pub home: Home,
 }
 
-impl<O, C: CountsTokens> WithSize<O, C> {
+impl<O> WithSize<O> {
     /// Whether the review of `opened` leaves the conversation that `came` to it so full that Claude Code shortens it soon.
     fn crowded(
         &self,
@@ -537,39 +484,20 @@ impl<O, C: CountsTokens> WithSize<O, C> {
         let held = transcript.map_err(Refusal::of)?;
         let held = held.map(|transcript| transcript.context());
         let held = held.transpose().map_err(Refusal::of)?.flatten();
-        let is_near =
-            |laid: u64| size.is_near(held.unwrap_or_default().saturating_add(laid));
-        let text: String = opened
-            .calls
-            .iter()
-            .map(|call| call.printed.as_str())
-            .collect();
-        // A token takes a byte or more, so a text of fewer bytes than there is room fits without a count.
-        if !is_near(u64::try_from(text.len()).map_err(Refusal::of)?) {
-            return Ok(None);
-        }
-        let laid = match self.counts.tokens(&text) {
-            Ok(tokens) if !is_near(tokens) => return Ok(None),
-            Ok(tokens) => Laying::Tokens(tokens),
-            Err(error) => {
-                tracing::warn!(session = came.session, action = %came.action, %error, "the tokens of a review are not counted");
-                Laying::Characters(text.chars().count())
-            }
-        };
-        let mut kinds = opened.kinds.clone();
-        kinds.sort_by_key(|(_, bytes)| Reverse(*bytes));
-        let parts = kinds.into_iter().take(KINDS);
-        let parts = parts.map(|(kind, bytes)| (kind, bytes * 100 / text.len().max(1)));
-        Ok(Some(Crowded {
+        let held = held.unwrap_or(Crowded::BEGINS);
+        let length = self.build.review_length().map_err(Refusal::of)?;
+        let laid =
+            length.tokens_in(opened.calls.iter().map(|call| call.printed.len()).sum());
+        let crowded = Crowded {
             laid,
             held,
             most: size.by_claude(),
-            kinds: parts.filter(|(_, part)| *part > 0).collect(),
-        }))
+        };
+        Ok(size.is_near(held.saturating_add(laid)).then_some(crowded))
     }
 }
 
-impl<O: Opens, C: CountsTokens> Opens for WithSize<O, C> {
+impl<O: Opens> Opens for WithSize<O> {
     fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
         let mut opened = self.opens.opens(came)?;
         if matches!(came.action.act, Act::Review { .. }) {

@@ -79,7 +79,6 @@ use co_watch::{
             Exchange,
             Kept,
             LaidCalls,
-            Laying,
             Marks,
             Next,
             Opened,
@@ -196,7 +195,7 @@ impl Opens for Fake {
         Ok(Opened {
             calls,
             marks,
-            crowded: state.crowded.clone(),
+            crowded: state.crowded,
             ..Opened::default()
         })
     }
@@ -553,21 +552,18 @@ fn a_chat_that_comes_to_a_review_has_it_before_its_first_call() -> Outcome {
     Ok(())
 }
 
-/// Breaks: start the reader without a word; tell nobody who leads the task; call a review too large that would fit alone; or give a
-/// number of tokens that nobody counted.
+/// Breaks: start the reader without a word; tell nobody who leads the task; call a review too large that would fit alone; or
+/// hold what each chat begins with for earlier text.
 #[test]
 fn a_review_that_does_not_fit_is_told_to_its_reader_and_its_lead() -> Outcome {
     let shown = ShownCall {
         command: "co pr take".to_owned(),
         printed: "the change".to_owned(),
     };
-    let too_large = "takes 759144 tokens, beside 45000 tokens that stood in the chat before. It is too large by itself";
-    let full = "takes 200000 tokens, beside 450000 tokens that stood in the chat before. It would fit alone";
-    let uncounted = "takes 1719780 characters, beside what each chat begins with. How many tokens those are was not counted";
     for (laid, held, says) in [
-        (Laying::Tokens(759_144), Some(45_000), too_large),
-        (Laying::Tokens(200_000), Some(450_000), full),
-        (Laying::Characters(1_719_780), None, uncounted),
+        (580_000, Crowded::BEGINS, "It is too large by itself"),
+        (200_000, 450_000, "It would fit alone"),
+        (200_000, 350_000, "almost no room"),
     ] {
         let mut case = Case::open()?;
         case.set(|state| {
@@ -576,7 +572,6 @@ fn a_review_that_does_not_fit_is_told_to_its_reader_and_its_lead() -> Outcome {
                 laid,
                 held,
                 most: 600_000,
-                kinds: vec![("Its tests and test data".to_owned(), 77)],
             });
         });
         fs::write(case.build.path().join("begins.jsonl"), NAMED_BEGINS)?;
@@ -595,13 +590,10 @@ fn a_review_that_does_not_fit_is_told_to_its_reader_and_its_lead() -> Outcome {
         };
         assert!(!reader.notice && lead.notice, "{tells:?}");
         for tell in [reader, lead] {
-            assert!(tell.text.contains(says), "{}", tell.text);
-            assert!(
-                tell.text.contains("Its tests and test data (77%)")
-                    && tell.text.contains("before it holds 600000"),
-                "{}",
-                tell.text
-            );
+            let size = format!("about {laid} tokens, and the chat held about {held} ");
+            for part in [says, &size, "before it holds 600000"] {
+                assert!(tell.text.contains(part), "{part}: {}", tell.text);
+            }
         }
     }
     Ok(())

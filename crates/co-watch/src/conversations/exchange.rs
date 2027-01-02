@@ -265,71 +265,36 @@ pub struct LaidCalls {
 }
 
 /// A review and the conversation that it is laid into, of which Claude Code shortens a part before the verdict.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Crowded {
-    /// How long the review is.
-    pub laid: Laying,
-    /// The tokens that the conversation held before it, by its last call; none for one without a call, which begins with the
-    /// texts of its role alone.
-    pub held: Option<u64>,
+    /// About how many tokens the review takes.
+    pub laid: u64,
+    /// The tokens that the conversation held before it: by its last call, or [`Crowded::BEGINS`] where none tells.
+    pub held: u64,
     /// The tokens at which Claude Code shortens it.
     pub most: u64,
-    /// What the review has of each kind, such as the callers, in hundredths of it, the largest first.
-    pub kinds: Vec<(String, usize)>,
 }
 
-/// How long a review is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Laying {
-    /// In tokens, as the API counted them.
-    Tokens(u64),
-    /// In characters, where nobody counted it.
-    Characters(usize),
+impl Crowded {
+    /// About the tokens that a conversation begins with: the texts of its role and its tools.
+    pub const BEGINS: u64 = 50_000;
 }
 
 impl fmt::Display for Crowded {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Crowded {
-            laid,
-            held,
-            most,
-            kinds,
-        } = self;
-        let before = held.unwrap_or_default();
-        let beside = match held {
-            Some(held) => format!(", beside {held} tokens that stood in the chat before"),
-            None => ", beside what each chat begins with".to_owned(),
+        let Crowded { laid, held, most } = *self;
+        let why = if laid.saturating_add(Self::BEGINS) >= most {
+            "It is too large by itself"
+        } else if laid.saturating_add(held) >= most {
+            "It would fit alone, and the chat is full of earlier text"
+        } else {
+            "Together they leave almost no room"
         };
-        match laid {
-            Laying::Tokens(tokens) => {
-                write!(f, "The review takes {tokens} tokens{beside}. ")?;
-                let why = match (tokens >= most, tokens.saturating_add(before) >= *most) {
-                    (true, _) => "It is too large by itself",
-                    (false, true) => {
-                        "It would fit alone, and the chat is full of earlier text"
-                    }
-                    (false, false) => "Together they leave almost no room",
-                };
-                write!(
-                    f,
-                    "{why}: Claude Code shortens a chat before it holds {most}."
-                )?;
-            }
-            Laying::Characters(characters) => write!(
-                f,
-                "The review takes {characters} characters{beside}. How many tokens those are was not counted, so it may not fit: \
-                 Claude Code shortens a chat before it holds {most} tokens."
-            )?,
-        }
-        let kinds: Vec<String> = kinds
-            .iter()
-            .map(|(kind, part)| format!("{kind} ({part}%)"))
-            .collect();
-        match kinds.is_empty() {
-            true => Ok(()),
-            false => write!(f, " The most of it: {}.", kinds.join("; ")),
-        }
+        write!(
+            f,
+            "The review takes about {laid} tokens, and the chat held about {held} before it. {why}: Claude Code shortens a chat \
+             before it holds {most}."
+        )
     }
 }
 
@@ -342,8 +307,6 @@ pub struct Opened {
     pub left: Vec<String>,
     /// What is written down once the conversation holds them.
     pub marks: Marks,
-    /// The bytes that a review has of each kind, such as the callers.
-    pub kinds: Vec<(String, usize)>,
     /// That a review does not fit into the conversation; none where it does.
     pub crowded: Option<Crowded>,
 }
@@ -1455,7 +1418,7 @@ impl<C: Chats> Exchange<C> {
             None
         });
         let wakes = self.wakes(&roster, (session, one), opened.as_ref());
-        let crowded = opened.as_ref().and_then(|laid| laid.crowded.as_ref());
+        let crowded = opened.as_ref().and_then(|laid| laid.crowded);
         let lead = crowded.and_then(|crowded| {
             self.warns(&roster, (session, one), crowded)
                 .unwrap_or_else(|why| {
@@ -1472,7 +1435,7 @@ impl<C: Chats> Exchange<C> {
         &self,
         roster: &Roster,
         (session, one): (&str, &Move),
-        crowded: &Crowded,
+        crowded: Crowded,
     ) -> Result<Option<Tell>, Refusal> {
         let Act::Review { change, .. } = &one.action.act else {
             return Ok(None);
@@ -1572,7 +1535,6 @@ impl<C: Chats> Exchange<C> {
             calls,
             left,
             marks,
-            kinds: _,
             crowded,
         } = self.opens.opens(came)?;
         tracing::info!(session, action = %one.action, calls = calls.len(), took = ?began.elapsed(), "an action is opened for a chat");
@@ -1743,7 +1705,7 @@ impl<C: Chats> Exchange<C> {
             ),
             _ => format!("`co action {action}` prints where it stands"),
         };
-        let crowded = opened.and_then(|laid| laid.crowded.as_ref());
+        let crowded = opened.and_then(|laid| laid.crowded);
         let crowded = crowded.map(|crowded| {
             format!(
                 " **Claude Code may shorten this chat before you have judged the review.** {crowded} Nothing was left out. What a \

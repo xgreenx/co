@@ -16,7 +16,6 @@ use std::{
 };
 
 use co_cli::cmd::daemon::opening::{
-    CountsTokens,
     OwnSeat,
     Reader,
     TakesReviews,
@@ -24,7 +23,6 @@ use co_cli::cmd::daemon::opening::{
     WithRules,
     WithSize,
 };
-use co_command::count::Uncounted;
 use co_core::{
     At,
     Body,
@@ -103,7 +101,6 @@ use co_watch::conversations::exchange::{
     Came,
     Crowded,
     LaidCalls,
-    Laying,
     Opened,
     Opens,
 };
@@ -534,7 +531,6 @@ fn a_review_that_goes_on_elsewhere_is_not_opened() -> Outcome {
 #[derive(Default)]
 struct Gives {
     calls: Vec<ShownCall>,
-    kinds: Vec<(String, usize)>,
     landed: AtomicUsize,
 }
 
@@ -542,7 +538,6 @@ impl Opens for Gives {
     fn opens(&self, _: Came<'_>) -> Result<Opened, Refusal> {
         Ok(Opened {
             calls: self.calls.clone(),
-            kinds: self.kinds.clone(),
             ..Opened::default()
         })
     }
@@ -565,7 +560,7 @@ impl Laid for Opened {
             length: 1,
             commands: Vec::new(),
             left: self.left.clone(),
-            crowded: self.crowded.clone(),
+            crowded: self.crowded,
         }
     }
 }
@@ -670,60 +665,47 @@ fn a_review_lies_behind_the_rules_that_its_reader_works_by() -> Outcome {
     Ok(())
 }
 
-/// Counts a text as it is set to, or doesn't.
-struct Counts(Option<u64>);
-
-impl CountsTokens for Counts {
-    fn tokens(&self, _: &str) -> Result<u64, Uncounted> {
-        self.0.ok_or(Uncounted::NoSignIn)
-    }
-}
-
-/// The chat holds 300,000 tokens, and Claude Code shortens it at 400,000. Breaks: say of a review that fits that it does not; leave out
-/// the text of its rules, or what the chat holds; take characters for tokens; keep silent where nobody counted; or ask for a count where
-/// the bytes alone tell that it fits.
+/// Claude Code shortens the chat at 400,000 tokens, and a text takes 400 of them for 1,000 bytes. Breaks: say of a review that fits that
+/// it does not; take bytes for tokens; leave out what the chat holds, or what each begins with where no call tells; or say it of a row.
 #[test]
 fn a_review_that_fills_its_chat_says_how_large_it_is() -> Outcome {
     let review: Action = "developer/review/xgreenx/co#7".parse()?;
     let row: Action = "developer/work/T-0001/Page".parse()?;
-    let crowded = |action: &Action, bytes: usize, counted: Option<u64>| -> Outcome<_> {
+    let crowded = |action: &Action, bytes: usize, held: Option<u64>| -> Outcome<_> {
         let case = with_rules()?;
-        case.holds(&Case::call(300_000))?;
+        if let Some(held) = held {
+            case.holds(&Case::call(held))?;
+        }
         let printed = "a".repeat(bytes);
         let opens = WithSize {
             opens: Gives {
                 calls: vec![shown("co pr take 7", &printed)],
-                kinds: vec![
-                    ("What it is for".to_owned(), bytes / 10),
-                    ("Its tests and test data".to_owned(), bytes / 2),
-                ],
                 ..Gives::default()
             },
-            counts: Counts(counted),
             store: Arc::clone(case.folder.shared()),
             build: Build::at(case.folder.suite().root().join("settings")),
             home: Home::at(case.home.path()),
         };
         Ok(opens.opens(action.comes())?.crowded)
     };
-    assert_eq!(crowded(&review, 59_999, None)?, None, "nothing is counted");
-    assert_eq!(crowded(&review, 200_000, Some(59_999))?, None);
-    assert_eq!(crowded(&row, 200_000, Some(90_000))?, None, "a row");
-    let full = crowded(&review, 200_000, Some(60_000))?.ok_or("it fills the chat")?;
-    assert_eq!(
-        full,
-        Crowded {
-            laid: Laying::Tokens(60_000),
-            held: Some(300_000),
+    let says = |laid, held| {
+        Some(Crowded {
+            laid,
+            held,
             most: 400_000,
-            kinds: vec![
-                ("Its tests and test data".to_owned(), 50),
-                ("What it is for".to_owned(), 10),
-            ],
-        }
+        })
+    };
+    assert_eq!(crowded(&review, 147_500, Some(300_000))?, None);
+    assert_eq!(crowded(&row, 150_000, Some(300_000))?, None, "a row");
+    assert_eq!(
+        crowded(&review, 150_000, Some(300_000))?,
+        says(60_000, 300_000)
     );
-    let uncounted = crowded(&review, 200_000, None)?.ok_or("it may not fit")?;
-    assert_eq!(uncounted.laid, Laying::Characters(200_000));
+    assert_eq!(crowded(&review, 772_500, None)?, None);
+    assert_eq!(
+        crowded(&review, 775_000, None)?,
+        says(310_000, Crowded::BEGINS)
+    );
     Ok(())
 }
 

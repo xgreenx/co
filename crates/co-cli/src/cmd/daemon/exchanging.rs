@@ -68,10 +68,6 @@ use co_watch::{
     kernel::Kernel,
     watcher::Input,
 };
-use jiff::{
-    SignedDuration,
-    Timestamp,
-};
 use rustix::process::{
     Pid,
     Signal,
@@ -80,9 +76,6 @@ use rustix::process::{
 
 /// How long after a person's words to a chat it keeps its conversation.
 const TYPED: Duration = Duration::from_secs(10 * 60);
-/// How long after its last call a chat keeps a conversation that its program is to shorten: a summary takes one to two minutes, and a
-/// chat whose program makes none goes on all the same.
-const SHORTENED: SignedDuration = SignedDuration::from_mins(3);
 /// How long a process has to end.
 const END: Duration = Duration::from_secs(20);
 
@@ -390,23 +383,6 @@ impl KnowsIdle for IdleChats {
     }
 }
 
-impl LiveChats {
-    /// What keeps the chat of `session` while its program shortens the conversation that it is about to leave; none once that is
-    /// done, or [`SHORTENED`] passed.
-    fn is_shortened(&self, session: &str) -> Result<Option<Kept>, Refusal> {
-        let roster = self.looks.reading().roster()?;
-        let outgrown = self
-            .looks
-            .outgrown(&self.processes.home, &roster, session)?;
-        let rests =
-            outgrown.and_then(|call| Some(Timestamp::now().duration_since(call.at?)));
-        let waits = rests.is_some_and(|rests| rests < SHORTENED);
-        Ok(waits.then(|| {
-            Kept::Other("its conversation is too long and is shortened first".to_owned())
-        }))
-    }
-}
-
 impl Chats for LiveChats {
     fn next(
         &self,
@@ -462,10 +438,7 @@ impl Chats for LiveChats {
 
     fn keeps(&self, session: &str) -> Result<Option<Kept>, Refusal> {
         let live = self.processes.live(session)?;
-        let why = match self.processes.keeps_of(session, &live)? {
-            None if !live.is_empty() => self.is_shortened(session)?,
-            why => why,
-        };
+        let why = self.processes.keeps_of(session, &live)?;
         if why.is_some() {
             // Not read again: a turn that ended since would look as if it had rested all along.
             for record in live {

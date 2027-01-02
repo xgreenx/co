@@ -12,7 +12,6 @@ use co_core::{
     MetEnd,
     MetSaid,
     PrDecided,
-    RestsOn,
     ReviewsJudged,
     Scope,
     StaffLimits,
@@ -1347,7 +1346,7 @@ fn the_first_call_records_a_verdict_and_brings_what_people_wrote() {
 
 /// The change was laid in the auditor's chat in one part. Breaks: say nothing of a shortened chat to whoever reads the verdict, to its
 /// writer or to the lead; say it of a chat that holds the change, or of one that had it printed again since; or take the look at another
-/// commit for one at this, or a part that was never printed for a read one.
+/// commit for one at this; say it where only a look that a subagent read is missing; or end its writer's turn over it.
 #[test]
 fn a_verdict_says_that_the_chat_was_shortened_behind_the_change()
 -> Result<(), Box<dyn Error>> {
@@ -1356,12 +1355,14 @@ fn a_verdict_says_that_the_chat_was_shortened_behind_the_change()
     // The change was printed when the transcript had each of these lengths.
     let first = 3;
     let again = first + COMPACTED.len();
-    for (head, behind, lengths, rests_on) in [
-        (HEAD, "", vec![first], Some(RestsOn::Whole)),
-        (HEAD, "", vec![], Some(RestsOn::Part)),
-        (HEAD, COMPACTED, vec![first], Some(RestsOn::Summary)),
-        (HEAD, COMPACTED, vec![first, again], Some(RestsOn::Whole)),
-        (&*other, COMPACTED, vec![first], None),
+    for (head, behind, lengths, for_another, is_told) in [
+        (HEAD, "", vec![first], false, false),
+        (HEAD, "", vec![], false, false),
+        (HEAD, COMPACTED, vec![first], false, true),
+        (HEAD, COMPACTED, vec![first, again], false, false),
+        (HEAD, "", vec![first], true, false),
+        (HEAD, COMPACTED, vec![first], true, true),
+        (&*other, COMPACTED, vec![first], false, false),
     ] {
         let spoken = Spoken::new();
         let home = Home::at(spoken.desk.case.home.path());
@@ -1374,9 +1375,19 @@ fn a_verdict_says_that_the_chat_was_shortened_behind_the_change()
             words: Default::default(),
         };
         let file = format!("{}-9.json", REPO.replace('/', "-"));
-        let kept = Kept {
-            before: None,
-            last: look,
+        let another = Look {
+            parts: vec![["another-mark".to_owned()].into()],
+            ..look.clone()
+        };
+        let kept = match for_another {
+            true => Kept {
+                before: Some(look),
+                last: another,
+            },
+            false => Kept {
+                before: None,
+                last: look,
+            },
         };
         kept.write(&home.cache("co/looks").join(&conversation).join(file))?;
         fs::write(&spoken.transcript, format!("{{}}\n{behind}"))?;
@@ -1388,7 +1399,7 @@ fn a_verdict_says_that_the_chat_was_shortened_behind_the_change()
         fs::write(home.cache("co/seen").join(&conversation), seen)?;
 
         spoken.desk.inbox("team-lead");
-        let (_, said) = spoken.approves();
+        let (left, said) = spoken.approves();
         let task = spoken
             .desk
             .case
@@ -1396,17 +1407,11 @@ fn a_verdict_says_that_the_chat_was_shortened_behind_the_change()
             .store()
             .load(&spoken.desk.case.task)?;
         let given = task.verdicts().next_back().ok_or("a verdict")?;
-        assert_eq!(given.body.rests_on, rests_on, "{said}");
-        let is_told = rests_on == Some(RestsOn::Summary);
+        assert_eq!(given.body.from_summary, is_told, "{said}");
+        assert_eq!(left == Leaves::More, is_told, "{said}");
         assert_eq!(said.contains("This chat was shortened"), is_told, "{said}");
         let thread = fs::read_to_string(spoken.desk.thread())?;
         assert_eq!(thread.contains("from a summary: "), is_told, "{thread}");
-        let is_part = rests_on == Some(RestsOn::Part);
-        assert_eq!(
-            thread.contains("a part of the change unread"),
-            is_part,
-            "{thread}"
-        );
         let inbox = spoken.desk.inbox("team-lead").join("\n");
         assert_eq!(inbox.contains("approve on "), is_told, "{inbox}");
     }

@@ -149,7 +149,7 @@ pub struct LastVerdict {
     pub own: bool,
     /// The push it was given on, in words; empty where it was given on the pull request.
     pub given_on: String,
-    /// What stands behind its decision of what it rests on; empty where that is the whole change.
+    /// That it rests on a summary, as it stands behind its decision; empty where it does not.
     pub basis: &'static str,
 }
 

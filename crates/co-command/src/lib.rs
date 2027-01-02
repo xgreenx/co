@@ -13,7 +13,6 @@
 
 mod args;
 pub mod aws;
-pub mod count;
 pub mod curl;
 pub mod ghapp;
 pub mod git;

@@ -21,7 +21,6 @@ use co_core::{
     NamesChange as _,
     PullRequestRef,
     Refusal,
-    RestsOn,
     ReviewLength,
     Scope,
     Sha,
@@ -48,7 +47,6 @@ use co_review::{
     },
     reading::{
         Beside,
-        Kind,
         Part,
         Printed,
         Reading,
@@ -349,8 +347,6 @@ struct Gave {
     words: Vec<String>,
     /// The commit under review; none where `co code` can't read it.
     head: Option<Sha>,
-    /// What the text has of each kind.
-    kinds: Vec<Kind>,
 }
 
 /// What a take prints for a chat.
@@ -363,8 +359,6 @@ pub(crate) struct Prints {
     pub(crate) words: Vec<String>,
     /// The commit of the pull request that they are about; none where `co code` can't read it.
     pub(crate) head: Option<Sha>,
-    /// What they have of each kind.
-    pub(crate) kinds: Vec<Kind>,
 }
 
 impl Written {
@@ -419,27 +413,36 @@ impl Forms<'_> {
         })
     }
 
-    /// What the verdict of whoever asks on `pr` at `head` rests on, by what the conversation that asks was given of it last. None
-    /// outside of a conversation, and for one that was given nothing of that commit.
-    pub(crate) fn rests_on(
+    /// Whether the conversation that asks was shortened behind what it was given of `pr` at `head`, and holds no such look whole
+    /// any more. Not outside of a conversation, nor in one that was given nothing of that commit.
+    pub(crate) fn is_from_summary(
         &self,
         place: &Company<'_>,
         pr: &PullRequestRef,
         head: &Sha,
-    ) -> Result<Option<RestsOn>, Refusal> {
+    ) -> Result<bool, Refusal> {
         let Some(conversation) = Conversation::of_env(place.env()) else {
-            return Ok(None);
+            return Ok(false);
         };
-        let kept = Kept::read(&self.kept(pr, &conversation)?);
-        let Some(Kept { last, .. }) = kept.filter(|kept| kept.last.head == *head) else {
-            return Ok(None);
+        let Some(Kept { before, last }) = Kept::read(&self.kept(pr, &conversation)?)
+        else {
+            return Ok(false);
         };
-        match Seen::of(place.home()?, &conversation).holds(&last) {
-            Ok(()) => Ok(Some(RestsOn::Whole)),
-            Err(Lost::Compacted) => Ok(Some(RestsOn::Summary)),
-            Err(Lost::Unseen) => Ok(Some(RestsOn::Part)),
-            Err(Lost::Unread(error)) => Err(Refusal::of(error)),
+        let seen = Seen::of(place.home()?, &conversation);
+        let mut is_compacted = false;
+        // The last one may have been for a subagent, whose conversation this is not.
+        for look in [Some(last), before].into_iter().flatten() {
+            if look.head != *head {
+                continue;
+            }
+            match seen.holds(&look) {
+                Ok(()) => return Ok(false),
+                Err(Lost::Compacted) => is_compacted = true,
+                Err(Lost::Unseen) => {}
+                Err(Lost::Unread(error)) => return Err(Refusal::of(error)),
+            }
         }
+        Ok(is_compacted)
     }
 
     /// The marks of each part of the text of `pr`, as it is printed first and again.
@@ -654,7 +657,6 @@ impl SeatArgs {
                 keeps: None,
                 words: told(&words),
                 head: read,
-                kinds: Vec::new(),
             }));
         }
         // A conversation without an earlier look has nothing that a change since its member's verdict could rest on.
@@ -702,7 +704,6 @@ impl SeatArgs {
             keeps: None,
             words: Vec::new(),
             head: read.clone(),
-            kinds: text.kinds().to_vec(),
         });
         if let Some((_, look, rests)) = given {
             let look = Look {
@@ -716,7 +717,6 @@ impl SeatArgs {
                         keeps,
                         words: Vec::new(),
                         head: read,
-                        kinds: text.kinds().to_vec(),
                     });
                 }
                 Reads::Member { .. } => {
@@ -748,19 +748,12 @@ impl SeatArgs {
         let mut out = Vec::new();
         let by = Reads::Chat(copies);
         let gave = SeatArgs::tells((place, store), &mut out, (taken, owed), by)?;
-        let Some(Gave {
-            keeps,
-            words,
-            head,
-            kinds,
-        }) = gave
-        else {
+        let Some(Gave { keeps, words, head }) = gave else {
             return Ok(Prints {
                 calls: Vec::new(),
                 keeps: None,
                 words: Vec::new(),
                 head: None,
-                kinds: Vec::new(),
             });
         };
         let shown = |command: String, out: Vec<u8>| {
@@ -774,7 +767,6 @@ impl SeatArgs {
                 keeps,
                 words,
                 head,
-                kinds,
             });
         };
         let forms = Forms::of(place, store, None)?;
@@ -790,7 +782,6 @@ impl SeatArgs {
             keeps,
             words,
             head,
-            kinds,
         })
     }
 }

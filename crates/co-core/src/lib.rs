@@ -216,7 +216,6 @@ pub use event::{
     ReposAdded,
     ReposRemoved,
     Resolved,
-    RestsOn,
     Resumed,
     ReviewEnded,
     ReviewOwed,

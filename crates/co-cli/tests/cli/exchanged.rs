@@ -642,7 +642,7 @@ fn a_chat_whose_member_is_being_woken_does_not_end() -> Outcome {
 
 /// The member worked on a row, took the next one and has a review too. Breaks: answer the review first, and nothing starts the
 /// chat again; wake a member at rest for its next row; keep it from the review that it still ends; move a chat that nobody
-/// exchanges; or leave a conversation too long that its chat is about to leave, which would come back so, and let the chat go before that.
+/// exchanges; or shorten a conversation that its chat is about to leave.
 #[test]
 fn a_next_row_goes_on_before_a_review() -> Outcome {
     for is_exchanged in [true, false] {
@@ -672,16 +672,8 @@ fn a_next_row_goes_on_before_a_review() -> Outcome {
         assert_eq!(is_due, is_exchanged, "{due:?}");
         case.shortens_at_300_000()?;
         case.holds(&Case::call(300_001))?;
-        assert!(case.asks::<ShortensRoute>(&RUNS.to_owned())?);
-        // The chat rests: nothing but the summary that it makes now keeps it.
-        case.records(process::id(), (DEV, RUNS), "idle")?;
-        let keeps = || -> Outcome<Option<String>> {
-            Ok(case.chats().keeps(DEV)?.map(|why| why.to_string()))
-        };
-        let why = keeps()?.ok_or("the chat goes")?;
-        assert!(why.contains("is shortened first"), "{why}");
-        case.holds(&Case::call(300_000))?;
-        assert_eq!(keeps()?, None, "it is short enough");
+        let shortens = case.asks::<ShortensRoute>(&RUNS.to_owned())?;
+        assert_eq!(shortens, !is_exchanged);
         let moves = || -> Outcome<Vec<String>> {
             let next = case.chats().next(&BTreeMap::new(), &|_| true)?.into_iter();
             Ok(next.map(|next| next.session).collect())

@@ -2,22 +2,32 @@
 //! session is given it. The count is free.
 
 use std::{
+    io::{
+        self,
+        Write as _,
+    },
     panic,
     path::PathBuf,
     thread,
     time::Duration,
 };
 
-use co_command::count::{
-    CountCall,
-    Uncounted,
+use co_command::curl::CurlCall;
+use co_core::{
+    Env,
+    RunError,
+    attached::FileKind,
 };
-use co_core::attached::FileKind;
 use co_usage::prices::{
     Most,
     Prices,
 };
-use serde::Serialize;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use tempfile::NamedTempFile;
+use thiserror::Error;
 
 use crate::{
     asks::Answerer,
@@ -34,11 +44,37 @@ use crate::{
     },
 };
 
+/// Where the tokens of a request are counted.
+const COUNT: &str = "https://api.anthropic.com/v1/messages/count_tokens";
+/// The version of the API that this reads.
+const VERSION: &str = "anthropic-version: 2023-06-01";
 /// How long one try may take.
 const WITHIN: Duration = Duration::from_secs(30);
+/// The most bytes of a count.
+const LONGEST: u64 = 64 * 1024;
 /// The part of an answer's dollars that the PDFs of its message may cost: the session looks at its own limit only once it
 /// has read them, and the answer has to be paid besides.
 const SHARE: f64 = 0.6;
+
+/// Why the tokens of a file are not known. It quotes nothing of the file.
+#[derive(Debug, Error)]
+enum Uncounted {
+    #[error("the file did not write: {0}")]
+    Disk(#[from] io::Error),
+    #[error("{0}")]
+    Json(#[from] serde_json::Error),
+    #[error("{0}")]
+    Run(#[from] RunError),
+    /// The API was not reached, or refused.
+    #[error("{0}")]
+    Refused(String),
+}
+
+/// What the API counted.
+#[derive(Deserialize)]
+struct Counted {
+    input_tokens: u64,
+}
 
 impl Answerer {
     /// Leaves out each PDF of `files` that costs more to read, at `prices`, than those before it left of its part of
@@ -126,8 +162,30 @@ impl Answerer {
             model: Prices::name(&self.model),
             messages: [Said::by_user(&blocks)],
         };
-        CountCall::signed(&key.header(), curl, WITHIN)
-            .twice()
-            .count(&request, &self.folder, &*self.runner)
+        // curl reads the file's bytes from here; they go with `body`.
+        let mut body = NamedTempFile::new_in(&self.folder)?;
+        serde_json::to_writer(&mut body, &request)?;
+        body.flush()?;
+        let command = CurlCall::to(COUNT, WITHIN)
+            .by(curl)
+            .flag("fail")
+            .text("proto", "=https")
+            .text("header", &key.header())
+            .text("header", VERSION)
+            .text("header", "content-type: application/json")
+            .text("data-binary", &format!("@{}", body.path().display()))
+            .number("max-filesize", LONGEST)
+            .number("retry", 1)
+            // Time for the second try.
+            .command(WITHIN.saturating_add(Duration::from_secs(5)))
+            .cwd(&self.folder)
+            .env(Env::system());
+        let done = self.runner.run(&command)?;
+        if !done.succeeded() {
+            let said = String::from_utf8_lossy(&done.stderr).trim().to_owned();
+            return Err(Uncounted::Refused(said));
+        }
+        let Counted { input_tokens } = serde_json::from_slice(&done.stdout)?;
+        Ok(input_tokens)
     }
 }

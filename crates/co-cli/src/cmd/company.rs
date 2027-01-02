@@ -1243,6 +1243,7 @@ impl fmt::Display for Recorded<'_> {
             write!(f, " at {sha}")?;
         }
         f.write_str(&Verdict::claims(&verdict.checks))?;
+        f.write_str(verdict.basis())?;
         if let Some(limit) = &verdict.beside {
             write!(
                 f,

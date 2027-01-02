@@ -39,10 +39,7 @@ use co_review::{
         StrangeRoute,
     },
 };
-use co_session::{
-    context::Call,
-    transcript::Transcript,
-};
+use co_session::transcript::Transcript;
 use co_store::{
     action::{
         Act,
@@ -173,17 +170,68 @@ impl Freshness {
         Ok(())
     }
 
-    /// Whether `conversation`, which the member that `caller` asks for runs, is longer than its role's may be, as
-    /// [`LiveLooks::outgrown`] says. Never for any other.
+    /// Whether `conversation`, which the member that `caller` asks for runs, is longer than its role's may be by the settings. Never
+    /// for any other, for one that its chat is about to leave, for that of a review, which has room for the whole change, and for
+    /// one in which nothing is left to do.
     fn shortens(&self, caller: &Caller, conversation: &str) -> Result<bool, Refusal> {
         let session = self.identify.asking(caller)?.member;
         let roster = self.store.reading().roster()?;
         let running = roster.running.get(session.as_str());
-        if running.is_none_or(|running| running.conversation != conversation) {
+        let runs = running.is_some_and(|running| running.conversation == conversation);
+        let member = roster.by_session(session.as_str());
+        let Some(member) = member.filter(|_| runs) else {
+            return Ok(false);
+        };
+        let size = self.looks.settings().build.compaction(Some(&member.role))?;
+        let Some(size) = size.filter(Compaction::is_by_co) else {
+            return Ok(false);
+        };
+        let known = roster.known_to(session.as_str(), conversation);
+        let reviews = Action::keeper(known).is_some_and(|one| one.reviewed().is_some());
+        // Whoever keeps one conversation for all work has no other one for a review.
+        if reviews
+            && Exchanges::chats(&self.looks.settings(), &roster)?
+                .contains(session.as_str())
+        {
             return Ok(false);
         }
-        let outgrown = self.looks.outgrown(&self.home, &roster, session.as_str())?;
-        Ok(outgrown.is_some())
+        let have = self.looks.assignments(&roster)?;
+        if have.next(session.as_str()).is_some() {
+            return Ok(false);
+        }
+        let unread =
+            |error| Refusal::new(format!("the conversation did not read: {error}"));
+        let id = conversation.parse().map_err(Refusal::of)?;
+        let transcript =
+            Transcript::of_session(&self.home.claude_projects(), &id).map_err(unread)?;
+        let tokens = match transcript {
+            Some(transcript) => transcript.context().map_err(unread)?,
+            None => None,
+        };
+        Ok(tokens.is_some_and(|tokens| size.is_due(tokens)) && !self.is_done(known)?)
+    }
+
+    /// Whether nothing is left to do in a conversation that was given all of `known`, whose summary nobody would go on with: each is
+    /// over, or is the work on a row that waits for its merge alone.
+    fn is_done(&self, known: &[Action]) -> Result<bool, Refusal> {
+        let mut endings = Endings::of(self.store.reading());
+        let mut open = Vec::new();
+        for action in known {
+            if !endings.is_over(action).map_err(Refusal::of)? {
+                open.push(action);
+            }
+        }
+        if open.is_empty() {
+            return Ok(!known.is_empty());
+        }
+        let stages = self.looks.stages();
+        Ok(open.iter().all(|action| match &action.act {
+            Act::Work(row) => stages
+                .as_ref()
+                .and_then(|stages| stages.rows.get(row))
+                .is_some_and(Standing::awaits_merge),
+            _ => false,
+        }))
     }
 
     /// Logs what became of the shortening that the member of `caller` was asked for.
@@ -229,8 +277,6 @@ impl Freshness {
                 "a conversation was shortened"
             );
         }
-        // An exchange may have waited for it.
-        self.next.ring();
         Ok(())
     }
 
@@ -336,73 +382,6 @@ impl Freshness {
 
     fn conversations(&self, build: &Build) -> Result<Conversations, ConfigError> {
         Conversations::of(&self.home, &self.id, build)
-    }
-}
-
-impl LiveLooks {
-    /// The last call of the conversation that the chat of `session` runs, where that is longer than its role's may be by the
-    /// settings. None for that of a review, which has room for the whole change, and for one in which nothing is left to do. One
-    /// that its chat is about to leave counts too: it would come back as long, and its first turn begins before anybody asks.
-    pub(crate) fn outgrown(
-        &self,
-        home: &Home,
-        roster: &Roster,
-        session: &str,
-    ) -> Result<Option<Call>, Refusal> {
-        let (Some(running), Some(member)) =
-            (roster.running.get(session), roster.by_session(session))
-        else {
-            return Ok(None);
-        };
-        let conversation = &*running.conversation;
-        let set = self.settings();
-        let size = set.build.compaction(Some(&member.role))?;
-        let Some(size) = size.filter(Compaction::is_by_co) else {
-            return Ok(None);
-        };
-        let known = roster.known_to(session, conversation);
-        let reviews = Action::keeper(known).is_some_and(|one| one.reviewed().is_some());
-        // Whoever keeps one conversation for all work has no other one for a review.
-        if reviews && Exchanges::chats(&set, roster)?.contains(session) {
-            return Ok(None);
-        }
-        let unread =
-            |error| Refusal::new(format!("the conversation did not read: {error}"));
-        let id = conversation.parse().map_err(Refusal::of)?;
-        let transcript =
-            Transcript::of_session(&home.claude_projects(), &id).map_err(unread)?;
-        let call = match transcript {
-            Some(transcript) => transcript.last_call().map_err(unread)?,
-            None => None,
-        };
-        let long = call.filter(|call| !call.is_compacted && size.is_due(call.tokens));
-        match long {
-            Some(call) if !self.is_done(known)? => Ok(Some(call)),
-            _ => Ok(None),
-        }
-    }
-
-    /// Whether nothing is left to do in a conversation that was given all of `known`, whose summary nobody would go on with: each is
-    /// over, or is the work on a row that waits for its merge alone.
-    fn is_done(&self, known: &[Action]) -> Result<bool, Refusal> {
-        let mut endings = Endings::of(self.reading());
-        let mut open = Vec::new();
-        for action in known {
-            if !endings.is_over(action).map_err(Refusal::of)? {
-                open.push(action);
-            }
-        }
-        if open.is_empty() {
-            return Ok(!known.is_empty());
-        }
-        let stages = self.stages();
-        Ok(open.iter().all(|action| match &action.act {
-            Act::Work(row) => stages
-                .as_ref()
-                .and_then(|stages| stages.rows.get(row))
-                .is_some_and(Standing::awaits_merge),
-            _ => false,
-        }))
     }
 }
 

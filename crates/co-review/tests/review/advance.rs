@@ -251,7 +251,7 @@ fn a_linked_pr_waits_at_triage_for_the_routes_agreement_and_leaves_discovery_the
         clone: None,
         taken: None,
         rounds: &[],
-        rests_on: None,
+        from_summary: false,
         reading: &[],
         tasks: None,
     })?;
