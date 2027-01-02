@@ -36,7 +36,7 @@ pub const ASKED: &str = "CO_FLOW";
 /// The ending of their file, which stands beside that of the other facts.
 pub const ENDING: &str = "flow";
 /// The number of the form: a file of another one is not read.
-pub const FORM: u32 = 5;
+pub const FORM: u32 = 6;
 /// How many bytes those of one crate may take.
 pub const MOST: u64 = 64 * 1024 * 1024;
 

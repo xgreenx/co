@@ -652,6 +652,17 @@ impl<'f> Program<'f> {
             .collect()
     }
 
+    /// Where a call runs a function that it does not name, or hands on what may run one.
+    pub(crate) fn running(&self) -> impl Iterator<Item = Spot> {
+        self.crates.iter().flat_map(|home| {
+            let spots = home.facts.index().running.iter();
+            spots.map(|spot| Spot {
+                body: home.first + spot.body,
+                ..*spot
+            })
+        })
+    }
+
     fn numbers(&self, path: &str, list: impl Fn(&Index) -> &Lists<usize>) -> Vec<usize> {
         let homes = self.crates.iter();
         homes
