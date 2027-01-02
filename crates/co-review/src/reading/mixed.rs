@@ -7,6 +7,8 @@ use std::{
 
 use co_core::TestPath as _;
 
+use co_core::Sha;
+
 use super::{
     Head,
     OfFile,
@@ -20,6 +22,8 @@ pub struct Patches<'d> {
     pub plain: &'d str,
     /// With each changed function whole.
     pub whole: &'d str,
+    /// The commit where the change begins; none where it is not known.
+    pub from: Option<&'d Sha>,
 }
 
 /// Where both are one text, nothing of it can be cut.
@@ -28,6 +32,7 @@ impl<'d> From<&'d str> for Patches<'d> {
         Patches {
             plain: whole,
             whole,
+            from: None,
         }
     }
 }

@@ -981,6 +981,7 @@ fn read_within(
         copy: None,
     };
     let patches = Patches {
+        from: None,
         plain: &plain,
         whole: &whole,
     };
@@ -1101,6 +1102,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
     let most = ReviewLength::default().bytes();
     let told = |left: usize| -> Outcome<String> {
         let patches = Patches {
+            from: None,
             plain: &plain,
             whole: &whole,
         };
@@ -1138,6 +1140,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
     let lints = "the lints: nothing to say\n";
     let (plain_said, whole_said) = (format!("{plain}{lints}"), format!("{whole}{lints}"));
     let patches = Patches {
+        from: None,
         plain: &plain_said,
         whole: &whole_said,
     };

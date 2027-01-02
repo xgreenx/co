@@ -368,15 +368,10 @@ impl Chunk {
 
     /// Its first line that begins with a word, as the head of a function does below its comments.
     fn names(&self) -> &str {
-        Chunk::name_of(&self.lines, NAME)
-    }
-
-    /// The same of some of its `lines`, in `most` bytes.
-    pub(crate) fn name_of(lines: &[(char, String)], most: usize) -> &str {
-        let lines = lines.iter().map(|(_, text)| text.trim());
+        let lines = self.lines.iter().map(|(_, text)| text.trim());
         let mut words = lines.filter(|text| text.starts_with(char::is_alphabetic));
         let line = words.next().unwrap_or("a change");
-        &line[..line.floor_char_boundary(most)]
+        &line[..line.floor_char_boundary(NAME)]
     }
 }
 
@@ -561,16 +556,14 @@ impl Held {
         self.lost.contains(path) || self.hunks(path).iter().any(meets)
     }
 
-    /// Whether its reader has one of `lines` of the file at `path`.
-    pub(crate) fn has_of(&self, path: &str, lines: &Range<usize>) -> bool {
-        let known = self.lines.0.get(path);
-        known.is_some_and(|known| known.0.range(lines.clone()).next().is_some())
+    /// Whether its reader has the line `line` of the file at `path`.
+    pub(crate) fn has(&self, path: &str, line: usize) -> bool {
+        self.lines.has(path, line)
     }
 
-    /// Whether its reader was told that one of `lines` of the file at `path` went, by their numbers where the change begins.
-    pub(crate) fn has_gone(&self, path: &str, lines: &Range<usize>) -> bool {
-        let gone = self.known.removed.0.get(path).filter(|_| self.same_base);
-        gone.is_some_and(|gone| gone.0.range(lines.clone()).next().is_some())
+    /// Whether its reader was told that the line `line` of the file at `path` went, by its number where the change begins.
+    pub(crate) fn has_gone(&self, path: &str, line: usize) -> bool {
+        self.same_base && self.known.removed.has(path, line)
     }
 
     /// Where `piece` stands now, with what took the place of its lines; none where all of it went.
@@ -915,14 +908,17 @@ impl<'h> Since<'h> {
     /// read that look. A subagent has the conversation of its session, though it read nothing of it. With `names` something of
     /// the change stands by its name alone.
     pub(crate) fn begins(&self, pr: &PullRequestRef, names: bool) -> String {
-        let but = match names {
-            true => ", but for what stands by its name alone, which you were not shown",
-            false => "",
+        let (but, whole) = match names {
+            true => (
+                ", but for what stands by its name alone, which you were not shown",
+                "the change as at a first look, with the list of what is left out",
+            ),
+            false => ("", "all of the change"),
         };
         format!(
             "Since your look at {}: only what is new to you stands here, {} lines, and {} that went. All else is as you read it{but}. \
              `+` came since, `-` went, by its number then, and a line without a sign you had not read yet. Did you not read that \
-             look yourself, as a subagent that was handed this one? `co pr take {pr} --whole` prints all of the change.\n\n",
+             look yourself, as a subagent that was handed this one? `co pr take {pr} --whole` prints {whole}.\n\n",
             self.held.from, self.came, self.went
         )
     }

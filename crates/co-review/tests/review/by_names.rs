@@ -120,6 +120,7 @@ impl Change {
         let patches = Patches {
             plain: &plain,
             whole: &whole,
+            from: Some(base),
         };
         let length = ReviewLength::default();
         let room = Room {
@@ -285,8 +286,8 @@ fn many_small_files_fit_too() -> Outcome {
         let named = given.text.matches("new, all of it").count();
         let standing = given.text.matches("diff --git").count();
         let more = given.text.split("\n").find_map(|line| {
-            let count = line.strip_suffix(" files more, which have no room here by name");
-            count?.parse::<usize>().ok()
+            let count = line.split_once(" files more, which have no room here by name");
+            count?.0.parse::<usize>().ok()
         });
         assert_eq!(named + standing + more.unwrap_or_default(), 300, "{left}");
     }
@@ -347,6 +348,163 @@ fn a_later_look_names_again_what_was_never_shown() -> Outcome {
         third.text
     );
     assert!(!third.text.contains("by its name alone"), "{}", third.text);
+    Ok(())
+}
+
+/// Breaks: count a piece as saved though the line that names it takes as much, so that a rename a little over the length leaves
+/// without a changed line.
+#[test]
+fn as_much_of_many_small_edits_stands_as_has_room() -> Outcome {
+    let names: Vec<String> = (0..400).map(|at| format!("src/f{at}.rs")).collect();
+    let files = |word: &str| -> Vec<_> {
+        let files = names.iter();
+        files
+            .map(|name| (name.as_str(), Some(function("edited", 1, word))))
+            .collect()
+    };
+    let change = Change::of(&[&files("was"), &files("is")])?;
+    let all = change.given(1, 300_000, None)?.text.len();
+    for (share, stands) in [(97, 350), (50, 100)] {
+        let left = all * share / 100;
+        let given = change.given(1, left, None)?;
+        let edited = given.text.matches("+    is();").count();
+        assert!((stands..400).contains(&edited), "{edited} at {share}");
+        let named = given.text.matches(" bytes, `fn edited()`").count();
+        assert_eq!(named + edited, 400, "at {share}");
+        assert!(given.text.len() <= left, "{} of {left}", given.text.len());
+    }
+    Ok(())
+}
+
+/// Breaks: take a piece of which its reader has one line for one that they have whole, so that what comes into it since goes
+/// past the length, or stands nowhere.
+#[test]
+fn what_comes_into_a_shown_file_keeps_the_length() -> Outcome {
+    let long = "    added();\n".repeat(3_000);
+    let cases = [
+        (
+            "src/a.rs",
+            "fn shown() {\n    first();\n",
+            "}\n",
+            "in fn shown()",
+        ),
+        (
+            "src/a.sol",
+            "contract A {\n    first();\n",
+            "}\n",
+            "added();",
+        ),
+        ("tests/case.hex", "00\n01\n", "02\n", "added();"),
+        ("src/a.py", "def shown():\n    first()\n", "\n", "added();"),
+    ];
+    for (file, head, end, name) in cases {
+        let change = Change::of(&[
+            &[("a.md", Some("a\n".to_owned()))],
+            &[(file, Some(format!("{head}{end}")))],
+            &[(file, Some(format!("{head}{long}{end}")))],
+        ])?;
+        let first = change.given(1, 8_000, None)?;
+        assert_eq!(first.beside.left, [""; 0], "{file}");
+        let second = change.given(2, 8_000, Some(&change.look(1, &first)))?;
+        let text = &second.text;
+        assert!(text.len() <= 8_000, "{file}: {}", text.len());
+        assert!(text.contains(&format!("- `{name}` lines 3-300")), "{text}");
+        assert!(
+            text.contains(" prints the change as at a first look, "),
+            "{text}"
+        );
+        assert_eq!(text.matches("first()").count(), 0, "{text}");
+    }
+    Ok(())
+}
+
+/// Breaks: name the function that went for the one that took its place, or an edit by the line that it begins with; or say of a
+/// contract no more than its first line.
+#[test]
+fn a_piece_has_the_name_of_what_holds_it() -> Outcome {
+    let edited = |word: &str| {
+        let lines = function("long", 300, "stays");
+        lines.replacen("    stays();\n}", &format!("    stays();\n{word}}}"), 1)
+    };
+    let pay = format!(
+        "// SPDX\npragma solidity ^0.8.0;\n\nabstract contract Shop is Base {{\n    uint256 fee;\n\n    /// Pays.\n    function pay(\
+         uint256 a) external {{\n{}    }}\n\n    function drain() external {{\n{}    }}\n}}\n",
+        "        if (a > 0) { paid(); }\n".repeat(300),
+        "        drained();\n".repeat(300)
+    );
+    let package = |more: &str| format!("{{\n  \"name\": \"a\"{more}\n}}\n");
+    let scripts = ",\n  \"postinstall\": \"run\"".repeat(200);
+    let change = Change::of(&[
+        &[
+            ("src/a.rs", Some(function("old_name", 300, "was"))),
+            ("src/b.rs", Some(edited(""))),
+            ("package.json", Some(package(""))),
+        ],
+        &[
+            ("src/a.rs", Some(function("new_name", 300, "is"))),
+            ("src/b.rs", Some(edited(&"    more();\n".repeat(300)))),
+            ("src/Shop.sol", Some(pay)),
+            ("package.json", Some(package(&scripts))),
+        ],
+    ])?;
+    let given = change.given(1, 5_000, None)?;
+    let text = &given.text;
+    for told in [
+        "- `fn new_name()` lines 1-304, ",
+        "- `in fn long()` lines ",
+        "- `function pay(uint256 a) external` lines 7-310, ",
+        "- `function drain() external` lines 311-",
+        "- `\"name\": \"a\"` lines ",
+    ] {
+        assert!(text.contains(told), "{told}: {text}");
+    }
+    assert!(!text.contains("- `fn old_name()"), "{text}");
+    Ok(())
+}
+
+/// Breaks: take the names off the end of the list, whatever they stand for; or give no command for those that went.
+#[test]
+fn many_small_files_hide_no_large_one() -> Outcome {
+    let names: Vec<String> = (0..1_500).map(|at| format!("a/f{at}.md")).collect();
+    let files = names.iter();
+    let files = files.map(|name| (name.as_str(), Some("one line of prose\n".repeat(8))));
+    let mut files: Vec<_> = files.collect();
+    files.push(("z/keys.rs", Some(function("signs", 300, "signs"))));
+    let change = Change::of(&[&[("a.txt", Some("a\n".to_owned()))], &files])?;
+    let given = change.given(1, 20_000, None)?;
+    let text = &given.text;
+    assert!(text.len() <= 20_000, "{}", text.len());
+    assert!(text.contains("z/keys.rs"), "{text}");
+    assert!(text.contains("fn signs()"), "{text}");
+    let (_, lists) = text
+        .split_once("no room here by name: `git ")
+        .ok_or("none")?;
+    let (lists, _) = lists.split_once('`').ok_or("no end")?;
+    let words: Vec<&str> = lists.split(' ').collect();
+    assert!(change.path.run(&words).contains("1501 files changed"));
+    Ok(())
+}
+
+/// Breaks: speak of a list where nothing left.
+#[test]
+fn a_later_look_without_a_list_speaks_of_none() -> Outcome {
+    let code = function("added", 300, "added");
+    let change = Change::of(&[
+        &[("a.md", Some("a\n".to_owned()))],
+        &[("src/b.rs", Some(code.clone()))],
+        &[("src/b.rs", Some(code + &function("fixed", 200, "fixed")))],
+    ])?;
+    let first = change.given(1, 8_000, None)?;
+    assert_eq!(first.beside.left, [""; 0]);
+    let second = change.given(2, 8_000, Some(&change.look(1, &first)))?;
+    let text = &second.text;
+    assert_eq!(text.matches("fixed();").count(), 200, "{text}");
+    assert!(
+        text.contains("more than the 150000 of one review"),
+        "{text}"
+    );
+    assert!(!text.contains("by its name alone"), "{text}");
+    assert!(!text.contains("its functions whole"), "{text}");
     Ok(())
 }
 

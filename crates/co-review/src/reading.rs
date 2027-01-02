@@ -71,6 +71,7 @@ use crate::{
 
 mod block;
 mod by_name;
+mod items;
 mod left;
 mod mixed;
 mod outside;
@@ -87,7 +88,10 @@ pub use by_name::{
     ToldCode,
     Wanted,
 };
-use left::Left;
+use left::{
+    Left,
+    Prints,
+};
 use mixed::Mixed;
 pub use mixed::Patches;
 pub use outside::{
@@ -204,6 +208,18 @@ pub struct Reading {
     parts: Vec<String>,
 }
 
+/// How the changed functions stand in a text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Functions {
+    /// Each whole.
+    #[default]
+    Whole,
+    /// Some by their changed lines alone.
+    Some,
+    /// All by their changed lines alone, since the change is longer than a review.
+    Lines,
+}
+
 /// What a text is of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Section {
@@ -211,6 +227,7 @@ enum Section {
     Left,
     Change,
     Plain,
+    Lined,
     Called,
     Callers,
     Types,
@@ -235,6 +252,10 @@ impl fmt::Display for Section {
             Section::Plain => {
                 "The change, its functions whole as far as there is room, deleted files too; each line behind its \
                  number in the file, for `file:line`"
+            }
+            Section::Lined => {
+                "The change by its changed lines, deleted files too; each line behind its number in the file, for \
+                 `file:line`"
             }
             Section::Called => "What the changed functions call, whole",
             Section::Callers => "Who calls what it changes, whole",
@@ -632,9 +653,10 @@ impl Reading {
                 parts.add_together(&texts);
             }
         };
-        parts.begin(match beside.plain {
-            true => Section::Plain,
-            false => Section::Change,
+        parts.begin(match beside.functions {
+            Functions::Whole => Section::Change,
+            Functions::Some => Section::Plain,
+            Functions::Lines => Section::Lined,
         });
         patches(&mut parts, &code);
         let stands = |parts: &mut Parts, section, texts: &[String]| {
@@ -713,8 +735,13 @@ impl Reading {
     /// How the change itself begins in the text that lies in `folder`, at most `most` characters: behind what is told about it. Empty
     /// where no text lies there.
     pub fn change(folder: &Path, most: usize) -> io::Result<String> {
-        let heads = [Section::Change, Section::Plain, Section::Tests]
-            .map(|section| format!("\n## {section}\n\n"));
+        let heads = [
+            Section::Change,
+            Section::Plain,
+            Section::Lined,
+            Section::Tests,
+        ]
+        .map(|section| format!("\n## {section}\n\n"));
         for number in (1..).map_while(NonZeroUsize::new) {
             let Some(Part { text, .. }) = Reading::part(folder, number)? else {
                 break;
@@ -809,8 +836,8 @@ pub struct Beside {
     pub copy: Option<PathBuf>,
     /// What the reader of the text has of the commit.
     pub known: Known,
-    /// Whether something of the change stands by its changed lines alone.
-    pub plain: bool,
+    /// How the changed functions stand in it.
+    pub functions: Functions,
     /// That something of the change is left out for its length, and how much; else empty.
     pub too_long: String,
     /// What of such a change stands by its name alone, file by file, each with its size and what prints it.
@@ -963,8 +990,13 @@ impl Head<'_> {
             mixed.fill((free / 100 * FUNCTIONS).max(free.saturating_sub(around)));
         }
         let cut = mixed.cut();
+        let prints = Prints {
+            head: self,
+            git,
+            from: patches.from,
+        };
         let by_names = match is_long {
-            true => Some(self.left(patches.plain, room, held)?),
+            true => Some(self.left(patches.plain, prints, room, held)?),
             false => None,
         };
         let diff: Cow<'_, str> = match (&by_names, cut.is_empty()) {
@@ -1074,11 +1106,16 @@ impl Head<'_> {
             });
             files.collect::<String>()
         });
-        let is_cut = by_names.is_some() || !cut.is_empty();
+        let functions = match (&by_names, cut.is_empty()) {
+            (Some(_), _) => Functions::Lines,
+            (None, false) => Functions::Some,
+            (None, true) => Functions::Whole,
+        };
+        let is_cut = functions != Functions::Whole;
         let change = change.or_else(|| is_cut.then(|| diff.to_string()));
         let named_left: Option<Vec<String>> = by_names.map(|left| {
             left.said().for_each(|said| shown.known.tells_of(&said));
-            left.told
+            left.told(prints)
         });
         let named_left = named_left.unwrap_or_default();
         for file in &changed {
@@ -1168,6 +1205,11 @@ impl Head<'_> {
         if let Some(mut since) = shown.since {
             // Nothing is known here of what stands around a change that is shown alone.
             let around = (!is_alone).then_some(&*view);
+            // What came into a file of the change stands in its patch, or is named for its size.
+            let mut texts = texts;
+            texts.retain(|file, _| {
+                functions != Functions::Lines || !touched.contains(&**file)
+            });
             callers.extend(since.follows(around, &texts, &mut shown.lines));
             callers.extend(since.taken_back(&touched));
             known.pieces = since.pieces(&view, known.pieces);
@@ -1184,7 +1226,7 @@ impl Head<'_> {
             change,
             copy: self.copy.map(Path::to_owned),
             known,
-            plain: is_cut,
+            functions,
             too_long,
             left: named_left,
             callers_here,
@@ -1203,6 +1245,7 @@ impl Head<'_> {
     fn left<'d>(
         &self,
         plain: &'d str,
+        prints: Prints<'_>,
         room: Room,
         held: Option<&Held>,
     ) -> Result<Left<'d>, Refusal> {
@@ -1214,23 +1257,27 @@ impl Head<'_> {
         };
         let texts = at.texts(Left::reads(&files)).map_err(Refusal::of)?;
         let most = room.length.bytes().saturating_sub(room.taken + FRAME);
-        let git = Git(self.copy);
-        Ok(Left::of(files, &texts, (self, git), held, most))
+        Ok(Left::of(files, &texts, prints, held, most))
     }
 
     /// What the first lines say of a change of `own` bytes with its other texts, of which something `left` for the length.
     fn names_left(&self, left: &Left<'_>, own: usize, room: Room) -> String {
         let tokens = |bytes| room.length.tokens_in(bytes);
-        let (files, size) = left.count();
+        let named = match left.count() {
+            (0, _) => String::new(),
+            (files, size) => format!(
+                " Of {files} files something stands by its name alone, about {} tokens in all: \"{}\" names each, and the \
+                 commands there print it whole, {}. For one alone put its lines behind the path.",
+                tokens(size),
+                Section::Left,
+                self.typed_in()
+            ),
+        };
         format!(
             "The change and its form alone take about {} tokens, more than the {} of one review. So its functions stand here by \
-             their changed lines alone, and of {files} files something stands by its name alone, about {} tokens in all: \
-             \"{}\" names each, and the commands there print it whole, {}. For one alone put its lines behind the path.\n\n",
+             their changed lines alone.{named}\n\n",
             tokens(own),
             tokens(room.length.bytes()),
-            tokens(size),
-            Section::Left,
-            self.typed_in()
         )
     }
 
