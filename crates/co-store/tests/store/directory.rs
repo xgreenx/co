@@ -145,6 +145,7 @@ fn verdict(on: &str, sha: Option<&str>, role: &str, decision: Decision) -> Body 
         act: None,
         taken: None,
         rounds: Vec::new(),
+        from_summary: false,
     }
     .into()
 }

@@ -58,6 +58,11 @@ use co_messages::{
     envelope,
     send::Sending,
 };
+use co_review::kept::{
+    Kept,
+    Known,
+    Look,
+};
 use co_store::{
     roster::{
         Began,
@@ -1337,6 +1342,80 @@ fn the_first_call_records_a_verdict_and_brings_what_people_wrote() {
     assert!(said.len() < 30_000, "{}", said.len());
     let left = format!("2 more did not fit: read them on {URL} and in ");
     assert!(said.contains(&left), "{said}");
+}
+
+/// The change was laid in the auditor's chat in one part. Breaks: say nothing of a shortened chat to whoever reads the verdict, to its
+/// writer or to the lead; say it of a chat that holds the change, or of one that had it printed again since; or take the look at another
+/// commit for one at this; say it where only a look that a subagent read is missing; or end its writer's turn over it.
+#[test]
+fn a_verdict_says_that_the_chat_was_shortened_behind_the_change()
+-> Result<(), Box<dyn Error>> {
+    const COMPACTED: &str = "{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n";
+    let other = "b".repeat(40);
+    // The change was printed when the transcript had each of these lengths.
+    let first = 3;
+    let again = first + COMPACTED.len();
+    for (head, behind, lengths, for_another, is_told) in [
+        (HEAD, "", vec![first], false, false),
+        (HEAD, "", vec![], false, false),
+        (HEAD, COMPACTED, vec![first], false, true),
+        (HEAD, COMPACTED, vec![first, again], false, false),
+        (HEAD, "", vec![first], true, false),
+        (HEAD, COMPACTED, vec![first], true, true),
+        (&*other, COMPACTED, vec![first], false, false),
+    ] {
+        let spoken = Spoken::new();
+        let home = Home::at(spoken.desk.case.home.path());
+        let conversation = spoken.desk.conversation.clone().ok_or("a conversation")?;
+        let look = Look {
+            head: commit_id(head),
+            base: commit_id(HEAD),
+            known: Known::default(),
+            parts: vec![["a-mark".to_owned()].into()],
+            words: Default::default(),
+        };
+        let file = format!("{}-9.json", REPO.replace('/', "-"));
+        let another = Look {
+            parts: vec![["another-mark".to_owned()].into()],
+            ..look.clone()
+        };
+        let kept = match for_another {
+            true => Kept {
+                before: Some(look),
+                last: another,
+            },
+            false => Kept {
+                before: None,
+                last: look,
+            },
+        };
+        kept.write(&home.cache("co/looks").join(&conversation).join(file))?;
+        fs::write(&spoken.transcript, format!("{{}}\n{behind}"))?;
+        let seen: String = lengths
+            .iter()
+            .map(|length| format!("{{\"mark\":\"a-mark\",\"length\":{length}}}\n"))
+            .collect();
+        fs::create_dir_all(home.cache("co/seen"))?;
+        fs::write(home.cache("co/seen").join(&conversation), seen)?;
+
+        spoken.desk.inbox("team-lead");
+        let (left, said) = spoken.approves();
+        let task = spoken
+            .desk
+            .case
+            .folder
+            .store()
+            .load(&spoken.desk.case.task)?;
+        let given = task.verdicts().next_back().ok_or("a verdict")?;
+        assert_eq!(given.body.from_summary, is_told, "{said}");
+        assert_eq!(left == Leaves::More, is_told, "{said}");
+        assert_eq!(said.contains("This chat was shortened"), is_told, "{said}");
+        let thread = fs::read_to_string(spoken.desk.thread())?;
+        assert_eq!(thread.contains("from a summary: "), is_told, "{thread}");
+        let inbox = spoken.desk.inbox("team-lead").join("\n");
+        assert_eq!(inbox.contains("approve on "), is_told, "{inbox}");
+    }
+    Ok(())
 }
 
 /// Breaks: leave a comment on a finding's file, or an entry there with a decision, in its place by time; or put first an entry

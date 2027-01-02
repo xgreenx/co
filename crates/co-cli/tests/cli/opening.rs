@@ -21,6 +21,7 @@ use co_cli::cmd::daemon::opening::{
     TakesReviews,
     WithOwnSeat,
     WithRules,
+    WithSize,
 };
 use co_core::{
     At,
@@ -98,6 +99,7 @@ use co_store::{
 use co_sys::Process;
 use co_watch::conversations::exchange::{
     Came,
+    Crowded,
     LaidCalls,
     Opened,
     Opens,
@@ -558,6 +560,7 @@ impl Laid for Opened {
             length: 1,
             commands: Vec::new(),
             left: self.left.clone(),
+            crowded: self.crowded,
         }
     }
 }
@@ -658,6 +661,50 @@ fn a_review_lies_behind_the_rules_that_its_reader_works_by() -> Outcome {
     assert_eq!(
         fresh.lays(review, slice::from_ref(&code))?,
         [rust, how, code]
+    );
+    Ok(())
+}
+
+/// Claude Code shortens the chat at 400,000 tokens, and a text takes 400 of them for 1,000 bytes. Breaks: say of a review that fits that
+/// it does not; take bytes for tokens; leave out what the chat holds, or what each begins with where no call tells; or say it of a row.
+#[test]
+fn a_review_that_fills_its_chat_says_how_large_it_is() -> Outcome {
+    let review: Action = "developer/review/xgreenx/co#7".parse()?;
+    let row: Action = "developer/work/T-0001/Page".parse()?;
+    let crowded = |action: &Action, bytes: usize, held: Option<u64>| -> Outcome<_> {
+        let case = with_rules()?;
+        if let Some(held) = held {
+            case.holds(&Case::call(held))?;
+        }
+        let printed = "a".repeat(bytes);
+        let opens = WithSize {
+            opens: Gives {
+                calls: vec![shown("co pr take 7", &printed)],
+                ..Gives::default()
+            },
+            store: Arc::clone(case.folder.shared()),
+            build: Build::at(case.folder.suite().root().join("settings")),
+            home: Home::at(case.home.path()),
+        };
+        Ok(opens.opens(action.comes())?.crowded)
+    };
+    let says = |laid, held| {
+        Some(Crowded {
+            laid,
+            held,
+            most: 400_000,
+        })
+    };
+    assert_eq!(crowded(&review, 147_500, Some(300_000))?, None);
+    assert_eq!(crowded(&row, 150_000, Some(300_000))?, None, "a row");
+    assert_eq!(
+        crowded(&review, 150_000, Some(300_000))?,
+        says(60_000, 300_000)
+    );
+    assert_eq!(crowded(&review, 772_500, None)?, None);
+    assert_eq!(
+        crowded(&review, 775_000, None)?,
+        says(310_000, Crowded::BEGINS)
     );
     Ok(())
 }

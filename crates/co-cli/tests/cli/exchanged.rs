@@ -405,14 +405,14 @@ impl Case {
     }
 
     /// The line of a call that read `tokens`.
-    fn call(tokens: u64) -> String {
+    pub(crate) fn call(tokens: u64) -> String {
         let now = At::from(jiff::Timestamp::now());
         let usage = format!(r#"{{"usage":{{"cache_read_input_tokens":{tokens}}}}}"#);
         format!(r#"{{"type":"assistant","timestamp":"{now}","message":{usage}}}"#) + "\n"
     }
 
     /// The member's conversation holds `lines`.
-    fn holds(&self, lines: &str) -> Outcome {
+    pub(crate) fn holds(&self, lines: &str) -> Outcome {
         let project = Home::at(self.home.path()).claude_projects().join("dev");
         fs::create_dir_all(&project)?;
         Ok(fs::write(project.join(format!("{RUNS}.jsonl")), lines)?)

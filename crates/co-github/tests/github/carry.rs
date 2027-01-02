@@ -244,6 +244,7 @@ fn verdict(sha: &str, base_sha: Option<&str>) -> Verdict {
         act: None,
         taken: None,
         rounds: Vec::new(),
+        from_summary: false,
         since_base: None,
         findings: Vec::new(),
         read: None,
