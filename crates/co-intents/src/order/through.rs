@@ -21,7 +21,7 @@ use std::{
 
 impl Order<'_, '_> {
     /// What the ways through a function come to.
-    pub(super) fn through(&self, body: usize) -> Comes {
+    pub(crate) fn through(&self, body: usize) -> Comes {
         if let Some(known) = self.throughs.borrow().get(&body) {
             return known.clone();
         }
@@ -29,7 +29,7 @@ impl Order<'_, '_> {
     }
 
     /// The same of the ways through what may do the step at one place.
-    pub(super) fn comes_of(&self, maybe: &Maybe) -> Comes {
+    pub(crate) fn comes_of(&self, maybe: &Maybe) -> Comes {
         self.comes_by(maybe, |body| self.through(body))
     }
 

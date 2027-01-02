@@ -50,6 +50,8 @@ enum Ends {
     Used(String),
     /// It is looked at, and stays where it is.
     Looked(String),
+    /// Something that is not known has a borrow of it, and it stays where it is.
+    Perhaps(String),
     Open(String),
     /// It goes on there.
     On(Held),
@@ -126,7 +128,7 @@ impl<'f> Program<'f> {
                 Ends::Is(_, why) | Ends::Used(why) | Ends::Looked(why) => {
                     Ways::no(move || why.clone())
                 }
-                Ends::Open(why) => Ways::open(move || why.clone()),
+                Ends::Open(why) | Ends::Perhaps(why) => Ways::open(move || why.clone()),
                 Ends::On(_) | Ends::Into(..) | Ends::Out(_) | Ends::Passed => continue,
             });
         }
@@ -250,26 +252,22 @@ impl<'w, 'f> Walk<'w, 'f> {
                 block: used.block,
                 at: used.at,
             };
-            match self.end_of_use(held, spot, used.by, &used.place(code).steps) {
-                Ends::Passed => is_polled = true,
-                // What nobody does with a borrow says nothing of the answer.
-                Ends::Is(Fate::Lost, _) if held.lent => {}
-                end if held.lent => ends.push(end),
-                Ends::On(next) if next.lent => {
-                    for end in self.looked_at(held, next) {
-                        match end {
-                            Ends::On(_) | Ends::Out(_) => {
-                                goes.insert(spot);
-                                ends.push(end);
-                            }
-                            end => looks.push((spot, end)),
-                        }
+            let end = self.end_of_use(held, spot, used.by, &used.place(code).steps);
+            let all = match end {
+                Ends::On(next) if next.lent && !held.lent => self.looked_at(held, next),
+                end => vec![end],
+            };
+            for end in all {
+                match end {
+                    Ends::Passed => is_polled = true,
+                    // What nobody does with a borrow says nothing of the answer.
+                    Ends::Is(Fate::Lost, _) if held.lent => {}
+                    end if held.lent => ends.push(end),
+                    end @ (Ends::Looked(_) | Ends::Perhaps(_)) => looks.push((spot, end)),
+                    end => {
+                        goes.insert(spot);
+                        ends.push(end);
                     }
-                }
-                end @ Ends::Looked(_) => looks.push((spot, end)),
-                end => {
-                    goes.insert(spot);
-                    ends.push(end);
                 }
             }
         }
@@ -311,6 +309,8 @@ impl<'w, 'f> Walk<'w, 'f> {
                 Ends::Open(format!("{} waits for it", short(code.item)))
             }
             Ends::Is(Fate::HandedOn, why) => Ends::Out(why),
+            Ends::Used(why) => Ends::Looked(why),
+            Ends::Open(why) => Ends::Perhaps(why),
             end => end,
         });
         ends.collect()

@@ -124,7 +124,7 @@ struct Sure {
 const INSIDE: usize = 200;
 
 /// A step that may be done.
-struct Maybe {
+pub(crate) struct Maybe {
     at: usize,
     why: Rc<str>,
     /// The function of ours whose ways tell what it comes to.
@@ -1160,7 +1160,7 @@ impl<'p, 'f> Along<'p, 'f> for Behind<'p, 'f> {
 
 /// What the ways from a place to the end of its function come to.
 #[derive(Clone, Default, PartialEq, Eq)]
-struct Comes {
+pub(crate) struct Comes {
     done: Option<Spot>,
     open: Option<Rc<str>>,
     /// Whether one of them does none of the steps.
