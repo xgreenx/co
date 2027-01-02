@@ -222,6 +222,8 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`memory.toml`](crates/co-fixtures/build/memory.toml), [`notes.toml`](crates/co-fixtures/build/notes.toml), [`reader.toml`](crates/co-fixtures/build/reader.toml) | the notes that members leave each other |
 | [`outside.toml`](crates/co-fixtures/build/outside.toml) | the questions about calls to other services |
 | [`lints.toml`](crates/co-fixtures/build/lints.toml) | what each lint does with a place it finds in a change: ask its author, make an approve wait, or refuse; and from which size on a function or a copied block is one |
+| `intents/<owner>/<repository>/<check>.txt` | a check in the language of `co check`, which runs on each change of the repository. Above it stand `because <the link of the fault that it found>` and `said no at <commit> <file>:<line>`. `groups.txt` beside it names steps. The repository needs facts, `functions` in `compiles.toml` |
+| `intents/strength.toml` | what each of these checks does with a place it finds, by repository and name: `told`, as without an entry, `ask`, `refuse` or `off` |
 | [`questions.toml`](crates/co-fixtures/build/questions.toml) | the questions about a whole change |
 | [`scopes.toml`](crates/co-fixtures/build/scopes.toml) | what a change touches, such as SQL, a lock or a stored shape |
 | [`unreleased.toml`](crates/co-fixtures/build/unreleased.toml) | why each switch that is off is off, what it needs and who turns it on, and each trial's last day and lead |
