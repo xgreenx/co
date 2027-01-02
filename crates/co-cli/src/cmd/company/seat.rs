@@ -378,8 +378,18 @@ pub(crate) struct Prints {
 }
 
 impl Written {
-    /// What stands behind the change: the form of the review, how it is handed in, and how other `code` reads.
-    fn behind(&self, pr: &PullRequestRef, code: &Code<'_>) -> Result<String, Refusal> {
+    /// What stands behind the change: the form of the review, how it is handed in, and how other `code` reads. With `by_names`
+    /// something of the change stands by its name alone.
+    fn behind(
+        &self,
+        pr: &PullRequestRef,
+        code: &Code<'_>,
+        by_names: bool,
+    ) -> Result<String, Refusal> {
+        let but = match by_names {
+            true => ", but for what is named there with the command that prints it",
+            false => "",
+        };
         let path = self.path.display();
         let filled = fs::read_to_string(&self.path)
             .map_err(|e| Refusal::new(format!("{path} does not read: {e}")))?;
@@ -405,7 +415,7 @@ impl Written {
         };
         Ok(format!(
             "{FORM}Your review's form: {path}\n{}{lacks}{filled}\nFill in that file, then `co verdict \
-             {pr} --last` hands it in and ends your turn: write nothing behind it. Leave `--last` out where you go on.\n{}{}{ToAdd}\n{ANSWERS}\n{goes_out}The diff stands above, so run no `gh pr diff` and no `co pr diff`.\n{code}",
+             {pr} --last` hands it in and ends your turn: write nothing behind it. Leave `--last` out where you go on.\n{}{}{ToAdd}\n{ANSWERS}\n{goes_out}The diff stands above{but}, so run no `gh pr diff` and no `co pr diff`.\n{code}",
             self.look_again(),
             round.unwrap_or_default(),
             line.unwrap_or_default(),
@@ -683,7 +693,7 @@ impl SeatArgs {
             Reads::Chat { .. } => earlier.holds(form.head()),
         };
         if form.again && first.is_some() && !whole && has {
-            let last = form.behind(pr, &code)?;
+            let last = form.behind(pr, &code, false)?;
             out.print(format_args!(
                 "{said}\n{facts}{since}The change at this commit was printed to you before: `co pr take {pr} --part 1` prints it again, and `co pr take {pr} --whole` all of the change.\n{last}"
             ))?;
@@ -705,7 +715,7 @@ impl SeatArgs {
         let summary =
             summary.map_or_else(String::new, |of| format!("How far it was, {of}\n\n"));
         let said = format!("{code}\n{}{said}\n\n{facts}{summary}{since}", earlier.lost);
-        let follows = form.behind(pr, &code)?.len();
+        let follows = form.behind(pr, &code, false)?.len();
         let text = DiffArgs::to_read(
             place,
             pull,
@@ -713,18 +723,20 @@ impl SeatArgs {
             (printed, follows),
             (reader, earlier.base()),
         );
-        let (text, given) = match text {
+        let (text, by_names, given) = match text {
             Ok(ToRead {
                 reading,
                 scope,
                 look,
                 rests,
-            }) => (reading, Some((scope, look, rests))),
+                by_names,
+            }) => (reading, by_names, Some((scope, look, rests))),
             Err(why) => {
                 let about = format!(
                     "{said}The change does not read: {why}\n`co pr diff {pr}` prints it.\n"
                 );
-                (Reading::of(&about, "", &Beside::default(), printed), None)
+                let text = Reading::of(&about, "", &Beside::default(), printed);
+                (text, false, None)
             }
         };
         // A take that is cut off here finds no text of an earlier commit when it is run again.
@@ -732,7 +744,7 @@ impl SeatArgs {
         if let Some((scope, ..)) = &given {
             form.gives(*scope)?;
         }
-        let text = text.ending(&form.behind(pr, &code)?, printed);
+        let text = text.ending(&form.behind(pr, &code, by_names)?, printed);
         text.write(&folder).map_err(Refusal::of)?;
         let length = place.build().review_length()?;
         let mut gave = given.is_some().then(|| Gave {

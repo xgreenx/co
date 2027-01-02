@@ -57,9 +57,11 @@ use co_github::{
     Act,
     BranchChecks,
     Carry,
+    CheckStands,
     Ci,
     Committed,
     Cut,
+    HeadCheck,
     JobAttempt,
     LastCheck,
     Lent,
@@ -296,6 +298,19 @@ impl Complete {
         request.mains.clear();
         request.files = Checks::telling(tells);
         Ok(request)
+    }
+
+    /// Has the check `name` pass at its head.
+    fn passes(&mut self, name: &str) -> Outcome {
+        self.ci()?.checks.push(HeadCheck {
+            name: name.to_owned(),
+            stands: CheckStands::Ended {
+                outcome: Some(CheckOutcome::Passed),
+                started: None,
+                ended: None,
+            },
+        });
+        Ok(())
     }
 
     /// How its checks stand.
@@ -587,7 +602,9 @@ fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome 
     red_trunk.line()?.by_itself = None;
     let [red_why] = red("Tests on macOS", 7);
     let missing = Some(Hand::Missing(format!(
-        "{red_why} (a run that passes there clears it)"
+        "{red_why} (a run that passes there clears it; the request that mends it merges before that, once `co pr says <link> \
+         --mends <run>` names that run, its branch holds that commit and it passed the same check, but where runs.toml sets \
+         `stops_merges`)"
     )));
     assert_eq!(by_hand(&red_trunk)?, missing);
     let mut unreviewed = Complete::open()?;
@@ -999,7 +1016,7 @@ pub(crate) fn job(name: &str, machine: bool, conclusion: Conclusion) -> JobAttem
 /// That the job `job` keeps a request, as it failed in the run `run`.
 fn red(job: &str, run: u32) -> [String; 1] {
     [format!(
-        "{TRUNK} is red: the job \"{job}\" failed, https://github.com/{REPO}/actions/runs/{run}"
+        "{TRUNK} is red: the job \"{job}\" failed at {OLDER}, https://github.com/{REPO}/actions/runs/{run}"
     )]
 }
 
@@ -1049,6 +1066,61 @@ fn a_red_default_branch_keeps_every_request_until_the_same_workflow_passes() -> 
     assert_eq!(told(repaired, vec![(7, failed())])?, Vec::<String>::new());
     let unserved = vec![run(8, Conclusion::Failure)?, run(7, Conclusion::Success)?];
     assert_eq!(told(unserved, vec![(8, given_up())])?, Vec::<String>::new());
+    Ok(())
+}
+
+/// A request that mends the default branch names the red run, holds its commit, and passed the check that is red there on top
+/// of it. Breaks: let one through that names no run or another one; let one through that forked off before; take a check that
+/// runs after a merge alone for one that passed; let it through while that check runs; let a mend of one workflow through while
+/// another is red; let it through where the commits don't read; or let it through where `stops_merges` is set.
+#[test]
+fn only_the_request_that_names_the_red_run_merges_before_the_branch_passes() -> Outcome {
+    let request = |workflow: &str, named: Option<u32>| -> Outcome<Complete> {
+        let mut request = Complete::open()?;
+        request.passes("ci")?;
+        // GitHub counts a skipped check as passed.
+        request.ci()?.passed.push("macos".to_owned());
+        request.pushes(workflow, vec![pushed(7, workflow, Conclusion::Failure)?]);
+        request.runs_jobs(7, vec![job("Lints", true, Conclusion::Failure)]);
+        let held = [REPO, OLDER, HEAD].map(str::to_owned).into();
+        request.github.holds.insert(held);
+        let text = request.github.issue_texts.get_mut(URL);
+        text.ok_or("PR 9's text")?.body = named.map(|run| {
+            format!("Why.\n\nMends: https://github.com/{REPO}/actions/runs/{run}\n")
+        });
+        Ok(request)
+    };
+    assert_eq!(request("ci.yml", Some(7))?.leaves()?, Vec::<String>::new());
+    assert_eq!(request("ci.yml", None)?.leaves()?, red("Lints", 7));
+    assert_eq!(request("ci.yml", Some(6))?.leaves()?, red("Lints", 7));
+    assert_eq!(request("macos.yml", Some(7))?.leaves()?, red("Lints", 7));
+
+    let mut before = request("ci.yml", Some(7))?;
+    let github = &mut before.github;
+    github.lacks.append(&mut github.holds);
+    assert_eq!(before.leaves()?, red("Lints", 7));
+
+    let mut running = request("ci.yml", Some(7))?;
+    running.runs_its_checks()?;
+    running.ci()?.checks.clear();
+    let [waits] = red("Lints", 7);
+    assert!(running.leaves()?.contains(&waits));
+
+    let mut beside = request("ci.yml", Some(7))?;
+    beside.pushes(
+        "macos.yml",
+        vec![pushed(8, "macos.yml", Conclusion::Failure)?],
+    );
+    beside.runs_jobs(8, vec![job("Tests on macOS", true, Conclusion::Failure)]);
+    assert_eq!(beside.leaves()?, red("Tests on macOS", 8));
+
+    let mut unread = request("ci.yml", Some(7))?;
+    unread.github.holds.clear();
+    assert!(unread.leaves().is_err());
+
+    let mut strict = request("ci.yml", Some(7))?;
+    strict.mains[0].stops_merges = true;
+    assert_eq!(strict.leaves()?, red("Lints", 7));
     Ok(())
 }
 
