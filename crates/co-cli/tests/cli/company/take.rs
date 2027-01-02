@@ -413,7 +413,7 @@ fn whoever_takes_a_big_row_is_asked_whether_part_of_it_can_go_to_somebody_else()
 
 /// Breaks: send whoever goes on with a row to other commands for how far it is, or for what its open requests wait for and
 /// change; say of files that nobody will read again that they are to come; name no file as if one followed; read the code of its
-/// files elsewhere than at the head of its request; or refuse it a take printed again where the daemon knows a request not yet.
+/// files elsewhere than at the head of its request, or say nothing where that is not known; or refuse it a take printed again where the daemon knows a request not yet.
 #[test]
 fn a_take_prints_how_far_its_row_and_its_open_requests_are() {
     let case = Case::new();
@@ -446,6 +446,10 @@ fn a_take_prints_how_far_its_row_and_its_open_requests_are() {
     }
     let told = take();
     assert!(told.contains(&format!("Open request: {URL}\n")), "{told}");
+    let code = format!(
+        "@HEAD docs/flow.md`. It reads the default branch, as the head of {URL} is not known now\n"
+    );
+    assert!(told.ends_with(&code), "{told}");
 
     let files = (1..=22).map(|nth| format!("src/{nth}.rs")).collect();
     let open = OpenRequest {

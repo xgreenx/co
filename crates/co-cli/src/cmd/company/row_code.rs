@@ -10,6 +10,10 @@ use std::{
 };
 
 use co_core::{
+    ChangeName,
+    CodeAt,
+    NamesChange as _,
+    PullRequestRef,
     Repo,
     Sha,
 };
@@ -23,8 +27,6 @@ use crate::cmd::init::quoted;
 
 /// How many paths are named; the rest are counted.
 const NAMED: usize = 12;
-/// What GitHub calls the newest commit of a repository's default branch, whatever the name of that is.
-const NEWEST: &str = "HEAD";
 
 /// The files and folders of a repository that rows name, at the commit that their work goes on from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,18 +34,28 @@ pub(crate) struct RowCode {
     /// The co that the rows' member runs.
     co: PathBuf,
     repo: Repo,
-    /// The head of the rows' open request; none where the default branch is read.
-    head: Option<Sha>,
+    at: GoesOn,
     /// Their paths, each once, a folder before a pattern with a `/` at its end.
     paths: Vec<String>,
 }
 
+/// Where the work on rows goes on from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum GoesOn {
+    /// The head of their open request.
+    Head(Sha),
+    /// The default branch, as they have no open request there.
+    Newest,
+    /// The default branch too, since nobody knows the head of their open request now.
+    Unknown(PullRequestRef),
+}
+
 impl RowCode {
     /// Those that `rows` of `task` name in the first repository of their files cells, since a call reads one, at the head of
-    /// the one of their requests `open` there. None where they name no path.
+    /// their request there: one of `changes`, of which the daemon tells by `open`. None where they name no path.
     pub(crate) fn of<'r>(
         (task, rows): (&Task, impl IntoIterator<Item = &'r Row>),
-        open: &[OpenRequest],
+        (changes, open): (&[&ChangeName], &[OpenRequest]),
         co: PathBuf,
     ) -> Option<RowCode> {
         let mut first: Option<Repo> = None;
@@ -68,11 +80,17 @@ impl RowCode {
         }
         let repo = first?;
         let mut there = open.iter().filter(|one| one.request.repo == repo);
-        let head = there.find_map(|one| one.head.clone());
+        let mut requests = changes.iter().filter_map(|change| change.pull_request());
+        let at = match there.find_map(|one| one.head.clone()) {
+            Some(head) => GoesOn::Head(head),
+            None => requests
+                .find(|request| request.repo == repo)
+                .map_or(GoesOn::Newest, |request| GoesOn::Unknown(request.clone())),
+        };
         Some(RowCode {
             co,
             repo,
-            head,
+            at,
             paths,
         })
     }
@@ -93,17 +111,27 @@ impl RowCode {
 }
 
 impl fmt::Display for RowCode {
-    /// The command as a shell takes it, and how many paths it leaves out.
+    /// The command as a shell takes it, how many paths it leaves out, and whether it reads another commit than it should.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let at = self.head.as_ref().map_or(NEWEST, Sha::as_str);
+        let at = match &self.at {
+            GoesOn::Head(head) => head.as_str(),
+            GoesOn::Newest | GoesOn::Unknown(_) => CodeAt::NEWEST,
+        };
         write!(f, "`{} code --at {}@{at}", quoted(&self.co), self.repo)?;
         for path in self.paths.iter().take(NAMED) {
             write!(f, " {}", quoted(Path::new(path)))?;
         }
         f.write_str("`")?;
         match self.paths.len().saturating_sub(NAMED) {
-            0 => Ok(()),
-            more => write!(f, ", and {more} more that the row names"),
+            0 => {}
+            more => write!(f, ", and {more} more that the row names")?,
+        }
+        match &self.at {
+            GoesOn::Unknown(request) => write!(
+                f,
+                ". It reads the default branch, as the head of {request} is not known now"
+            ),
+            GoesOn::Head(_) | GoesOn::Newest => Ok(()),
         }
     }
 }

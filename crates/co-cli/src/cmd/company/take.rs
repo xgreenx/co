@@ -616,7 +616,7 @@ impl Told<'_> {
             }
         }
         let rows = [row].into_iter().chain(&took.joined);
-        let code = RowCode::of((task, rows), &open, place.home()?.co());
+        let code = RowCode::of((task, rows), (&changes, &open), place.home()?.co());
         if let Some(code) = &code {
             out.print(format_args!("The code of these files: {code}\n"))?;
         }

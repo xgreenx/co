@@ -44,6 +44,7 @@ use co_callers::{
 };
 use co_core::{
     Ancestry as _,
+    CodeAt,
     Done,
     GitDir,
     IfThere as _,
@@ -728,11 +729,22 @@ impl Indexed {
         )))
     }
 
-    /// The newest commit of the branch or tag `name` of `repo`, as GitHub has it now: the daemon's copy may be behind.
+    /// The newest commit of the branch or tag `name` of `repo`, or of its default branch by [`CodeAt::NEWEST`]: of a branch of a
+    /// repository that stands on this computer, as its checkout has it, else as GitHub has it now. The daemon's copy may be behind.
     fn newest(
         (repo, name): (&Repo, &str),
         company: &Company<'_>,
     ) -> Result<Sha, Refusal> {
+        if let Some(place) = places().iter().find(|place| place.repo == *repo) {
+            let branch = match name {
+                CodeAt::NEWEST => place.main_ref(),
+                _ => format!("refs/heads/{name}"),
+            };
+            let checkout = GitDir::of(&place.folder(&company.records_home()?));
+            if let Some(newest) = checkout.and_then(|git| git.commit(&branch)) {
+                return Ok(newest);
+            }
+        }
         // A branch shares its newest commit with itself.
         let named = company.github()?.merge_base(repo, name, name);
         named.map_err(|error| {
