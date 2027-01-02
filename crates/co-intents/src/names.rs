@@ -321,11 +321,6 @@ pub(crate) fn passes(path: &str) -> bool {
     among(path, &PASSING)
 }
 
-/// Whether this function of the language answers a failure only where what it is given first is one.
-pub(crate) fn fails_alike(path: &str) -> bool {
-    may_fail(path) || passes(path)
-}
-
 /// What a function leaves in what is lent to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Leaves {

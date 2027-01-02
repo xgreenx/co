@@ -224,7 +224,7 @@ impl<'p, 'f> Order<'p, 'f> {
     }
 
     /// Whether the call is of one of them.
-    pub(crate) fn is_one(&self, call: &Call<&str>) -> bool {
+    fn is_one(&self, call: &Call<&str>) -> bool {
         self.of.contains(call.to) || self.of.contains(call.real)
     }
 

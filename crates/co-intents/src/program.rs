@@ -320,7 +320,7 @@ impl<'f> Code<'f> {
     }
 
     /// What the calls are given beside a local that is lent to them: it may lie in that local then.
-    pub(crate) fn put_into(&self, local: usize) -> impl Iterator<Item = &Value<&'f str>> {
+    fn put_into(&self, local: usize) -> impl Iterator<Item = &Value<&'f str>> {
         let put = self.put.get_or_init(|| {
             let mut put: HashMap<usize, BTreeSet<usize>> = HashMap::new();
             for lent in self.lent() {

@@ -2191,6 +2191,87 @@ pub mod untold {
         done?;
         Ok(())
     }
+
+    pub struct Last {
+        pub done: Result<(), String>,
+    }
+
+    pub enum Answer {
+        Done(Result<(), String>),
+        Empty,
+    }
+
+    pub fn in_an_argument(mut done: Result<(), String>) -> Result<(), String> {
+        done = checked("row");
+        done?;
+        Ok(())
+    }
+
+    pub fn through_an_argument(done: &mut Result<(), String>) -> Result<(), String> {
+        *done = checked("row");
+        done.clone()?;
+        Ok(())
+    }
+
+    impl Last {
+        pub fn in_its_own_field(&mut self) -> Result<(), String> {
+            self.done = checked("row");
+            self.done.clone()?;
+            Ok(())
+        }
+    }
+
+    pub fn two_in_a_row() -> Result<(), String> {
+        checked("one")?;
+        checked("other")?;
+        Ok(())
+    }
+
+    pub fn each_in_a_loop() -> Result<(), String> {
+        for row in ["one", "other"] {
+            checked(row)?;
+        }
+        Ok(())
+    }
+
+    fn in_a_struct() -> Last {
+        Last { done: Ok(()) }
+    }
+
+    fn in_a_tuple() -> (u8, Result<(), String>) {
+        (1, Ok(()))
+    }
+
+    fn in_an_enum() -> Answer {
+        Answer::Done(Ok(()))
+    }
+
+    pub fn a_field_fails() -> Result<(), String> {
+        in_a_struct().done?;
+        Ok(())
+    }
+
+    pub fn a_part_fails() -> Result<(), String> {
+        let (_, done) = in_a_tuple();
+        done?;
+        Ok(())
+    }
+
+    pub fn a_variant_fails() -> Result<(), String> {
+        if let Answer::Done(done) = in_an_enum() {
+            done?;
+        }
+        Ok(())
+    }
+
+    pub fn a_none_behind_it() -> Option<()> {
+        let mut done = checked("row").ok();
+        if done.is_some() {
+            done = None;
+        }
+        done?;
+        Some(())
+    }
 }
 
 /// Where the same code is a program.

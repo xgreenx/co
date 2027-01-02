@@ -11,17 +11,13 @@ use crate::{
         Left,
     },
     facts::{
-        self,
         Call,
         End,
         Makes,
-        Step,
         Value,
     },
     names::{
-        fails_alike,
         fits,
-        is_language,
         short,
         unmarked,
     },
@@ -45,7 +41,6 @@ use crate::{
     truth::{
         Asked,
         Truth,
-        Ways,
     },
 };
 use std::{
@@ -486,16 +481,7 @@ impl<'p, 'f> Run<'p, 'f> {
                 Err(why) => Truth::NotKnown(why),
             },
             Question::After(order, asked) => {
-                let ways = match self.fails_by(place, order) {
-                    Truth::Holds => {
-                        Ways::no(|| "it is that step itself which failed".to_owned())
-                    }
-                    Truth::DoesNotHold(_) => order.before(place.spot),
-                    // Where it never ran, it did not fail either.
-                    Truth::NotKnown(why) => {
-                        order.before(place.spot).unsure(move || why.clone())
-                    }
-                };
+                let ways = order.before(place.spot);
                 // Whoever it is handed to runs it later.
                 let ways = match place.kind {
                     Kind::Handed => ways.doubted(|| {
@@ -568,24 +554,6 @@ impl<'p, 'f> Run<'p, 'f> {
         let call = program.call(place.spot)?;
         fits("FromResidual::from_residual", call.to).then_some(call)
     }
-
-    /// Whether a `?` leaves there because one of the functions itself failed: that is no later step.
-    fn fails_by(&self, place: &Place<'f>, order: &Order<'_, 'f>) -> Truth {
-        let failed = self.question_mark(place).and_then(|call| call.args.first());
-        let code = &self.program.bodies[place.spot.body];
-        let asked = failed.map_or_else(Vec::new, |failed| code.asked(failed, order));
-        let itself =
-            |call: &Option<&Call<&str>>| call.is_some_and(|call| order.is_one(call));
-        if !asked.iter().any(|(call, _)| itself(call)) {
-            return Truth::NO;
-        }
-        match asked.iter().all(|(call, told)| *told && itself(call)) {
-            true => Truth::Holds,
-            false => Truth::NotKnown(
-                "it may be that step itself which failed, or another one".to_owned(),
-            ),
-        }
-    }
 }
 
 impl Question<'_, '_, '_> {
@@ -651,98 +619,6 @@ impl<'f> Code<'f> {
             }
         }
         false
-    }
-
-    /// The calls whose failure `value` may be, none for what no call answered, and whether each has come there as it was:
-    /// where a function on the way may make a failure of its own, or the value was changed through a borrow or lay in
-    /// something else, that is not told.
-    fn asked<'c>(
-        &'c self,
-        value: &'c Value<&'f str>,
-        order: &Order<'_, 'f>,
-    ) -> Vec<(Option<&'c Call<&'f str>>, bool)> {
-        let (mut asked, mut seen) = (Vec::new(), BTreeSet::new());
-        let first = Came {
-            told: true,
-            inside: false,
-        };
-        let mut todo = vec![(value, first)];
-        while let Some((value, came)) = todo.pop() {
-            let place = match value {
-                Value::Place(place) if place.local > self.facts.args => place,
-                _ => {
-                    asked.push((None, came.told));
-                    continue;
-                }
-            };
-            let inside = place
-                .steps
-                .iter()
-                .any(|step| matches!(step, Step::Variant("Continue" | "Ok" | "Some")));
-            let came = Came {
-                told: came.told && !self.changes_by_borrow(place.local),
-                inside: came.inside || inside,
-            };
-            if !seen.insert((place.local, came)) {
-                continue;
-            }
-            todo.extend(self.put_into(place.local).map(|of| (of, came.untold())));
-            let writes = self.writes().map(|(_, _, write)| write);
-            for write in writes.filter(|write| self.gives(&write.to, place.local)) {
-                let same = matches!(write.makes, Makes::Same | Makes::Borrow);
-                let came = if same { came } else { came.untold() };
-                todo.extend(write.of.iter().map(|of| (of, came)));
-            }
-            let calls = self.calls().map(|(_, call)| call);
-            let calls = calls.filter(|call| self.gives(&call.result, place.local));
-            let (own, of_language): (Vec<_>, Vec<_>) =
-                calls.partition(|call| order.is_one(call) || !is_language(call.real));
-            // What lies where a step succeeded is no failure of it.
-            let failed = !came.told || !came.inside;
-            let own = own.into_iter().map(|call| failed.then_some(call));
-            asked.extend(own.map(|call| (call, came.told)));
-            for call in of_language {
-                // A failure of the first thing that it is given goes on as it is.
-                let alike = usize::from(fails_alike(call.real)).min(call.args.len());
-                let (alike, rest) = call.args.split_at(alike);
-                todo.extend(alike.iter().map(|of| (of, came)));
-                todo.extend(rest.iter().map(|of| (of, came.untold())));
-            }
-        }
-        asked
-    }
-
-    /// Whether what is given to `to` goes into `local`, also through a borrow of it.
-    fn gives(&self, to: &facts::Place<&'f str>, local: usize) -> bool {
-        to.local == local || self.borrowed(to).is_some_and(|to| to.local == local)
-    }
-
-    /// Whether `local` may be changed through a borrow.
-    fn changes_by_borrow(&self, local: usize) -> bool {
-        let places = self.writes().map(|(_, _, write)| &write.to);
-        let mut places = places.chain(self.calls().map(|(_, call)| &call.result));
-        self.lent().iter().any(|lent| lent.place.local == local)
-            || self.perhaps().iter().any(|(_, of)| of.local == local)
-            || places.any(|to| to.local != local && self.gives(to, local))
-    }
-}
-
-/// How a value came to where it is asked for.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Came {
-    /// Whether it is as it was answered.
-    told: bool,
-    /// Whether it lay in what a step that succeeded answered.
-    inside: bool,
-}
-
-impl Came {
-    /// The same, where it may be another value than what was answered.
-    fn untold(self) -> Self {
-        Self {
-            told: false,
-            ..self
-        }
     }
 }
 
