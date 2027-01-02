@@ -1111,7 +1111,7 @@ impl Desk {
     }
 
     /// `from`'s ask to `to` that `by` answers, its id.
-    fn asked(
+    pub(crate) fn asked(
         &self,
         from: &'static str,
         to: &str,
@@ -1130,7 +1130,7 @@ impl Desk {
     }
 
     /// `from`'s notice to `to`, its id.
-    fn notice(&self, from: &'static str, to: &str, text: &str) -> MessageId {
+    pub(crate) fn notice(&self, from: &'static str, to: &str, text: &str) -> MessageId {
         let outgoing = Outgoing {
             address: to.to_owned(),
             text: text.to_owned(),
@@ -1143,7 +1143,7 @@ impl Desk {
     }
 
     /// LEAD's merge line for `pr`, sent to ME.
-    fn merge_line(&self, pr: &str) -> SentTo {
+    pub(crate) fn merge_line(&self, pr: &str) -> SentTo {
         self.lines(line_for(pr)).expect("a merge line")
     }
 
@@ -1573,8 +1573,8 @@ fn a_refused_answer_tells_two_sessions_of_one_name_apart_by_their_ids() {
     assert_eq!(sent.to[0].session.as_str(), NAMESAKE);
 }
 
-/// An acknowledgement, `--re` with `--notice`, closes its ask and rides with the asker's next wake, where an answer
-/// without it prompts. Break: send the acknowledgement as an ask, and it prompts the asker.
+/// An acknowledgement, `--re` with `--notice`, closes its ask for an act and rides with the asker's next wake, where an
+/// answer without it prompts. Break: send the acknowledgement as an ask, and it prompts the asker.
 #[test]
 fn an_acknowledgement_closes_its_ask_and_rides_and_a_plain_answer_prompts() {
     let desk = Desk::new();
@@ -1589,7 +1589,8 @@ fn an_acknowledgement_closes_its_ask_and_rides_and_a_plain_answer_prompts() {
         about: None,
     };
 
-    let first = desk.send(LEAD, "me", "FYI: 754 merged");
+    let take = AskedAct::Take("T-0001/Menu".parse().expect("a row"));
+    let first = desk.asked(LEAD, "me", "Take it.", AnsweredBy::Acts(vec![take]));
     let acknowledged = desk.resolved(ME, noted(first, true));
     assert_eq!(desk.open(ME), [], "the acknowledgement closes the ask");
     assert!(desk.room.read(|mailroom| mailroom.answered(first)));

@@ -28,7 +28,7 @@ indexmap.workspace = true
 jiff.workspace = true
 # nix: the doorbell's socket, its send timeout set before the connect, which std cannot.
 nix.workspace = true
-# rustix: a stopped wake's kill reaches the process group its claude leads.
+# rustix: a signal to the process group that a harness leads.
 rustix.workspace = true
 # rustls: the check asks a vendor CLI's on-machine TLS port, with the cryptography of ring, for its token.
 rustls.workspace = true

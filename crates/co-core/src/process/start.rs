@@ -5,13 +5,12 @@ use serde::{
     Serialize,
 };
 
-use rustix::process::{
-    Pid as RawPid,
-    Signal,
-    kill_process_group,
-};
+use rustix::process::Pid as RawPid;
 
-use super::Pid;
+use super::{
+    LeadsGroup as _,
+    Pid,
+};
 
 /// A process by its pid and when it started, as `ps -o lstart` prints it and claude records it: a pid the kernel gave
 /// to a later process has another start.
@@ -34,8 +33,7 @@ impl ProcessStart {
         if self.runs()
             && let Some(group) = RawPid::from_raw(self.pid.0)
         {
-            // It fails only where nobody of the group is left.
-            kill_process_group(group, Signal::KILL).ok();
+            group.kill_group();
         }
     }
 }
