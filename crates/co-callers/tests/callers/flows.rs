@@ -241,6 +241,21 @@ fn an_async_function_is_told_as_it_is_written() -> Outcome {
     Ok(())
 }
 
+/// Breaks: leave out the code of a build script without a word.
+#[test]
+fn a_build_script_s_code_is_kept_too() -> Outcome {
+    let program = shop()?;
+    program.write(
+        "pot/build.rs",
+        "fn main() {\n    println!(\"cargo::rerun-if-changed=build.rs\");\n}\n",
+    )?;
+    let index = program.kept_now()?;
+    let named = index.named()?;
+    let script = named.get(&("build_script_build".to_owned(), false));
+    assert!(matches!(script, Some(Ok(_))), "{named:?}");
+    Ok(())
+}
+
 /// Breaks: keep a file twice; let one go that a commit still names, whether it came with this one or long before; keep one that
 /// none names; or lose the names as an index is put off or taken for another commit.
 #[test]

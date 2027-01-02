@@ -2015,10 +2015,15 @@ impl Build<'_> {
         }
         if built.kind.iter().any(|kind| kind == "custom-build") {
             // Cargo runs the driver for its members alone: the script of another package has no facts.
-            let (_, facts) = self.told(message.filenames.first(), &name, read)?;
+            let (file, facts) = self.told(message.filenames.first(), &name, read)?;
             let Some(mut facts) = facts else {
                 return Ok(());
             };
+            if let Some(root) = workspace.within(&built.src_path) {
+                let code =
+                    self.code_of([&name, &package, root], (&file, &facts), staging);
+                read.compiled.flows.extend(code);
+            }
             if let Some((folder, script)) = workspace.script_of(&id) {
                 let known = read.compiled.builds.entry(folder).or_insert(script);
                 for item in &facts.items {
@@ -2057,16 +2062,8 @@ impl Build<'_> {
             read.compiled.unread.insert(root.to_owned(), why);
             return Ok(());
         }
-        if let Some(staging) = staging {
-            let code = file.with_extension(flow::ENDING).open_below(self.folder);
-            read.compiled.flows.push(CrateFlow {
-                name: name.clone(),
-                package: package.clone(),
-                root: root.to_owned(),
-                with_tests: facts.with_tests,
-                code: staging.lay(&facts, code),
-            });
-        }
+        let code = self.code_of([&name, &package, root], (&file, &facts), staging);
+        read.compiled.flows.extend(code);
         workspace.keeps_ours(&mut facts);
         // What a build script writes stands in no file of the repository.
         let items = mem::take(&mut facts.items);
@@ -2095,6 +2092,24 @@ impl Build<'_> {
         };
         read.compiled.facts.entry(target).or_default().push(facts);
         Ok(())
+    }
+
+    /// The code of the functions of a crate, by its name, its package and its first file, whose `facts` lie in `file`; none where
+    /// nobody asks for it.
+    fn code_of(
+        &self,
+        [name, package, root]: [&str; 3],
+        (file, facts): (&Path, &Facts),
+        staging: Option<&mut Staging>,
+    ) -> Option<CrateFlow> {
+        let code = file.with_extension(flow::ENDING).open_below(self.folder);
+        Some(CrateFlow {
+            name: name.to_owned(),
+            package: package.to_owned(),
+            root: root.to_owned(),
+            with_tests: facts.with_tests,
+            code: staging?.lay(facts, code),
+        })
     }
 
     /// The file of the facts of the crate `name`, of which the build `made` a file, and what they are; none where the driver
