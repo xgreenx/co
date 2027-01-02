@@ -993,7 +993,7 @@ impl Ledger {
     }
 
     /// Whether `reader` may have `difference`: their own texts of the messages hold the words that it is from, and those of the
-    /// older decision that is said to settle it.
+    /// older decision that is said to settle it. One in the place of a finding is theirs where that is.
     pub fn shows_difference(
         &self,
         difference: &Difference,
@@ -1014,6 +1014,14 @@ impl Ledger {
     ) -> BTreeSet<DifferenceId> {
         let mut texts: BTreeMap<DecisionId, Texts> = BTreeMap::new();
         let is_hidden = |id: &DifferenceId| {
+            // In the place of a finding it says what the row's plan does.
+            let of_finding = self.difference(*id).and_then(|one| one.finding);
+            if of_finding.is_some_and(|finding| {
+                let found = self.finding(finding);
+                found.is_none_or(|(_, one)| !self.shows_finding(one, tasks, reader))
+            }) {
+                return true;
+            }
             let words = self.difference(*id).and_then(|one| self.words_behind(one));
             let Some((order, words)) = self.recorded(id.order).zip(words) else {
                 return true;
@@ -1296,7 +1304,7 @@ impl Ledger {
     }
 
     /// Whether the difference `id` is there and stands on `row`.
-    fn has_on(&self, id: DifferenceId, row: &RowText) -> bool {
+    pub(crate) fn has_on(&self, id: DifferenceId, row: &RowText) -> bool {
         self.difference(id).is_some_and(|one| self.is_on(one, row))
     }
 

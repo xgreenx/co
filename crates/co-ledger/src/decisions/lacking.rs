@@ -31,6 +31,7 @@ use co_store::{
 use jiff::Timestamp;
 
 use super::{
+    Compared,
     Decision,
     Difference,
     Hold,
@@ -298,26 +299,39 @@ impl<'t, L: Borrow<Ledger>, T: Tasks + ?Sized> OrderWords<'t, L, T> {
     /// What the separate reader found on `row` against `order` and has no answer yet; none where nobody read the row as its text is
     /// now.
     fn found(&self, order: DecisionId, row: &RowText) -> Option<Vec<WordLack>> {
-        let ledger = self.ledger.borrow();
-        let read = ledger.reading(order, row)?;
-        let findings = read.findings.iter().filter(|_| self.rule.keeps_findings());
-        let lacks = findings.filter_map(|one| ledger.lack_of(one, row));
-        Some(lacks.collect())
+        let read = self.ledger.borrow().reading(order, row)?;
+        Some(self.left_of(read, row))
     }
 
-    /// What the separate reader found on `row` against the orders in place behind it and has no answer yet.
+    /// What was found on `row` at its last reading against `order`, whatever its text was then, and has no answer yet. A change of the
+    /// text answers nothing of it while the row is in work.
+    fn found_before(&self, order: DecisionId, row: &RowText) -> Vec<WordLack> {
+        let last = self.ledger.borrow().last_reading(order, &row.row);
+        last.map_or_else(Vec::new, |read| self.left_of(read, row))
+    }
+
+    fn left_of(&self, read: &Compared, row: &RowText) -> Vec<WordLack> {
+        let findings = read.findings.iter().filter(|_| self.rule.keeps_findings());
+        findings
+            .filter_map(|one| self.ledger.borrow().lack_of(one, row))
+            .collect()
+    }
+
+    /// What the separate reader found on `row`, which is in work, against the orders in place behind it and has no answer yet.
     pub fn unanswered(&self, row: &RowText) -> Vec<WordLack> {
         let behind = self.holding().into_iter();
         let behind = behind.filter(|order| order.owes_word && order.is_behind(row));
         behind
-            .filter_map(|order| self.found(order.id, row))
-            .flatten()
+            .flat_map(|order| {
+                let found = self.found(order.id, row);
+                found.unwrap_or_else(|| self.found_before(order.id, row))
+            })
             .collect()
     }
 
     fn of_row(
         &self,
-        work: &RowWork,
+        (work, is_taken): (&RowWork, bool),
         is_due: impl Fn() -> bool,
         orders: &[&Decision],
         states: Option<&DifferenceStates>,
@@ -335,8 +349,14 @@ impl<'t, L: Borrow<Ledger>, T: Tasks + ?Sized> OrderWords<'t, L, T> {
                 match self.found(order.id, row) {
                     // What was found stays when the row is made smaller.
                     Some(found) => lacks.extend(found),
-                    None if is_due() => lacks.push(WordLack::Unread(order.id)),
-                    None => {}
+                    None => {
+                        if is_taken {
+                            lacks.extend(self.found_before(order.id, row));
+                        }
+                        if is_due() {
+                            lacks.push(WordLack::Unread(order.id));
+                        }
+                    }
                 }
             }
             let differs = ledger.standing_on(order.id, row).into_iter();
@@ -381,9 +401,10 @@ impl<L: Borrow<Ledger>, T: Tasks + ?Sized> OrderWord for OrderWords<'_, L, T> {
                 repos.dedup();
                 self.rule.is_due(row, &repos)
             };
+            let held = (&work, row.taker().is_some());
             (
                 row.id().to_owned(),
-                self.of_row(&work, is_due, &orders, states),
+                self.of_row(held, is_due, &orders, states),
             )
         })
         .filter(|(_, lacks)| !lacks.is_empty())

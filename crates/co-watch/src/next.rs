@@ -648,7 +648,7 @@ pub struct Next {
     /// As a manager: those that nobody is left to confirm, so that the owner has to be asked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unseconded: Vec<DifferenceId>,
-    /// The findings of the separate reader that are called no difference, which it confirms as the second person.
+    /// The findings of the separate reader whose answer it confirms as the second person.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<FindingId>,
     /// As a manager: those that nobody is left to confirm.
@@ -1066,7 +1066,7 @@ impl Reads<'_> {
         Ok(())
     }
 
-    /// Names in `next` the findings called no difference that wait for `member` as the second person, where `words` say what the rows
+    /// Names in `next` the findings whose answer waits for `member` as the second person, where `words` say what the rows
     /// of `open` lack by the owner's answers `states`, and to a `manager` those that nobody is left for.
     fn findings(
         &self,
@@ -1089,8 +1089,8 @@ impl Reads<'_> {
                 _ => None,
             });
             for id in waiting {
-                let (Some((read, finding)), Some((_, by))) =
-                    (ledger.finding(id), ledger.explained(id))
+                let (Some((_, finding)), Some(said)) =
+                    (ledger.finding(id), ledger.reply(id))
                 else {
                     continue;
                 };
@@ -1101,7 +1101,7 @@ impl Reads<'_> {
                     ),
                 };
                 let seconds = ledger
-                    .seconds_of(finding, (by, &read.row.row), self.store, people)
+                    .seconds_of(finding, said, self.store, people)
                     .map_err(NextError::Older)?;
                 if seconds.iter().any(|second| second == member) {
                     next.findings.push(id);
@@ -1459,7 +1459,7 @@ impl fmt::Display for Next {
         for id in &self.findings {
             writeln!(
                 f,
-                "confirm: {id}: what a separate reader found is called no difference: `co decision show {} --said` prints the texts, \
+                "confirm: {id}: does the answer to what a separate reader found hold: `co decision show {} --said` prints the texts, \
                  `co decision confirm {id}` answers",
                 id.order
             )?;
@@ -1467,7 +1467,7 @@ impl fmt::Display for Next {
         for id in &self.lone_findings {
             writeln!(
                 f,
-                "ask: {id}: nobody is left to confirm that it is no difference: `co decision word {} --otherwise \"f{}: …\"` asks \
+                "ask: {id}: nobody is left to confirm the answer to it: `co decision word {} --otherwise \"f{}: …\"` asks \
                  {OWNER}",
                 id.order, id.number
             )?;

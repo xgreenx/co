@@ -218,9 +218,7 @@ impl Differences {
             .collect();
         Some(PointsWait {
             why: whys.join("; "),
-            by: match open.iter().all(|(lack, _)| {
-                lack.is_asked() || matches!(lack, WordLack::Unseconded(_))
-            }) {
+            by: match open.iter().all(|(lack, _)| lack.is_asked()) {
                 true => Mover::Nobody(Comes::Answer),
                 // Only the lead of the rows gives a word on them.
                 false => Mover::Lead,

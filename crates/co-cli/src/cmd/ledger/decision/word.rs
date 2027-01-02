@@ -44,6 +44,7 @@ use co_ledger::{
         Otherwise,
         People,
         Reader,
+        Reply,
         RowText,
         Says,
         Scales,
@@ -136,9 +137,9 @@ pub struct WordFlags {
     /// The sentences that a further decision on the same message takes.
     #[arg(long, value_name = "NUMBERS")]
     pub follows: Option<Numbers>,
-    /// What the separate reader found and is no difference, `f1: <why>`, once for each. A second person confirms it before the
-    /// work begins. One that is a difference goes with `--otherwise "f1: <what comes instead>; why: <why>"`, and one that a
-    /// difference says already with `--otherwise "f1: d1"`.
+    /// What the separate reader found and is no difference, `f1: <why>`, once for each. One that is a difference goes with
+    /// `--otherwise "f1: <what comes instead>; why: <why>"`, and one that a difference says already with `--otherwise "f1: d1"`. A
+    /// second person confirms the first and the last before the work begins.
     #[arg(long, value_name = "F…: WHY")]
     pub same: Vec<Explains>,
     /// What will be otherwise.
@@ -205,8 +206,8 @@ pub struct WordTold {
     text: String,
     /// The differences that it gave first.
     pub(crate) new: Vec<DifferenceId>,
-    /// The reader's findings that it calls no difference.
-    pub(crate) same: Vec<FindingId>,
+    /// The reader's findings whose answer waits for a second person.
+    pub(crate) replied: Vec<FindingId>,
 }
 
 impl WordTold {
@@ -244,16 +245,16 @@ impl WordTold {
             .map(|one| ledger.difference_for(one, tasks, reader));
         let again = again.iter().map(|id| format!("{id} stands there too"));
         let dropped = dropped.iter().map(|id| format!("{id} is dropped there"));
-        let found = same.iter().map(|one| one.finding);
-        let found = found.chain(met.iter().map(|one| one.finding));
-        let found = found.filter_map(|id| ledger.finding(id));
+        let replied = same.iter().map(|one| one.finding);
+        let replied = replied.chain(met.iter().map(|one| one.finding));
+        let found = replied.clone().filter_map(|id| ledger.finding(id));
         let found = found.map(|(_, finding)| ledger.finding_for(finding, tasks, reader));
         let lines = otherwise.chain(again).chain(dropped).chain(found);
         let lines: String = lines.map(|line| format!("- {line}\n")).collect();
         WordTold {
             text: format!("The word on {order} stands{on}{with}.\n{lines}"),
             new,
-            same: same.iter().map(|one| one.finding).collect(),
+            replied: replied.collect(),
         }
     }
 }
@@ -364,29 +365,34 @@ impl Pen<'_> {
         Ok(told.ok())
     }
 
-    /// Refused where the caller does not lead the row of a finding of `ledger` that `word` answers, or where nobody is left to confirm that
-    /// one is no difference.
+    /// Refused where the caller does not lead the row of a finding of `ledger` that `word` answers, or where nobody is left to confirm
+    /// what it says of one.
     fn answers_findings(&self, ledger: &Ledger, word: &WordGiven) -> Result<(), Refusal> {
         for id in word.answered() {
             if let Some((read, _)) = ledger.finding(id) {
                 self.leads(Some(&read.row.row.task))?;
             }
         }
-        if word.same.is_empty() {
+        let same = word.same.iter();
+        let same = same.map(|one| (one.finding, Reply::Same(&one.why)));
+        let met = word.met.iter();
+        let met = met.map(|one| (one.finding, Reply::Met(one.difference)));
+        let replies: Vec<(FindingId, Reply<'_>)> = same.chain(met).collect();
+        if replies.is_empty() {
             return Ok(());
         }
         let people = People::load(self.office.store, self.build)?;
-        for id in word.same.iter().map(|one| one.finding) {
-            let Some((read, finding)) = ledger.finding(id) else {
+        for (id, reply) in replies {
+            let Some((_, finding)) = ledger.finding(id) else {
                 continue;
             };
-            let by = (word.by.as_str(), &read.row.row);
+            let said = (reply, word.by.as_str());
             if ledger
-                .seconds_of(finding, by, self.office.store, &people)?
+                .seconds_of(finding, said, self.office.store, &people)?
                 .is_empty()
             {
                 return Err(Refusal::new(format!(
-                    "nobody is left to confirm that {id} is no difference: give it as one, and {OWNER} is asked: `--otherwise \
+                    "nobody is left to confirm that {id} {reply}: give it as a difference of its own, and {OWNER} is asked: `--otherwise \
                      \"f{}: <what comes instead>; why: <why>\"`",
                     id.number
                 )));
@@ -528,7 +534,7 @@ impl Pen<'_> {
 enum Called<'i> {
     /// Differences that an older decision is said to settle.
     Differences(&'i [DifferenceId]),
-    /// Findings of the separate reader that are called no difference.
+    /// Findings of the separate reader whose answer gives no difference in their place.
     Findings(&'i [FindingId]),
 }
 
@@ -548,9 +554,9 @@ impl fmt::Display for Called<'_> {
                     ids.iter().map(ToString::to_string).collect(),
                     ids.iter().map(|id| id.order).collect(),
                     format!(
-                        "does the row do what {OWNER} said after all, though a separate reader found otherwise?"
+                        "a separate reader found this, and {OWNER} is not asked: does the answer given to it hold?"
                     ),
-                    "the sentence, what was found and why it is called no difference",
+                    "the sentence, what was found and what was answered",
                 ),
             };
         let shows: Vec<String> = orders
@@ -672,24 +678,22 @@ impl PutDifferences<'_> {
         Ok(lines)
     }
 
-    /// Calls a second person for each finding of `same`, which the caller's word calls no difference: a line for each, then whom a
-    /// message told.
-    pub(crate) fn put_findings(&self, same: &[FindingId]) -> Result<String, Refusal> {
-        if same.is_empty() {
+    /// Calls a second person for each finding of `replied`, whose answer waits for one: a line for each, then whom a message told.
+    pub(crate) fn put_findings(&self, replied: &[FindingId]) -> Result<String, Refusal> {
+        if replied.is_empty() {
             return Ok(String::new());
         }
         let ledger = Ledger::of(self.store)?;
         let people = People::load(self.store, self.build)?;
         let mut lines = String::new();
         let mut calls: BTreeMap<String, Vec<FindingId>> = BTreeMap::new();
-        for id in same {
-            let (Some((read, finding)), Some((_, by))) =
-                (ledger.finding(*id), ledger.explained(*id))
+        for id in replied {
+            let (Some((_, finding)), Some(said)) =
+                (ledger.finding(*id), ledger.reply(*id))
             else {
                 continue;
             };
-            let by = (by, &read.row.row);
-            let seconds = ledger.seconds_of(finding, by, self.store, &people)?;
+            let seconds = ledger.seconds_of(finding, said, self.store, &people)?;
             let names: Vec<&str> = seconds
                 .iter()
                 .map(|one| people.directory.label(one))

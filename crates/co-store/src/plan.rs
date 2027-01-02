@@ -138,13 +138,15 @@ static RULE: LazyLock<Regex> = pattern!(r"^\s*\|[\s:|]*-[\s:|-]*\|\s*$");
 static FENCE: LazyLock<Regex> = pattern!(r"^\s{0,3}(`{3,}|~{3,})");
 /// A markdown link with its text, or a bare URL: it points at a repository without saying the row works in it.
 static LINK: LazyLock<Regex> = pattern!(r"\[[^\]]*\]\([^)]*\)|<?https?://[^\s>]+>?");
-/// A path or glob in a files cell, `build/co/task.py` or `docs/*.md`, or a file name with its extension or a dot before it, `.env`.
-static PATHS: LazyLock<Regex> =
-    pattern!(r"[\w.*-]+(?:/[\w.*-]+)+|\.?[\w-]+(?:\.[A-Za-z]\w*)+|\.[A-Za-z][\w-]*");
+/// A path or glob in a files cell, `build/co/task.py` or `docs/*.md`, or a file name with its extension or a dot before it, `.env`,
+/// whose first part a `*` may leave open, `*.md`.
+static PATHS: LazyLock<Regex> = pattern!(
+    r"[\w.*-]+(?:/[\w.*-]+)+|[\w-]*\*(?:\.[A-Za-z]\w*)+|\.?[\w-]+(?:\.[A-Za-z]\w*)+|\.[A-Za-z][\w-]*"
+);
 /// What a files cell names in turn: a repository before its colon, `owner/name: ` or `name: `, else a path of [`PATHS`] or a folder
 /// at the top, `build/`.
 static IN_TURN: LazyLock<Regex> = pattern!(
-    r"(?<repo>[\w.-]+(?:/[\w.-]+)?):(?:\s|$)|[\w.*-]+(?:/[\w.*-]+)+|[\w.*-]+/|\.?[\w-]+(?:\.[A-Za-z]\w*)+|\.[A-Za-z][\w-]*"
+    r"(?<repo>[\w.-]+(?:/[\w.-]+)?):(?:\s|$)|[\w.*-]+(?:/[\w.*-]+)+|[\w.*-]+/|[\w-]*\*(?:\.[A-Za-z]\w*)+|\.?[\w-]+(?:\.[A-Za-z]\w*)+|\.[A-Za-z][\w-]*"
 );
 /// What the files cell of a row whose whole work is to review a request begins with; the request's link follows.
 const REVIEW: &str = "review ";

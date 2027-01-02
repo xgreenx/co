@@ -15,7 +15,6 @@ use co_store::{
         DifferenceStand,
         DifferenceStates,
     },
-    order::Subtask,
     roster::{
         Absent,
         Directory,
@@ -29,6 +28,7 @@ use super::{
     Difference,
     Finding,
     Reader,
+    Reply,
     RowWork,
     Scales,
 };
@@ -162,20 +162,23 @@ impl<T: Tasks + ?Sized> Scales<'_, '_, T> {
 }
 
 impl super::Ledger {
-    /// The sessions of those who may say whether `finding`, which `by` calls no difference on `row`, is none: who may not read every
-    /// part of the order's texts is no second person. Nobody is left where there are none.
+    /// The sessions of those who may say whether `reply`, which `by` gave on `finding`, holds: who may not read every part of the
+    /// order's texts, and the difference that the reply names, is no second person. Nobody is left where there are none.
     pub fn seconds_of(
         &self,
         finding: &Finding,
-        (by, row): (&str, &Subtask),
+        (reply, by): (Reply<'_>, &str),
         tasks: &(impl Tasks + ?Sized),
         people: &People<'_>,
     ) -> Result<Vec<String>, Refusal> {
         let order = self.known(finding.id.order)?;
-        let candidates = people.beside(by, [row.task.as_str()])?;
+        let row = self.finding(finding.id).map(|(read, _)| &read.row.row);
+        let candidates = people.beside(by, row.map(|row| row.task.as_str()))?;
+        let met = reply.difference().and_then(|id| self.difference(id));
         Ok(people.reading(candidates, |reader| {
             self.texts(order, tasks, reader).is_whole()
                 && self.shows_finding(finding, tasks, reader)
+                && met.is_none_or(|met| self.shows_difference(met, tasks, reader))
         }))
     }
 

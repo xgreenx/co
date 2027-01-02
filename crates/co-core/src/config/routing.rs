@@ -82,7 +82,7 @@ impl PathRule {
     }
 
     /// Whether it is a rule of `repo`.
-    pub fn covers(&self, repo: &str) -> bool {
+    pub(crate) fn covers(&self, repo: &str) -> bool {
         holds_for(&self.repo, repo)
     }
 }

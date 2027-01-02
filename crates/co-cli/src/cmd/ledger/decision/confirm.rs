@@ -1,6 +1,6 @@
 //! `co decision confirm`: a second person confirms that a decision of the owner's asks for nothing to be built, that a line of the
-//! owner's words holds no decision, that an older decision settles a difference from an order, or that a finding of the separate reader is
-//! no difference. The task's lead confirms what a manager said, a manager what the lead said; nobody confirms their own word.
+//! owner's words holds no decision, that an older decision settles a difference from an order, or that the answer to a finding of the
+//! separate reader holds. The task's lead confirms what a manager said, a manager what the lead said; nobody confirms their own word.
 
 use std::{
     fmt,
@@ -47,10 +47,10 @@ use crate::cmd::ledger::Pen;
 #[derive(Debug, Args)]
 pub struct DecisionConfirm {
     /// The decision, P-…, that asks for nothing to be built; a difference that an older decision is said to settle, P-…/d1; what the
-    /// separate reader found and is called no difference, P-…/f1; or the line of a task's intake, `.tasks/T-0001/intake.md:3`.
+    /// separate reader found and was answered without a difference of its own, P-…/f1; or the line of a task's intake, `.tasks/T-0001/intake.md:3`.
     #[arg(value_name = "P-…, P-…/d1, P-…/f1 or line")]
     pub what: ToConfirm,
-    /// Why the older decision may not fit a difference, or why a finding is one after all: the owner is asked.
+    /// Why the older decision may not fit a difference, or why the answer to a finding may be wrong: the owner is asked.
     #[arg(long, value_name = "WHY")]
     pub doubt: Option<String>,
 }
@@ -62,7 +62,7 @@ pub enum ToConfirm {
     Decision(DecisionId),
     /// A difference that an older decision is said to settle.
     Difference(DifferenceId),
-    /// What the separate reader found and is called no difference.
+    /// What the separate reader found, whose answer gives no difference in its place.
     Finding(FindingId),
     /// A line of the owner's words said to hold no decision.
     Line(Source),
@@ -233,7 +233,7 @@ impl DecisionConfirm {
 
     /// Records what the caller says of the finding `id`. Refused for whoever is no second person for it, and for a doubt that no question
     /// can put to the owner.
-    fn is_none(
+    fn replied(
         &self,
         write: &mut Write<'_>,
         ledger: &Ledger,
@@ -251,12 +251,10 @@ impl DecisionConfirm {
             },
         };
         let lines = ledger.second(second, &office.config.approvals)?;
-        if let (Some((read, finding)), Some((_, giver))) =
-            (ledger.finding(id), ledger.explained(id))
-        {
+        let said = ledger.reply(id);
+        if let (Some((read, finding)), Some(said)) = (ledger.finding(id), said) {
             let people = People::load(office.store, office.build)?;
-            let of = (giver, &read.row.row);
-            let seconds = ledger.seconds_of(finding, of, office.store, &people)?;
+            let seconds = ledger.seconds_of(finding, said, office.store, &people)?;
             let directory = &people.directory;
             let me = directory.member(office.session);
             if !seconds.iter().any(|one| me == Some(one.as_str())) {
@@ -284,7 +282,10 @@ impl DecisionConfirm {
             office.company().can_ask(write, &asked, None)?;
         }
         Ok(match doubt {
-            None => format!("{id}: confirmed: it is no difference\n"),
+            None => {
+                let holds = said.map(|(reply, _)| format!(": it {reply}"));
+                format!("{id}: confirmed{}\n", holds.unwrap_or_default())
+            }
             Some(doubt) => format!("{id}: in doubt, so {OWNER} is asked: {doubt}\n"),
         })
     }
@@ -316,7 +317,7 @@ impl DecisionConfirm {
                     return self.fits(write, &ledger, (*id, told.as_ref()), office);
                 }
                 ToConfirm::Finding(id) => {
-                    return self.is_none(write, &ledger, *id, office);
+                    return self.replied(write, &ledger, *id, office);
                 }
                 ToConfirm::Decision(id) => {
                     let order = ledger.recorded(*id);

@@ -290,6 +290,11 @@ fn each_path_stands_in_the_repository_named_before_it() {
         "ai-site .env, ai-site .gitmodules, ai-site app/.env, ai-site .env.test, ai-site a.spec.ts",
         "files that begin with a dot"
     );
+    assert_eq!(
+        paths(&two[..1], "`*.md`, `a*.spec.ts`, `src/*.rs`"),
+        "ai-site *.md, ai-site a*.spec.ts, ai-site src/*.rs",
+        "patterns"
+    );
 }
 
 /// Break: ask for a source file alone, and a row of whole folders is of no language.

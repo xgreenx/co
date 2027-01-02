@@ -377,7 +377,7 @@ impl Command for LedgerArgs {
                 let mut printed = format!("{worked}{}", built(worked.planned.as_ref())?);
                 if let Some(word) = &worked.word {
                     printed.push_str(&put(worked.decision.id, None, &word.new)?);
-                    printed.push_str(&puts()?.put_findings(&word.same)?);
+                    printed.push_str(&puts()?.put_findings(&word.replied)?);
                 }
                 printed
             }
@@ -385,8 +385,8 @@ impl Command for LedgerArgs {
                 let given = word.run(&writes()?, company.daemon())?;
                 let new = given.as_ref().map_or(&[][..], |given| &given.new);
                 let put = put(word.id, word.task.as_ref(), new)?;
-                let same = given.as_ref().map_or(&[][..], |given| &given.same);
-                let called = puts()?.put_findings(same)?;
+                let replied = given.as_ref().map_or(&[][..], |given| &given.replied);
+                let called = puts()?.put_findings(replied)?;
                 given.map_or_else(String::new, |given| given.to_string()) + &put + &called
             }
             LedgerArgs::Decision(DecisionCommand::Confirm(confirm)) => {

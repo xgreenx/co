@@ -231,7 +231,7 @@ impl UnreadRows {
                         Some(known) => told.stuck[known].at = now,
                         None => {
                             let text = format!(
-                                "No separate reader can hold {row} against {order}, so the row rests: {error}\nMend what stops it: it is \
+                                "No separate reader can hold {row} against {order}, so nobody begins it: {error}\nMend what stops it: it is \
                                  tried again every {} minutes.",
                                 AGAIN.as_mins()
                             );
@@ -264,7 +264,7 @@ impl UnreadRows {
         let tells = leads.into_iter().map(|(lead, rows)| {
             let text = format!(
                 "No separate reader holds a row against the owner's words for now: {why}\nIt is tried again every hour. Until then nobody \
-                 takes these:{rows}"
+                 begins these:{rows}"
             );
             Tell::notice(lead, text, Wake::Ride)
         });

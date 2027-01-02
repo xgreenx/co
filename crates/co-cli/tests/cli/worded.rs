@@ -665,7 +665,8 @@ fn a_second_person_answers_a_finding_that_is_called_none() {
     assert!(refused.contains("has its answer already"), "{refused}");
 }
 
-/// Breaks: ask for a second person where the finding is given as a difference; or keep the confirmed finding open.
+/// Breaks: ask for a second person where the finding is given as a difference; call none where another difference is said to say it; or
+/// keep the confirmed finding open.
 #[test]
 fn a_finding_ends_as_a_difference_or_by_a_confirmation() {
     let desk = Worded::new();
@@ -694,6 +695,24 @@ fn a_finding_ends_as_a_difference_or_by_a_confirmation() {
         .decides("manager", &["confirm", "P-0001/f2"])
         .expect("the second person");
     assert_eq!(told, "P-0001/f2: confirmed: it is no difference\n");
+
+    desk.found("Door", "Talk to me.", "it knocks");
+    let met = ["word", "P-0001", "--otherwise", "f3: d1"];
+    let told = desk.decides("team-lead", &met).expect("the lead's word");
+    for text in [
+        "P-0001/f3: it waits for a second person, ",
+        "a difference says it already, says dry-team-lead: ",
+        "a door stands for the talk",
+    ] {
+        assert!(told.contains(text), "{text}: {told}");
+    }
+    let told = desk
+        .decides("manager", &["confirm", "P-0001/f3"])
+        .expect("the second person");
+    assert_eq!(
+        told,
+        "P-0001/f3: confirmed: it is what P-0001/d1 says already\n"
+    );
 }
 
 /// A plan of another task, whose row Hall builds the chat of the first.

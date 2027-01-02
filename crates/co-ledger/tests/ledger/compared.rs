@@ -22,6 +22,7 @@ use co_ledger::{
         OrderWords,
         People,
         Reader,
+        Reply,
         RowText,
         Says,
         Second,
@@ -54,9 +55,14 @@ type Claims<'c> = &'c [(&'c str, &'c str)];
 impl Shop {
     /// The plan is one row, Tea, which names `file`, has `points` and does `what`.
     fn plans_tea(&self, file: &str, points: u8, what: &str) -> Outcome {
+        self.owned_tea("free (developer)", file, points, what)
+    }
+
+    /// The same, with this owner cell.
+    fn owned_tea(&self, owner: &str, file: &str, points: u8, what: &str) -> Outcome {
         self.plans(&format!(
             "| task | owner | files | feature | what | gives | points | state |\n|---|---|---|---|---|---|---|---|\n\
-             | Tea | free (developer) | `{file}` | Tea | {what} | tea | {points} | open |\n"
+             | Tea | {owner} | `{file}` | Tea | {what} | tea | {points} | open |\n"
         ))
     }
 
@@ -207,6 +213,31 @@ fn a_changed_row_is_read_again() -> Outcome {
     Ok(())
 }
 
+/// Breaks: free a row in work of what was found by any change of its text; keep a free one from nothing but its next reading.
+#[test]
+fn a_change_of_the_text_answers_no_finding_of_a_row_in_work() -> Outcome {
+    let shop = Shop::open()?;
+    let id = shop.found()?;
+    let unread = WordLack::Unread(id.order);
+    shop.owned_tea("free (developer)", "a.rs", 8, "pours it, slowly")?;
+    shop.says(id.order, &otherwise(&["nothing"])?, &["Tea"])?;
+    assert_eq!(shop.tea_lacks()?, [unread.clone()]);
+    shop.owned_tea(
+        "dev-a (took; was free (developer))",
+        "a.rs",
+        8,
+        "pours it, slowly",
+    )?;
+    assert_eq!(shop.tea_lacks()?, [WordLack::Finding(id), unread]);
+    let store = shop.0.store();
+    let words = OrderWords::read(true, shop.0.build(), store, store.now())?;
+    assert_eq!(words.unanswered(&shop.row("Tea")?), [WordLack::Finding(id)]);
+
+    shop.reads(id.order, shop.row("Tea")?, Ok(&[]))?;
+    assert_eq!(shop.tea_lacks()?, []);
+    Ok(())
+}
+
 /// Breaks: let a reader that gives no answer keep a row from its work.
 #[test]
 fn a_row_goes_on_where_the_reader_gave_no_answer() -> Outcome {
@@ -288,7 +319,8 @@ fn a_difference_takes_the_place_of_its_finding() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask anew for what the owner agreed to once the row says it; or take a difference on another sentence for the answer.
+/// Breaks: ask anew for what the owner agreed to once the row says it; take a difference on another sentence for the answer; let the
+/// writer's word alone end the finding; or keep it ended once that difference is gone.
 #[test]
 fn a_difference_that_stands_there_answers_a_finding() -> Outcome {
     let shop = Shop::open()?;
@@ -311,7 +343,20 @@ fn a_difference_that_stands_there_answers_a_finding() -> Outcome {
         assert!(shop.tea_lacks()?.contains(&WordLack::Finding(id)));
         let met = otherwise(&[&format!("{finding}: d1"), "d2"])?;
         shop.says(order, &met, &["Tea"])?;
-        assert!(!shop.tea_lacks()?.contains(&WordLack::Finding(id)));
+        assert!(shop.tea_lacks()?.contains(&WordLack::Unseconded(id)));
+        let own = shop.says_of(id, "ada", None).expect_err("their own word");
+        assert!(own.to_string().contains("your own word"), "{own}");
+        shop.says_of(id, "bob", None)?;
+        let lacks = shop.tea_lacks()?;
+        let waits = [WordLack::Finding(id), WordLack::Unseconded(id)];
+        assert!(!waits.iter().any(|one| lacks.contains(one)), "{lacks:?}");
+
+        let drops = Says {
+            dropped: vec!["d1".parse()?],
+            ..otherwise(&["d2"])?
+        };
+        shop.says(order, &drops, &["Tea"])?;
+        assert!(shop.tea_lacks()?.contains(&WordLack::Finding(id)));
     }
     Ok(())
 }
@@ -365,7 +410,8 @@ fn a_reading_without_an_answer_says_so() -> Outcome {
     Ok(())
 }
 
-/// Breaks: show what the plan of a closed task says to who is no member of it, where everybody may read the order.
+/// Breaks: show what the plan of a closed task says to who is no member of it, where everybody may read the order, in the finding or in
+/// the difference that a doubt makes of it.
 #[test]
 fn a_finding_on_a_closed_task_s_row_stays_there_though_its_order_is_open() -> Outcome {
     const SEALED: &str = "T-0008";
@@ -374,15 +420,56 @@ fn a_finding_on_a_closed_task_s_row_stays_there_though_its_order_is_open() -> Ou
     let mut row = shop.row("Tea")?;
     row.row.task = SEALED.parse()?;
     let read = shop.reads(order, row, Ok(&[(SAID, "it is cold")]))?;
+    shop.says(order, &same("hot is how tea is poured")?, &["Tea"])?;
+    shop.says_of(read.findings[0].id, "bob", Some("it says nothing of it"))?;
     let (store, ledger) = (shop.0.store(), shop.ledger()?);
+    let doubted = ledger.differences(order).next().ok_or("no difference")?;
     for (key, shown) in [("keeper", true), ("developer", false)] {
         let session = session(&format!("local_{key}"));
         let closed = Build::compiled().closed_tasks()?;
         let reader = Reader::member(store.reading(), &session, closed);
+        assert_eq!(ledger.shows_difference(doubted, store, &reader), shown);
+        let asked = ledger.difference_for(doubted, store, &reader);
+        assert_eq!(asked.contains("it is cold"), shown, "{key}: {asked}");
         let told = ledger.reading_for(&read, store, &reader);
         assert_eq!(told.contains("it is cold"), shown, "{key}: {told}");
         assert_eq!(told.contains("/Tea"), shown, "{key}: {told}");
     }
+    Ok(())
+}
+
+/// Breaks: confirm with the word that a finding is none the later one that a difference says it; or doubt the one without the owner.
+#[test]
+fn a_second_person_confirms_the_last_answer_alone() -> Outcome {
+    let shop = Shop::open()?;
+    let order = shop.large()?;
+    let differs = otherwise(&["1: it is poured slowly; why: the spout is thin"])?;
+    shop.says(order, &differs, &["Tea"])?;
+    let read = shop.reads(order, shop.row("Tea")?, Ok(&[(SAID, "it is cold")]))?;
+    let id = read.findings[0].id;
+    let none = Says {
+        otherwise: otherwise(&["d1"])?.otherwise,
+        ..same("hot is how tea is poured")?
+    };
+    shop.says(order, &none, &["Tea"])?;
+    shop.says(order, &otherwise(&["f1: d1"])?, &["Tea"])?;
+    let (store, ledger) = (shop.0.store(), shop.ledger()?);
+    let session = session("local_keeper");
+    let reader =
+        Reader::member(store.reading(), &session, Build::compiled().closed_tasks()?);
+    let told = ledger.finding_for(&read.findings[0], store, &reader);
+    assert!(
+        told.contains("says it already, says ada") && told.contains("poured slowly"),
+        "{told}"
+    );
+    shop.says_of(id, "bob", Some("slowly is not cold"))?;
+    let ledger = shop.ledger()?;
+    let asked = ledger
+        .differences(order)
+        .find(|one| one.finding == Some(id))
+        .ok_or("the owner is not asked")?;
+    assert_eq!(asked.instead.proposed, "it is cold");
+    assert!(!shop.tea_lacks()?.contains(&WordLack::Finding(id)));
     Ok(())
 }
 
@@ -406,8 +493,8 @@ fn a_finding_on_a_closed_task_stays_with_its_members() -> Outcome {
         assert_eq!(told.contains("it is cold"), shown, "{key}: {told}");
     }
     let people = People::load(store.reading(), &Build::compiled())?;
-    let by = ("dry-developer", &read.row.row);
-    let seconds = ledger.seconds_of(finding, by, store, &people)?;
+    let said = (Reply::Same("hot is how tea is poured"), "dry-developer");
+    let seconds = ledger.seconds_of(finding, said, store, &people)?;
     assert_eq!(seconds, ["local_keeper"]);
     Ok(())
 }

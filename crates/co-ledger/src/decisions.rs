@@ -59,6 +59,7 @@ pub use compared::{
     Finding,
     HeldRow,
     Met,
+    Reply,
     Second,
     Seconded,
 };
@@ -470,7 +471,7 @@ pub struct Ledger {
     fits: Vec<Fits>,
     /// The readings of rows against orders, in the order read.
     read: Vec<Compared>,
-    /// What second persons said of findings that are called no difference.
+    /// What second persons said of the words on findings.
     seconded: Vec<Seconded>,
 }
 
@@ -570,7 +571,7 @@ enum Row {
     Fits(Fits),
     /// A row held against an order by the separate reader.
     Read(Box<Compared>),
-    /// What a second person said of a finding that is called no difference.
+    /// What a second person said of the word on a finding.
     Seconded(Seconded),
     /// A kind this version does not know.
     #[serde(other)]

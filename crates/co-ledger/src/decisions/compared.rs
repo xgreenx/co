@@ -1,5 +1,6 @@
 //! What the separate reader finds where it holds a row against the owner's words, and what becomes of each finding: a difference,
-//! or a word why it is none, which a second person confirms. How a finding stands is computed from the log and never stored.
+//! or a word that it is none or that a difference says it already, which a second person confirms. How a finding stands is computed
+//! from the log and never stored.
 
 use std::{
     collections::BTreeMap,
@@ -82,11 +83,11 @@ pub struct HeldRow<'h> {
     pub at: At,
 }
 
-/// What a second person says of a finding that was called no difference.
+/// What a second person says of the word on a finding.
 pub struct Second<'s> {
     /// The finding.
     pub finding: FindingId,
-    /// Why it may be a difference; none where it is none to them too.
+    /// Why the word may be wrong; none where it holds.
     pub doubt: Option<&'s str>,
     /// Who says it, and when.
     pub signature: Signature<'s>,
@@ -163,12 +164,43 @@ pub struct Met {
     pub difference: DifferenceId,
 }
 
-/// What a second person said of a finding that is called no difference.
+/// The word on a finding that gives no difference in its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reply<'l> {
+    /// That it is no difference: why.
+    Same(&'l str),
+    /// That this difference, which stood there, says it already.
+    Met(DifferenceId),
+}
+
+impl Reply<'_> {
+    /// The difference that is said to say it.
+    pub fn difference(self) -> Option<DifferenceId> {
+        match self {
+            Reply::Same(_) => None,
+            Reply::Met(difference) => Some(difference),
+        }
+    }
+}
+
+impl fmt::Display for Reply<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Reply::Same(_) => f.write_str("is no difference"),
+            Reply::Met(difference) => write!(f, "is what {difference} says already"),
+        }
+    }
+}
+
+/// What a second person said of the word on a finding.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seconded {
     /// The finding.
     pub finding: FindingId,
-    /// Why it may be a difference after all; none where it is none.
+    /// The difference that was said to say it already; none where the finding was called none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difference: Option<DifferenceId>,
+    /// Why that may be wrong; none where it holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doubt: Option<String>,
     /// Who said so.
@@ -209,6 +241,16 @@ impl Ledger {
         last
     }
 
+    /// The last reading of `row` against `order`, whatever its text was then.
+    pub(crate) fn last_reading(
+        &self,
+        order: DecisionId,
+        row: &Subtask,
+    ) -> Option<&Compared> {
+        let mut read = self.read.iter().rev();
+        read.find(|one| one.order == order && one.row.row == *row)
+    }
+
     /// The finding `id`, with the reading that gave it.
     pub fn finding(&self, id: FindingId) -> Option<(&Compared, &Finding)> {
         let found = self.read.iter().flat_map(|read| {
@@ -223,41 +265,53 @@ impl Ledger {
         found.ok_or_else(|| Refusal::new(format!("the reader has no finding {id}")))
     }
 
-    /// The last word that `finding` is no difference, with who gave it.
-    pub fn explained(&self, finding: FindingId) -> Option<(&Explained, &str)> {
+    /// The last word on `finding` that gives no difference in its place, with who gave it.
+    pub fn reply(&self, finding: FindingId) -> Option<(Reply<'_>, &str)> {
         let words = self.words_on(finding.order);
         let given = words.flat_map(|word| {
-            let same = word.same.iter();
-            same.map(|one| (one, word.by.as_str()))
+            let same = word.same.iter().filter(move |one| one.finding == finding);
+            let same = same.map(|one| Reply::Same(&one.why));
+            let met = word.met.iter().filter(move |one| one.finding == finding);
+            let met = met.map(|one| Reply::Met(one.difference));
+            same.chain(met).map(|reply| (reply, word.by.as_str()))
         });
-        given.filter(|(one, _)| one.finding == finding).last()
+        given.last()
     }
 
-    /// What a second person said of `finding`; none while nobody did.
+    /// Who doubted what was said of `finding`.
+    fn doubted(&self, finding: FindingId) -> Option<&Seconded> {
+        let mut said = self.seconded.iter();
+        said.find(|one| one.finding == finding && one.doubt.is_some())
+    }
+
+    /// What a second person said of the last word on `finding`; none while nobody did.
     pub fn seconded(&self, finding: FindingId) -> Option<&Seconded> {
-        self.seconded.iter().find(|one| one.finding == finding)
+        let (reply, _) = self.reply(finding)?;
+        let confirms = |one: &&Seconded| {
+            one.finding == finding && one.difference == reply.difference()
+        };
+        let confirmed = || self.seconded.iter().find(confirms);
+        self.doubted(finding).or_else(confirmed)
     }
 
-    /// The findings called no difference that no second person spoke on, each with the task of its row.
+    /// The findings whose last word waits for a second person, each with the task of its row.
     pub fn unseconded(&self) -> BTreeMap<FindingId, &TaskId> {
-        let called = self.given.iter().flat_map(|word| &word.same);
-        let open = called.filter(|one| self.seconded(one.finding).is_none());
-        open.filter_map(|one| {
-            let (read, _) = self.finding(one.finding)?;
-            Some((one.finding, &read.row.row.task))
+        let said = self.given.iter().flat_map(|word| {
+            let same = word.same.iter().map(|one| one.finding);
+            same.chain(word.met.iter().map(|one| one.finding))
+        });
+        let open = said.filter(|id| self.seconded(*id).is_none());
+        open.filter_map(|id| {
+            let (read, _) = self.finding(id)?;
+            Some((id, &read.row.row.task))
         })
         .collect()
     }
 
-    /// The differences that answer `finding`: each given in its place, and each that stood there already and says the same.
-    fn answers(&self, finding: FindingId) -> impl Iterator<Item = &Difference> {
-        let met = self.words_on(finding.order).flat_map(|word| &word.met);
-        let met = met.filter(move |one| one.finding == finding);
-        let met = met.filter_map(|one| self.difference(one.difference));
+    /// The differences that were given in the place of `finding`.
+    fn in_place_of(&self, finding: FindingId) -> impl Iterator<Item = &Difference> {
         let given = self.differences(finding.order);
-        given
-            .filter(move |one| one.finding == Some(finding))
-            .chain(met)
+        given.filter(move |one| one.finding == Some(finding))
     }
 
     /// The word that the difference `number` of `finding`'s order says what it does, for a word that names `rows`. Refused where the
@@ -269,6 +323,7 @@ impl Ledger {
         rows: &[RowText],
     ) -> Result<Met, Refusal> {
         let (read, found) = self.open_finding(finding)?;
+        self.undoubted(finding)?;
         let difference = self.numbered(finding.order, number)?;
         let (id, row) = (difference.id, &read.row.row);
         let is_named = rows.iter().any(|named| named.row == *row);
@@ -294,18 +349,22 @@ impl Ledger {
         })
     }
 
-    /// What `finding` leaves for `row` to wait for. Nothing while a difference that answers it stands on the row, and where a second
-    /// person confirms that it is none.
+    /// What `finding` leaves for `row` to wait for. Nothing while a difference given in its place stands on the row, and where a second
+    /// person confirms that it is none, or that a difference which stands there says it already.
     pub fn lack_of(&self, finding: &Finding, row: &RowText) -> Option<WordLack> {
         let id = finding.id;
-        if self.answers(id).any(|one| self.is_on(one, row)) {
+        if self.in_place_of(id).any(|one| self.is_on(one, row)) {
             return None;
         }
-        match self.seconded(id) {
+        let reply = self.reply(id).map(|(reply, _)| reply);
+        let counts = reply.is_some_and(|reply| {
+            let met = reply.difference();
+            met.is_none_or(|difference| self.has_on(difference, row))
+        });
+        match self.seconded(id).filter(|_| counts) {
             Some(said) if said.doubt.is_none() => None,
-            Some(_) => Some(WordLack::Finding(id)),
-            None if self.explained(id).is_some() => Some(WordLack::Unseconded(id)),
-            None => Some(WordLack::Finding(id)),
+            None if counts => Some(WordLack::Unseconded(id)),
+            Some(_) | None => Some(WordLack::Finding(id)),
         }
     }
 
@@ -321,6 +380,17 @@ impl Ledger {
         }
     }
 
+    /// Refused where a second person doubted what was said of `id`: the owner decides on it then.
+    fn undoubted(&self, id: FindingId) -> Result<(), Refusal> {
+        match self.doubted(id) {
+            None => Ok(()),
+            Some(said) => Err(Refusal::new(format!(
+                "{} doubts that {id} is answered so: give it as a difference, `--otherwise \"f{}: <what comes instead>; why: <why>\"`",
+                said.by, id.number
+            ))),
+        }
+    }
+
     /// The word `says` that a finding on `order` is no difference.
     pub(crate) fn explains(
         &self,
@@ -330,12 +400,7 @@ impl Ledger {
         let number = says.number;
         let id = FindingId { order, number };
         self.open_finding(id)?;
-        if let Some(said) = self.seconded(id) {
-            return Err(Refusal::new(format!(
-                "{} doubts that {id} is no difference: give it as one, `--otherwise \"f{number}: <what comes instead>; why: <why>\"`",
-                said.by
-            )));
-        }
+        self.undoubted(id)?;
         Ok(Explained {
             finding: id,
             why: says.why.clone(),
@@ -401,7 +466,7 @@ impl Ledger {
     }
 
     /// The lines that record the word of a `second` person. A doubt puts the finding to the owner as a difference in the reader's words.
-    /// Refused where nobody called it none, where it has its answer, and where whoever signs called it so.
+    /// Refused where no word on it waits for one, where it has its answer, and where whoever signs gave that word.
     pub fn second(
         &self,
         second: Second<'_>,
@@ -413,17 +478,19 @@ impl Ledger {
             signature: Signature { by, at },
         } = second;
         let (read, finding) = self.open_finding(id)?;
-        if let Some(said) = self.seconded(id) {
+        if let Some(said) = self.doubted(id) {
             return Err(Refusal::new(format!("{} doubted {id} already", said.by)));
         }
-        let Some((_, giver)) = self.explained(id) else {
+        let lack = self.lack_of(finding, &read.row);
+        let waits = lack == Some(WordLack::Unseconded(id));
+        let Some((reply, giver)) = self.reply(id).filter(|_| waits) else {
             return Err(Refusal::new(format!(
-                "{id} waits for no second person: nobody called it no difference yet"
+                "{id} waits for no second person: whoever leads its row answers it first"
             )));
         };
         if giver == by {
             return Err(Refusal::new(format!(
-                "that {id} is no difference is your own word: a second person confirms it"
+                "that {id} {reply} is your own word: a second person confirms it"
             )));
         }
         let doubt = doubt.map(|doubt| doubt.one_line());
@@ -433,6 +500,7 @@ impl Ledger {
         approvals.clean(doubt.as_deref().unwrap_or_default())?;
         let said = Seconded {
             finding: id,
+            difference: reply.difference(),
             doubt: doubt.clone(),
             by: by.to_owned(),
             at,
@@ -538,11 +606,22 @@ impl Ledger {
             );
         }
         let mut lines = finding.to_string();
-        for one in self.answers(id) {
+        for one in self.in_place_of(id) {
             lines.push_str(&format!("\n  {} stands in its place", one.id));
         }
-        if let Some((Explained { why, .. }, by)) = self.explained(id) {
-            lines.push_str(&format!("\n  no difference, says {by}: {why}"));
+        match self.reply(id) {
+            Some((Reply::Same(why), by)) => {
+                lines.push_str(&format!("\n  no difference, says {by}: {why}"));
+            }
+            Some((Reply::Met(met), by)) => {
+                let met = self.difference(met);
+                let met = met.map(|one| self.difference_for(one, tasks, reader));
+                let met = met.unwrap_or_default();
+                lines.push_str(&format!(
+                    "\n  a difference says it already, says {by}: {met}"
+                ));
+            }
+            None => {}
         }
         if let Some(Seconded { doubt, by, .. }) = self.seconded(id) {
             lines.push_str(&match doubt {

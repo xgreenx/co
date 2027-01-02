@@ -38,7 +38,7 @@ pub enum WordLack {
     Unread(DecisionId),
     /// Nobody answered what the separate reader found on the row.
     Finding(FindingId),
-    /// A finding is called no difference, and no second person confirmed that yet.
+    /// A finding was answered without a difference of its own, and no second person confirmed that yet.
     Unseconded(FindingId),
 }
 
@@ -123,13 +123,14 @@ impl fmt::Display for WordLackTold<'_> {
                 write!(
                     f,
                     "the reader found {id}, as `co decision show {order} --said` prints: `co decision word {order} --row {row} --otherwise \
-                     \"f{number}: <what comes instead>; why: <why>\"` asks {OWNER}, `--otherwise \"f{number}: d1\"` names a difference \
-                     that stands there and says it already, and `--same \"f{number}: <why it is no difference>\"` asks a second person"
+                     \"f{number}: <what comes instead>; why: <why>\"` asks {OWNER}, and a second person is asked by `--otherwise \
+                     \"f{number}: d1\"`, where a difference that stands there says it already, and by `--same \"f{number}: <why it is no \
+                     difference>\"`"
                 )
             }
             WordLack::Unseconded(id) => write!(
                 f,
-                "{id} is called no difference and waits for a second person, who says `co decision confirm {id}`"
+                "{id} is answered, and a second person says first that this holds: `co decision confirm {id}`"
             ),
             WordLack::Sentence(id, stand) => {
                 let lack = &WordLack::Difference(*id, Some(*stand));
