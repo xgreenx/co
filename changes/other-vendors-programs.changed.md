@@ -1,7 +1,0 @@
-- **Small faults in how another vendor's program is started and checked are mended:**
-  - The check of a CLI's local service no longer holds the launcher up: a stop during the check ends the CLI at once.
-  - What the check of a usage read finds always halts the member, also where the read has ended meanwhile.
-  - A look at the ports that runs out of time is taken again, and a warning of `lsof` about something else is no fault.
-  - A port that speaks plain HTTP and stays silent on a TLS greeting is asked over plain HTTP in time.
-  - The file that clears the CLI's own variables stands before every start, the first read of the usage in a new home too.
-  - `co settings check` names a `service` table of a CLI that serves nowhere, by which that CLI does not start.
