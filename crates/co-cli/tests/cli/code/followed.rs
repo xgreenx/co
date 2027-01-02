@@ -952,21 +952,21 @@ fn one_answer_alone_goes_past_the_room() -> Outcome {
 /// Breaks: show the two ends of an answer that no call shows where there is room to say where all of its code stands.
 #[test]
 fn an_answer_that_no_call_shows_names_its_places() -> Outcome {
-    let world = with_long(70_000)?;
-    let chat = Chat::open(&world)?;
-    let line = "\"$CO\" code long";
-    chat.runs(line)?;
-    let told = chat.behind(line, "", None)?.updated_tool_output.stdout;
-    assert!(
-        told.contains("\n- `long` src/long.rs:1-3, 70022 bytes"),
-        "{told}"
-    );
-    assert!(!told.contains("xxx"), "{told}");
-    let (_, file) = told
-        .split_once("and stands in ")
-        .ok_or("no word of the file")?;
-    let (file, _) = file.split_once(". So here").ok_or("no path")?;
-    assert!(fs::read_to_string(file)?.contains(&"x".repeat(70_000)));
+    for long in [70_000, 40_000] {
+        let world = with_long(long)?;
+        let chat = Chat::open(&world)?;
+        let line = "\"$CO\" code long";
+        chat.runs(line)?;
+        let told = chat.behind(line, "", None)?.updated_tool_output.stdout;
+        let place = format!("\n- `long` src/long.rs:1-3, {} bytes", long + 22);
+        assert!(told.contains(&place), "{told}");
+        assert!(!told.contains("xxx"), "{told}");
+        let (_, file) = told
+            .split_once("and stands in ")
+            .ok_or("no word of the file")?;
+        let (file, _) = file.split_once(". So here").ok_or("no path")?;
+        assert!(fs::read_to_string(file)?.contains(&"x".repeat(long)));
+    }
     Ok(())
 }
 
