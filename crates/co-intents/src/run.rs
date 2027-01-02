@@ -686,38 +686,28 @@ impl<'f> Code<'f> {
             if !seen.insert((place.local, came)) {
                 continue;
             }
-            let untold = Came {
-                told: false,
-                ..came
-            };
-            todo.extend(self.put_into(place.local).map(|of| (of, untold)));
+            todo.extend(self.put_into(place.local).map(|of| (of, came.untold())));
             let writes = self.writes().map(|(_, _, write)| write);
-            todo.extend(
-                writes
-                    .filter(|write| self.gives(&write.to, place.local))
-                    .flat_map(|write| {
-                        let same = matches!(write.makes, Makes::Same | Makes::Borrow);
-                        let came = if same { came } else { untold };
-                        write.of.iter().map(move |of| (of, came))
-                    }),
-            );
+            for write in writes.filter(|write| self.gives(&write.to, place.local)) {
+                let same = matches!(write.makes, Makes::Same | Makes::Borrow);
+                let came = if same { came } else { came.untold() };
+                todo.extend(write.of.iter().map(|of| (of, came)));
+            }
             let calls = self.calls().map(|(_, call)| call);
             let calls = calls.filter(|call| self.gives(&call.result, place.local));
             let (own, of_language): (Vec<_>, Vec<_>) =
                 calls.partition(|call| order.is_one(call) || !is_language(call.real));
             // What lies where a step succeeded is no failure of it.
             let failed = !came.told || !came.inside;
-            asked.extend(
-                own.into_iter()
-                    .map(|call| (failed.then_some(call), came.told)),
-            );
-            todo.extend(of_language.into_iter().flat_map(|call| {
-                let alike = fails_alike(call.real);
-                let given = call.args.iter().enumerate();
-                given.map(move |(at, of)| {
-                    (of, if alike && at == 0 { came } else { untold })
-                })
-            }));
+            let own = own.into_iter().map(|call| failed.then_some(call));
+            asked.extend(own.map(|call| (call, came.told)));
+            for call in of_language {
+                // A failure of the first thing that it is given goes on as it is.
+                let alike = usize::from(fails_alike(call.real)).min(call.args.len());
+                let (alike, rest) = call.args.split_at(alike);
+                todo.extend(alike.iter().map(|of| (of, came)));
+                todo.extend(rest.iter().map(|of| (of, came.untold())));
+            }
         }
         asked
     }
@@ -744,6 +734,16 @@ struct Came {
     told: bool,
     /// Whether it lay in what a step that succeeded answered.
     inside: bool,
+}
+
+impl Came {
+    /// The same, where it may be another value than what was answered.
+    fn untold(self) -> Self {
+        Self {
+            told: false,
+            ..self
+        }
+    }
 }
 
 impl<'f> Program<'f> {
