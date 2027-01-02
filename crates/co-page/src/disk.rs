@@ -5,6 +5,7 @@
 use std::{
     collections::BTreeMap,
     fmt,
+    fs,
     io,
     panic::{
         self,
@@ -25,6 +26,7 @@ use co_core::{
     Clock,
     CommandRunner,
     Home,
+    IfThere as _,
     MemberName,
     Refusal,
     Replace as _,
@@ -35,6 +37,7 @@ use co_core::{
     },
 };
 use co_disk::{
+    Answers,
     CameTo,
     Closes,
     Disk,
@@ -500,9 +503,26 @@ impl EndsFolders for DiskLooks {
             now: looker.clock.now(),
         };
         let log = RunLog::at(looker.log.with_file_name(Round::LOG));
+        let kept = looker.log.with_file_name(Answers::FILE);
+        // Without them the round looks into each folder.
+        let mut answers = match fs::read(&kept).if_there() {
+            Ok(text) => text.map_or_else(
+                || Ok(Answers::default()),
+                |text| serde_json::from_slice(&text).map_err(io::Error::from),
+            ),
+            Err(error) => Err(error),
+        }
+        .unwrap_or_else(|error| {
+            tracing::warn!(file = %kept.display(), %error, "co_page::disk::DiskLooks::round: the earlier answers do not read");
+            Answers::default()
+        });
         let round = round
-            .round(asked, (!finished.only_names).then_some(&log))
+            .round(asked, &mut answers, (!finished.only_names).then_some(&log))
             .map_err(DiskLooker::unread)?;
+        let text = serde_json::to_vec(&answers).map_err(io::Error::from);
+        if let Err(error) = text.and_then(|text| kept.replace_with(&text)) {
+            tracing::warn!(file = %kept.display(), %error, "co_page::disk::DiskLooks::round: the answers are not kept");
+        }
         let unkept = |error: &dyn fmt::Display| {
             Refusal::new(format!("what became of the folders is not kept: {error}"))
         };

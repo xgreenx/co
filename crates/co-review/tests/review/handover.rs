@@ -189,7 +189,7 @@ fn a_closed_task_the_old_manager_owes_an_answer_on_is_the_new_ones_to_answer() -
     moved.desk.write_to(&closed, "manager", done)?;
     moved
         .desk
-        .write_to(&closed, "developer", Learned { note: None })?;
+        .write_to(&closed, "developer", Learned::default())?;
     let refusal = moved.handover(OLD, NEW, "manager").refused();
     let (said, line) = refusal.split_once('\n').ok_or("no line to add")?;
     assert_eq!(

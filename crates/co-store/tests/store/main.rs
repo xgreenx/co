@@ -46,6 +46,7 @@ mod steps;
 mod tasks;
 mod template;
 mod together;
+mod tried;
 mod turns;
 mod waits;
 mod write;

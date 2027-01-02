@@ -14,6 +14,7 @@ use std::{
 use super::{
     Checkout,
     Finished,
+    Holds,
     Judged,
 };
 use crate::{
@@ -30,13 +31,13 @@ pub(crate) type Borrowed<'f> =
 
 impl Checkout {
     /// Which work tree stands on its git folder; none where none does. On a work tree none does.
-    pub(crate) fn serves(&self) -> io::Result<Option<String>> {
+    pub(crate) fn serves(&self) -> io::Result<Option<Holds>> {
         if self.is_linked() {
             return Ok(None);
         }
         for note in Note::all(&self.common)? {
             if let Some(tree) = note.tree()? {
-                return Ok(Some(Note::stands(&tree)));
+                return Ok(Some(Holds::by(Note::stands(&tree), &tree)));
             }
         }
         Ok(None)
@@ -72,7 +73,7 @@ impl Finished<'_> {
     pub(crate) fn lends(
         top: &Path,
         borrowed: &Borrowed<'_>,
-    ) -> io::Result<Option<String>> {
+    ) -> io::Result<Option<Holds>> {
         let lent = borrowed.as_ref();
         lent.map_err(|why| io::Error::other(why.clone()))?
             .needs(top)

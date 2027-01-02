@@ -3197,6 +3197,8 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         "`looks.sentences` of memory.toml",
         "`looks.reader` of memory.toml",
         "`looks.writer` of memory.toml",
+        "`row_end.asks` of memory.toml",
+        "`row_end.drafts` of memory.toml",
         "`only_read_by` of second-look.toml",
         "`asks_split` of routing.toml",
         "`asks_steps` of routing.toml",
@@ -3236,6 +3238,8 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         ("memory.toml", "looks.sentences"),
         ("memory.toml", "looks.reader"),
         ("memory.toml", "looks.writer"),
+        ("memory.toml", "row_end.asks"),
+        ("memory.toml", "row_end.drafts"),
         ("lanes.toml", "programs_need_gb"),
         ("lanes.toml", "silent"),
         ("triggers.toml", "long_run"),
@@ -3494,6 +3498,36 @@ fn a_size_names_roles_of_the_company_alone() -> Outcome {
             "build/sizes.toml: small names develper, no role of build/roles.toml"
         ]
     );
+    Ok(())
+}
+
+/// Each name by which the end of a row asks is a member's. Break: leave out one of the lists, and a name spelled wrong asks nobody.
+#[test]
+fn a_name_that_the_end_of_a_row_asks_is_a_member() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let staff = StaffRoll::Known {
+        now: ["dev-1".to_owned()].into(),
+        left: ["dev-2".to_owned()].into(),
+    };
+    for key in ["asks", "drafts"] {
+        let table = format!("[row_end]\n{key} = [\"dev-1\", \"dev-2\", \"developer\"]\n");
+        fs::write(root.join("build/memory.toml"), table)?;
+        let found = Found::at(root, &home, &env, &staff)?;
+        let place = format!("build/memory.toml: `{key}` of `[row_end]` names");
+        let wrong: Vec<_> = found
+            .wrong()
+            .iter()
+            .filter(|it| it.contains(" names "))
+            .collect();
+        assert_eq!(
+            wrong,
+            [&format!("{place} developer, no member of the staff")]
+        );
+        let left = format!("{place} dev-2, who has left the staff");
+        assert!(found.to_string().contains(&left), "{found}");
+    }
     Ok(())
 }
 
@@ -4032,6 +4066,7 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
     );
     let reader = Build::compiled().text("reader.toml")?;
     let (no_day, _) = reader.split_once("[day]").ok_or("a table of the days")?;
+    let unread = "model = \"claude-haiku-5-5\"\ndollars = 1.0\n[repositories]\n";
     let triggers = Build::compiled().text("triggers.toml")?;
     const ASKS: &str = "author = \"Answer each.\"\nasked_at_once = { small = 1, large = 1, lines = 9 }\n";
     const QUESTION: &str = "question = { name = \"one\", text = \"Is it?\", card = \"cards/developer.md:4\" }\n";
@@ -4142,6 +4177,8 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
         ("lanes.toml", "programs_need_gb", &room, SwitchPosition::On),
         ("reader.toml", "day", &reader, SwitchPosition::On),
         ("reader.toml", "day", no_day, SwitchPosition::Off),
+        ("reader.toml", "dollars_a_day", &reader, SwitchPosition::On),
+        ("reader.toml", "dollars_a_day", unread, SwitchPosition::Off),
         ("triggers.toml", "long_run", &triggers, SwitchPosition::On),
         (
             "triggers.toml",

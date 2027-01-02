@@ -177,6 +177,7 @@ impl Member {
             roles: vec!["developer".to_owned(), "team-lead".to_owned()],
             called: RoleNames::default(),
             told: self.told.clone(),
+            reads_itself: false,
         };
         let transcripts = self.transcripts();
         let desk = Desk {
