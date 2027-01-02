@@ -178,7 +178,7 @@ impl<T> Inside<T> {
         let reads = |values: &[Value<T>]| {
             values.iter().all(|value| match value {
                 Value::Place(place) => holds(place),
-                Value::Fixed(_) | Value::Function(_) | Value::Untold => true,
+                Value::Fixed(_) | Value::Function(_) | Value::Untold(_) => true,
             })
         };
         blocks > 0
