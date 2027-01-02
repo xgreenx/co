@@ -2,6 +2,7 @@
 
 use super::{
     Body,
+    Call,
     End,
     Inside,
     Makes,
@@ -157,36 +158,55 @@ struct Found {
     plain: Vec<Spot>,
 }
 
-/// The locals of a body that are given a closure and read once: what lies in one is that closure and what it took.
-fn closures_alone(inside: &Inside<Name>) -> BTreeSet<usize> {
-    let writes = || inside.blocks.iter().flat_map(|block| &block.writes);
-    let calls = || {
-        inside.blocks.iter().filter_map(|block| match &block.end {
-            End::Call(call) => Some(call),
+impl Inside<Name> {
+    /// The locals of a body that are given a closure and read once: what lies in one is that closure and what it took.
+    fn closures_alone(&self) -> BTreeSet<usize> {
+        let writes = || self.blocks.iter().flat_map(|block| &block.writes);
+        let calls = || {
+            self.blocks.iter().filter_map(|block| match &block.end {
+                End::Call(call) => Some(call),
+                _ => None,
+            })
+        };
+        let given = writes().map(|write| &write.to);
+        let given = given.chain(calls().map(|call| &call.result));
+        let values = writes().flat_map(|write| &write.of);
+        let values =
+            values.chain(calls().flat_map(|call| call.args.iter().chain(&call.by)));
+        let read = values.filter_map(|value| match value {
+            Value::Place(place) => Some(place),
             _ => None,
-        })
-    };
-    let given = writes().map(|write| &write.to);
-    let given = given.chain(calls().map(|call| &call.result));
-    let values = writes().flat_map(|write| &write.of);
-    let values = values.chain(calls().flat_map(|call| call.args.iter().chain(&call.by)));
-    let read = values.filter_map(|value| match value {
-        Value::Place(place) => Some(place),
-        _ => None,
-    });
-    let mut times = BTreeMap::new();
-    for place in given.chain(read) {
-        *times.entry(place.local).or_insert(0) += 1;
+        });
+        let mut times = BTreeMap::new();
+        for place in given.chain(read) {
+            *times.entry(place.local).or_insert(0) += 1;
+        }
+        let closures = writes().filter(|write| matches!(write.makes, Makes::Closure(_)));
+        let whole = closures.filter(|write| write.to.steps.is_empty());
+        let locals = whole.map(|write| write.to.local);
+        locals.filter(|local| times[local] == 2).collect()
     }
-    let closures = writes().filter(|write| matches!(write.makes, Makes::Closure(_)));
-    let whole = closures.filter(|write| write.to.steps.is_empty());
-    let locals = whole.map(|write| write.to.local);
-    locals.filter(|local| times[local] == 2).collect()
+}
+
+impl Call<Name> {
+    /// Whether it hands on nothing that may run but functions by their names and what lies in these locals.
+    fn is_plain(&self, closures: &BTreeSet<usize>) -> bool {
+        let mut args = self.args.iter().enumerate();
+        self.by.is_none()
+            && args.all(|(at, arg)| match arg {
+                _ if !self.may_run(at) => true,
+                Value::Place(place) => {
+                    place.steps.is_empty() && closures.contains(&place.local)
+                }
+                Value::Function(_) | Value::Fixed(_) => true,
+                Value::Untold(_) => false,
+            })
+    }
 }
 
 impl Found {
     fn take(&mut self, body: usize, inside: &Inside<Name>) {
-        let alone = closures_alone(inside);
+        let closures = inside.closures_alone();
         for (block, one) in inside.blocks.iter().enumerate() {
             let spot = |at| Spot { body, block, at };
             for (at, write) in one.writes.iter().enumerate() {
@@ -235,19 +255,11 @@ impl Found {
                     self.taken.entry(*of).or_default().push(end);
                 }
                 if call.by.is_some() || (0..call.args.len()).any(|at| call.may_run(at)) {
-                    let plain = |(at, arg): (usize, &Value<Name>)| match arg {
-                        Value::Place(place) => {
-                            !call.may_run(at)
-                                || (place.steps.is_empty()
-                                    && alone.contains(&place.local))
-                        }
-                        Value::Function(_) | Value::Fixed(_) => true,
-                        Value::Untold(_) => !call.may_run(at),
+                    let list = match call.is_plain(&closures) {
+                        true => &mut self.plain,
+                        false => &mut self.running,
                     };
-                    match call.by.is_none() && call.args.iter().enumerate().all(plain) {
-                        true => self.plain.push(end),
-                        false => self.running.push(end),
-                    }
+                    list.push(end);
                 }
                 self.values(call.by.as_slice(), end);
                 self.values(&call.args, end);
