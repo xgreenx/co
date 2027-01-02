@@ -755,6 +755,14 @@ impl<'t> Scan<'t> {
         }
     }
 
+    /// Keeps where the text of `len` bytes from here begins, where it goes on below.
+    fn keep_text(&mut self, len: usize) {
+        let line = self.line_of(self.at);
+        if self.line_of(self.at + len - 1) > line {
+            self.runs.texts.insert(line, self.at);
+        }
+    }
+
     /// Notes that what the byte `from` opens has no end.
     fn lacks_end(&mut self, from: usize) {
         let line = self.line_of(from);
@@ -839,10 +847,7 @@ impl<'t> Scan<'t> {
                     }
                     if let Some(kind) = kind {
                         self.mark(self.at, self.at + len, kind);
-                        let line = self.line_of(self.at);
-                        if self.line_of(self.at + len - 1) > line {
-                            self.runs.texts.insert(line, self.at);
-                        }
+                        self.keep_text(len);
                     }
                     return Some(len);
                 }
