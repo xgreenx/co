@@ -10,6 +10,10 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
         mpsc,
     },
     thread,
