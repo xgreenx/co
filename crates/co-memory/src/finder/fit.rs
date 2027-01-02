@@ -361,8 +361,8 @@ pub trait Helpers: Send + Sync {
         most: usize,
     ) -> Result<Vec<Vec<(usize, f32)>>, Unanswered>;
 
-    /// The repository that the file or folder at `path` is in, where `~/` begins the home; none where nothing tells, and for a
-    /// program, which a step runs from anywhere.
+    /// The repository that the file or folder at `path` is in, where `~/`, `$HOME/` and `${HOME}/` begin the home; none
+    /// where nothing tells.
     fn repository(&self, path: &str) -> Option<Repo>;
 }
 

@@ -8,7 +8,6 @@ use std::{
         Read as _,
         Write,
     },
-    os::unix::fs::PermissionsExt as _,
     path::PathBuf,
     sync::Arc,
     time::Duration,
@@ -57,6 +56,7 @@ use crate::{
     Context,
     cmd::{
         daemon::described::Vectors,
+        hook::workplace::Workplace,
         msg::Print,
     },
 };
@@ -185,16 +185,9 @@ impl Helpers for Beside {
     }
 
     fn repository(&self, path: &str) -> Option<Repo> {
-        let path = match path.strip_prefix("~/") {
-            Some(below) => self.home.path().join(below),
-            None => PathBuf::from(path),
-        };
+        let path = Workplace::path(path, &self.home)?;
         // A file that is gone, or not yet there, would be beside those of its folder.
         let there = path.ancestors().find(|path| path.exists())?;
-        let meta = there.metadata().ok()?;
-        if meta.is_file() && meta.permissions().mode() & 0o111 != 0 {
-            return None;
-        }
         GitDir::of(there)?.repository(places(), &self.home)
     }
 }

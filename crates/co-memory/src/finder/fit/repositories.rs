@@ -1,5 +1,5 @@
-//! The repositories that the work is in, by the paths that its steps name: the folder that a conversation stands in is often that of
-//! another one. A text that holds for others alone is left out.
+//! The repositories that the work is in, by the paths, names and links in its steps: the folder that a conversation stands in is
+//! often that of another one. A text that holds for others alone is left out.
 
 use std::{
     collections::BTreeSet,
@@ -24,18 +24,87 @@ use super::{
 };
 use crate::finder::About;
 
-/// Words that may name files and folders.
-trait NamesPaths {
+/// The tool whose input is a shell command.
+const SHELL: &str = "Bash";
+/// What begins a whole path: the root, or the home as a shell writes it.
+const ROOTS: [&str; 4] = ["/", "~/", "$HOME/", "${HOME}/"];
+
+/// Words that may name files, folders and repositories.
+trait Names {
+    fn parts(&self) -> impl Iterator<Item = &str>;
     fn paths(&self) -> impl Iterator<Item = &str>;
+    fn given(&self) -> impl Iterator<Item = &str>;
+    fn repositories(&self) -> impl Iterator<Item = Repo>;
 }
 
-impl NamesPaths for str {
-    /// Its whole paths and those below the home.
-    fn paths(&self) -> impl Iterator<Item = &str> {
+impl Names for str {
+    /// What stands in it between blanks, quotes and signs that no name holds.
+    fn parts(&self) -> impl Iterator<Item = &str> {
         let parts = self.split(|sign: char| {
-            sign.is_whitespace() || "'\"`=:;,|&<>(){}[]$".contains(sign)
+            sign.is_whitespace() || "'\"`=:;,|&<>()[]#".contains(sign)
         });
-        parts.filter(|part| part.starts_with('/') || part.starts_with("~/"))
+        parts.filter(|part| !part.is_empty())
+    }
+
+    /// Its whole paths.
+    fn paths(&self) -> impl Iterator<Item = &str> {
+        let parts = self.parts();
+        parts.filter(|part| ROOTS.iter().any(|root| part.starts_with(root)))
+    }
+
+    /// Those that its shell commands give to their programs. A program itself is run from anywhere.
+    fn given(&self) -> impl Iterator<Item = &str> {
+        let commands = self.split([';', '|', '&', '(', '`', '\n']);
+        commands.flat_map(|command| {
+            let program = command.parts().next().map(str::as_ptr);
+            let paths = command.paths();
+            paths.filter(move |path| Some(path.as_ptr()) != program)
+        })
+    }
+
+    /// Each `owner/name` in it, and the repository of each link to GitHub. A folder and a file in it read as one too.
+    fn repositories(&self) -> impl Iterator<Item = Repo> {
+        self.parts().filter_map(|part| {
+            let link = part.split_once("github.com/").map(|(_, path)| path);
+            let mut names = link.unwrap_or(part).split('/');
+            let (owner, name) = (names.next()?, names.next()?);
+            if link.is_none() && names.next().is_some() {
+                return None;
+            }
+            let name = name.trim_end_matches('.');
+            let name = name.strip_suffix(".git").unwrap_or(name);
+            format!("{owner}/{name}").parse().ok()
+        })
+    }
+}
+
+/// What a step says, and where its paths stand.
+struct Told {
+    words: Vec<String>,
+    /// Whether they are shell commands.
+    runs: bool,
+}
+
+impl Told {
+    fn by_call(tool: &str, input: &str) -> Told {
+        Told {
+            words: input.values(),
+            runs: tool == SHELL,
+        }
+    }
+
+    fn repositories(&self, helpers: &dyn Helpers) -> BTreeSet<Repo> {
+        let words = || self.words.iter().map(String::as_str);
+        let paths: BTreeSet<&str> = match self.runs {
+            true => words().flat_map(Names::given).collect(),
+            false => words().flat_map(Names::paths).collect(),
+        };
+        let by_path = paths
+            .into_iter()
+            .filter_map(|path| helpers.repository(path));
+        by_path
+            .chain(words().flat_map(Names::repositories))
+            .collect()
     }
 }
 
@@ -48,27 +117,30 @@ impl Readable {
 }
 
 impl Look {
-    /// The repositories whose files the step and the `last` ones before it name; empty where they name none. Those before a prompt
-    /// tell nothing of it, since it often begins other work.
+    /// The repositories that the step and the `last` ones before it name, by themselves or by a file, with that of the folder that
+    /// the work stands in. Empty where they name none, and at a prompt that names none itself: it often begins other work.
     fn repositories(&self, helpers: &dyn Helpers, last: &LastSteps) -> BTreeSet<Repo> {
-        let mut said: Vec<String> = match &self.about {
-            About::Call { input, .. } => input.values(),
-            About::Prompt(words) | About::Words(words) | About::Review(words) => {
-                vec![words.clone()]
-            }
+        let step = match &self.about {
+            About::Call { tool, input, .. } => Told::by_call(tool, input),
+            About::Prompt(words) | About::Words(words) | About::Review(words) => Told {
+                words: vec![words.clone()],
+                runs: false,
+            },
         };
-        if !matches!(self.about, About::Prompt(_)) {
-            let calls = last.steps.iter().filter_map(|step| match step {
-                Last::Called { input, .. } => Some(input.values()),
-                Last::Told(_) | Last::Said(_) | Last::Got { .. } => None,
-            });
-            said.extend(calls.flatten());
+        let mut repositories = step.repositories(helpers);
+        if matches!(self.about, About::Prompt(_)) && repositories.is_empty() {
+            return repositories;
         }
-        let paths: BTreeSet<&str> = said.iter().flat_map(|words| words.paths()).collect();
-        let repositories = paths.into_iter();
+        for step in &last.steps {
+            if let Last::Called { tool, input } = step {
+                repositories.extend(Told::by_call(tool, input).repositories(helpers));
+            }
+        }
+        if !repositories.is_empty() {
+            let folder = last.folder.as_deref();
+            repositories.extend(folder.and_then(|folder| helpers.repository(folder)));
+        }
         repositories
-            .filter_map(|path| helpers.repository(path))
-            .collect()
     }
 
     /// Leaves out the texts that hold for repositories that the work is not in, so that they take no place of others; how many.
@@ -78,7 +150,7 @@ impl Look {
         last: &LastSteps,
     ) -> usize {
         let mut repositories = self.repositories(helpers, last);
-        // One that no text names may be a fork or a copy of one that they do.
+        // One that no text names may be a fork or a copy of one that they do, or a folder with a file.
         let bounds: Vec<Option<Globs>> =
             self.texts.iter().map(Readable::bounds).collect();
         repositories.retain(|one| {

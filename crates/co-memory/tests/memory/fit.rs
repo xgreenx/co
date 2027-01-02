@@ -136,12 +136,14 @@ impl Helpers for Models {
         Ok(lines.iter().map(|_| self.near.clone()).collect())
     }
 
-    /// What stands in `/shops/<name>` is of `acme/<name>`, and what stands in `/records` of the company's own.
+    /// What stands in `/shops/<name>` or `$HOME/<name>` is of `acme/<name>`, and what stands in `/records` of the company's own.
     fn repository(&self, path: &str) -> Option<Repo> {
         if path.starts_with("/records") {
             return REPOSITORY.parse().ok();
         }
-        let name = path.strip_prefix("/shops/")?.split('/').next()?;
+        let below = ["/shops/", "$HOME/"];
+        let name = below.iter().find_map(|root| path.strip_prefix(root))?;
+        let name = name.split('/').next()?;
         format!("acme/{name}").parse().ok()
     }
 }
@@ -862,6 +864,8 @@ fn a_day_has_its_dollars() -> Outcomes {
 struct Behind {
     about: About,
     before: &'static str,
+    /// The folder that it stands in.
+    folder: &'static str,
 }
 
 impl Behind {
@@ -870,8 +874,8 @@ impl Behind {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("talk.jsonl");
         let called = format!(
-            r#"{{"type":"assistant","cwd":"/shops/yard","message":{{"content":[{{"type":"tool_use","id":"t","name":"Bash","input":{{"command":"{}"}}}}]}}}}"#,
-            self.before
+            r#"{{"type":"assistant","cwd":"{}","message":{{"content":[{{"type":"tool_use","id":"t","name":"Bash","input":{{"command":"{}"}}}}]}}}}"#,
+            self.folder, self.before
         );
         fs::write(&path, format!("{called}\n"))?;
         let models = Arc::new(Models {
@@ -905,10 +909,11 @@ impl Behind {
     }
 }
 
-/// A text that holds for other repositories than those whose files the step or the ones before it name takes no place in the search.
-/// Breaks: take the folder that the conversation stands in for the work's; leave out a text where one of the two sides is not known, or
-/// one that holds in one of several; take the company's records for the work that they tell of; take one that
-/// no text names for another than those they do; or take a prompt for a part of the work before it.
+/// A text that holds for other repositories than those that the step or the ones before it name takes no place in the search.
+/// Breaks: take the folder that the conversation stands in alone for the work's, or leave its texts out; leave out a text where one
+/// of the two sides is not known, or one that holds in one of several; miss one that is named by itself, by a link or below the home;
+/// take a program that a command runs for the work, or a program that is written for none; take the company's records for the work
+/// that they tell of; take one that no text names for another than those they do; or take a prompt for a part of the work before it.
 #[test]
 fn a_text_for_another_repository_takes_no_place() -> Outcomes {
     let call = |command: &str| About::Call {
@@ -918,24 +923,85 @@ fn a_text_for_another_repository_takes_no_place() -> Outcomes {
         failed: false,
     };
     let prompt = |words: &str| About::Prompt(words.to_owned());
-    for (about, before, first, elsewhere) in [
-        (call("cd /shops/oven && ls"), "ls", 0, 1),
-        (call("cat '/shops/door/list.md'"), "ls", 1, 1),
-        (call("ls"), "cat /shops/oven/a.rs", 0, 1),
-        (call("ls /shops/door"), "cat /shops/oven/a.rs", 0, 0),
-        (call("cat /shops/yard/a"), "ls", 0, 0),
-        (call("cat /shops/yard/a"), "ls /shops/door", 1, 1),
-        (call("ls"), "ls", 0, 0),
-        (call("ls /tmp/oven"), "ls", 0, 0),
-        (call("cat /records/plan.md"), "ls", 0, 0),
-        (call("cat /records/plan.md"), "ls /shops/door", 1, 1),
-        (prompt("Go on."), "cat /shops/door/a.rs", 0, 0),
-        (prompt("Mend /shops/door/a.rs."), "ls", 1, 1),
-        (About::Words("Done.".to_owned()), "cat /shops/door/a", 1, 1),
+    let edit = |path: &str| About::Call {
+        id: ToolUseId("toolu_1".to_owned()),
+        tool: "Edit".to_owned(),
+        input: format!(r#"{{"file_path":"{path}"}}"#),
+        failed: false,
+    };
+    let (yard, oven) = ("/shops/yard", "/shops/oven");
+    for (about, before, folder, first, elsewhere) in [
+        (call("cd /shops/oven && ls"), "ls", yard, 0, 1),
+        (call("cat '/shops/door/list.md'"), "ls", yard, 1, 1),
+        (call("ls"), "cat /shops/oven/a.rs", yard, 0, 1),
+        (call("ls /shops/door"), "cat /shops/oven/a.rs", yard, 0, 0),
+        (call("cat /shops/yard/a"), "ls", yard, 0, 0),
+        (call("cat /shops/yard/a"), "ls /shops/door", yard, 1, 1),
+        (call("ls"), "ls", yard, 0, 0),
+        (call("ls /tmp/oven"), "ls", yard, 0, 0),
+        (call("cat /records/plan.md"), "ls", yard, 0, 0),
+        (call("cat /records/plan.md"), "ls /shops/door", yard, 1, 1),
+        (call("ls"), "ls", oven, 0, 0),
+        (call("cat /shops/door/a.rs"), "ls", oven, 0, 0),
+        (call("gh pr view 12 --repo Acme/Door"), "ls", yard, 1, 1),
+        (
+            call("gh pr view 12 -R acme/door"),
+            "ls /shops/oven",
+            yard,
+            0,
+            0,
+        ),
+        (
+            call("open https://github.com/acme/door/pull/12"),
+            "ls",
+            yard,
+            1,
+            1,
+        ),
+        (
+            call("git clone git@github.com:acme/door.git"),
+            "ls",
+            yard,
+            1,
+            1,
+        ),
+        (
+            call("see https://github.com/acme/door."),
+            "ls /shops/oven",
+            yard,
+            0,
+            0,
+        ),
+        (
+            call("cat src/main acme/door/a.md"),
+            "ls /shops/oven",
+            yard,
+            0,
+            1,
+        ),
+        (call("cat $HOME/door/a.rs"), "ls", yard, 1, 1),
+        (call("/shops/door/run"), "ls /shops/oven", yard, 0, 1),
+        (call("ls; /shops/door/run a"), "ls /shops/oven", yard, 0, 1),
+        (edit("/shops/door/run"), "ls /shops/oven", yard, 0, 0),
+        (prompt("Go on."), "cat /shops/door/a.rs", yard, 0, 0),
+        (prompt("See acme/door#12."), "ls", yard, 1, 1),
+        (prompt("See acme/door#12."), "ls /shops/oven", yard, 0, 0),
+        (prompt("Mend /shops/door/a.rs."), "ls", yard, 1, 1),
+        (
+            About::Words("Done.".to_owned()),
+            "cat /shops/door/a",
+            yard,
+            1,
+            1,
+        ),
     ] {
-        let told = format!("{about:?} after {before}");
-        let left = Behind { about, before }.left()?;
-        assert_eq!(left, (first, elsewhere), "{told}");
+        let told = format!("{about:?} after {before} in {folder}");
+        let behind = Behind {
+            about,
+            before,
+            folder,
+        };
+        assert_eq!(behind.left()?, (first, elsewhere), "{told}");
     }
     Ok(())
 }

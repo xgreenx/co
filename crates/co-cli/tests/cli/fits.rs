@@ -614,8 +614,8 @@ printf '{"is_error":false,"result":"","total_cost_usd":0.01,"modelUsage":{"m":{"
 }
 
 /// A decision for a repository or a project names where it holds, and the program finds by a clone's files where the step is. Breaks:
-/// have a decision for a task or the company hold in one place; ask nothing of the path of a file that is not there yet; or take a
-/// program that the step runs for its work.
+/// have a decision for a task or the company hold in one place; ask nothing of the path of a file that is not there yet; or know the
+/// home by one of its names alone.
 #[test]
 fn the_program_leaves_out_what_holds_elsewhere() -> Outcome {
     let bakery = Bakery::open(10.0)?;
@@ -651,10 +651,9 @@ fn the_program_leaves_out_what_holds_elsewhere() -> Outcome {
     fs::create_dir_all(&clone)?;
     clone.git(&["init", "-q"])?;
     clone.git(&["remote", "add", "origin", "https://github.com/acme/door"])?;
-    clone.join("run").script("#!/bin/sh\n")?;
     for (path, elsewhere) in [
         ("~/clones/door/src/new.rs", 2),
-        ("~/clones/door/run", 0),
+        ("$HOME/clones/door/run", 2),
         ("~/other/new.rs", 0),
     ] {
         let asked = Step {
