@@ -900,6 +900,40 @@ fn a_check_without_a_requirement_lists_places_with_their_line() -> Outcome {
     Ok(())
 }
 
+/// Breaks: answer by git's words alone, which name an object and no next step; or leave out the code of a place without a word.
+#[test]
+fn a_change_in_a_clone_without_old_files_is_told_once_they_are_fetched() -> Outcome {
+    let (world, facts) = World::station()?;
+    let more = STATION.replace("    stop();\n", "    stop(); stop();\n");
+    fs::write(world.clone.join("src/main.rs"), more)?;
+    let head = world.clone.commit_all("stop twice");
+    let twice = Out {
+        words: &[],
+        test: true,
+        stops: 2,
+        places: 0,
+    };
+    facts.keep(&head, true, Some(twice))?;
+    let world = world.without_old_files()?;
+
+    let base = world.head.clone();
+    let old = world.check(NO, &["--at", &base])?;
+    assert_eq!(old.code, Some(1), "{old}");
+    assert!(
+        old.stdout.contains("this clone has no text of the file"),
+        "{old}"
+    );
+
+    let refused = world.check(NO, &["--since", &base])?;
+    assert_eq!(refused.code, Some(2), "{refused}");
+    world.fetches_as(&refused);
+    let told = world.check(NO, &["--since", &base])?;
+    assert_eq!(told.code, Some(1), "{told}");
+    let place = "    >     4 |     stop(); stop();\n";
+    assert!(told.stdout.contains(place), "{told}");
+    Ok(())
+}
+
 /// Breaks: tell a place that stands as before, or hide one that a change put in; compare with the named commit where the change
 /// left it earlier; or take a base without facts for an empty one.
 #[test]

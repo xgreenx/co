@@ -127,6 +127,8 @@ struct World {
 }
 
 impl World {
+    const ORIGIN: &str = "https://github.com/acme/station.git";
+
     fn new() -> Outcome<World> {
         const FILE: &str = "src/main.rs";
         let world = World::with(MAIN)?;
@@ -172,12 +174,7 @@ impl World {
             fs::create_dir_all(clone.join(part))?;
         }
         clone.init("main");
-        clone.run(&[
-            "remote",
-            "add",
-            "origin",
-            "https://github.com/acme/station.git",
-        ]);
+        clone.run(&["remote", "add", "origin", World::ORIGIN]);
         fs::write(clone.join("src/main.rs"), main)?;
         fs::write(clone.join("tests/all.rs"), TESTS)?;
         let head = clone.commit_all("a station");
@@ -261,6 +258,32 @@ impl World {
         fs::create_dir_all(&temporary).ok();
         command.env("TMPDIR", temporary);
         command
+    }
+
+    /// The same world in a clone of its clone, which holds the files of the last commit alone.
+    fn without_old_files(mut self) -> Outcome<World> {
+        self.clone
+            .run(&["config", "uploadpack.allowFilter", "true"]);
+        let partial = self.folder.path().join("partial");
+        let from = format!("file://{}", self.clone.display());
+        let to = partial.to_str().ok_or("a path of letters")?;
+        self.folder
+            .path()
+            .run(&["clone", "-q", "--filter=blob:none", &from, to]);
+        partial.run(&["remote", "set-url", "origin", World::ORIGIN]);
+        self.clone = partial;
+        Ok(self)
+    }
+
+    /// Fetches what the clone lacks, by the command that `told` names.
+    fn fetches_as(&self, told: &Done) {
+        let command = "git fetch --refetch --no-filter";
+        assert!(told.stderr.contains(&format!("`{command}`")), "{told}");
+        let from = self.folder.path().join("station");
+        let instead =
+            format!("url.file://{}.insteadOf={}", from.display(), World::ORIGIN);
+        let words: Vec<&str> = command.split(' ').skip(1).collect();
+        self.clone.run(&[&["-c", &instead], &words[..]].concat());
     }
 
     /// `co code <names>` in the clone.
@@ -947,6 +970,23 @@ fn the_settings_of_a_folder_change_nothing_of_what_is_told() -> Outcome {
     assert!(stop.stdout.contains(&told), "{stop}");
     let after = fs::read(world.clone.join(".git/index"))?;
     assert!(index == after, "git wrote its index");
+    Ok(())
+}
+
+/// Break: answer by git's words alone, which name an object and no next step.
+#[test]
+fn a_clone_without_old_files_is_told_how_to_fetch_them() -> Outcome {
+    let world = World::new()?;
+    let more = MAIN.replace("fn last", "fn next() {}\n\nfn last");
+    fs::write(world.clone.join("src/main.rs"), more)?;
+    world.clone.commit_all("one more");
+    let world = world.without_old_files()?;
+    let told = world.code(&["last"])?;
+    assert_eq!(told.code, Some(1), "{told}");
+    world.fetches_as(&told);
+    let read = world.code(&["last"])?;
+    assert_eq!(read.code, Some(0), "{read}");
+    assert!(read.stdout.contains("    22  fn last() {}\n"), "{read}");
     Ok(())
 }
 

@@ -576,8 +576,8 @@ impl Between for Touched {
         let (lent, _) = lent.borrows_of(folder).map_err(Refusal::of)?;
         let lent = lent.at_most("the lines that the change touches", MOST_LINES);
         let told = |words: &[&str]| -> Result<String, Refusal> {
-            let done = lent.git(words).map_err(Refusal::of)?;
-            let done = done.checked().map_err(Refusal::of)?;
+            let done = lent.git_about((folder, &[base, head]), words);
+            let done = done.and_then(Done::checked).map_err(Refusal::of)?;
             Ok(String::from_utf8_lossy(&done.stdout).into_owned())
         };
         let rust: &[&str] = &[":(top,glob)**/*.rs"];
@@ -657,8 +657,8 @@ impl Differs {
         let (lent, _) = lent.borrows_of(folder).map_err(Refusal::of)?;
         let lent = lent.over(folder);
         let told = |words: &[&str]| -> Result<Vec<String>, Refusal> {
-            let done = lent.git(words).map_err(Refusal::of)?;
-            let done = done.checked().map_err(Refusal::of)?;
+            let done = lent.git_about((folder, &[commit]), words);
+            let done = done.and_then(Done::checked).map_err(Refusal::of)?;
             let told = String::from_utf8_lossy(&done.stdout);
             let told = told.split('\0').filter(|one| !one.is_empty());
             Ok(told.map(str::to_owned).collect())
@@ -779,6 +779,8 @@ impl Subject {
             .map(|file| (&self.read_at, file))
             .collect();
         let texts = lent.texts(&files).map_err(Refusal::of)?;
+        let is_partial = texts.iter().any(Option::is_none)
+            && lent.lacks(&[&self.read_at]).map_err(Refusal::of)?;
         let texts: BTreeMap<&str, String> = files
             .iter()
             .zip(texts)
@@ -789,6 +791,10 @@ impl Subject {
         let mut shown = BTreeMap::new();
         for ((file, line), around) in wanted {
             let Some(text) = texts.get(file) else {
+                if is_partial {
+                    let why = "      this clone has no text of the file: `git fetch --refetch --no-filter` in it fetches all\n";
+                    shown.insert((file.to_owned(), line), why.to_owned());
+                }
                 continue;
             };
             let mut code = String::new();

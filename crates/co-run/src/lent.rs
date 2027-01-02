@@ -300,20 +300,55 @@ impl<'a> LentRepo<'a> {
         self.fed(words, "")
     }
 
+    /// What git answers to `words` about `commits` of the clone at `clone`, which this borrows from. Where it fails and the
+    /// clone lacks files of theirs, the error says how to fetch them.
+    pub fn git_about(
+        &self,
+        (clone, commits): (&Path, &[&Sha]),
+        words: &[&str],
+    ) -> Result<Done, RunError> {
+        let done = self.git(words)?;
+        if done.succeeded() || !self.lacks(commits)? {
+            return Ok(done);
+        }
+        Err(RunError::Partial {
+            clone: clone.to_owned(),
+            said: done.said(),
+        })
+    }
+
+    /// Whether a folder or a file of one of `commits` is not here. Of a commit that is not here itself this tells nothing.
+    pub fn lacks(&self, commits: &[&Sha]) -> Result<bool, RunError> {
+        let asked = ["rev-list", "--objects", "--no-walk", "--missing=print"];
+        let commits = commits.iter().map(|commit| commit.as_str());
+        let words: Vec<&str> = asked.into_iter().chain(commits).collect();
+        let told = self.runner.run(&self.question(&words, ""))?;
+        // Each that is not here stands on a line of its own, behind this sign.
+        Ok(told
+            .stdout
+            .split(|byte| *byte == b'\n')
+            .any(|line| line.starts_with(b"?")))
+    }
+
     /// What git answers to `words` with `input` on its standard input.
     pub fn fed(
         &self,
         words: &[&str],
         input: impl Into<Vec<u8>>,
     ) -> Result<Done, RunError> {
-        let own = self.own.path();
-        let more = [&self.lent[..], &[("GIT_DIR".into(), own.into())]].concat();
-        let folder = self.files.as_deref().unwrap_or(own);
-        let mut asked = self.asks(words, folder, &more).input(input);
+        let mut asked = self.question(words, input);
         if let Some((what, most)) = self.most {
             asked = asked.at_most(what, most);
         }
         self.runner.run(&asked)
+    }
+
+    /// `words` to git in this repository, with `input` on its standard input.
+    fn question(&self, words: &[&str], input: impl Into<Vec<u8>>) -> Command<'static> {
+        let own = self.own.path();
+        let more = [&self.lent[..], &[("GIT_DIR".into(), own.into())]].concat();
+        let folder = self.files.as_deref().unwrap_or(own);
+        self.asks(words, folder, &more).input(input)
     }
 
     /// A question to git in `folder`, with the same switches wherever it is asked: it takes no variable of the caller's

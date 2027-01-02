@@ -908,8 +908,10 @@ impl Indexed {
             Tree::Commit(at) => Some(at),
             Tree::Folder => None,
         };
+        let read_at = index.commit().clone();
+        let about = [&read_at, to.unwrap_or(&head)];
         let (index, differ) = index
-            .laid_on(to, |words| lent.git(words))
+            .laid_on(to, |words| lent.git_about((&folder, &about), words))
             .map_err(Refusal::of)?;
         Ok(Indexed {
             folder,
