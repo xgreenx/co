@@ -32,6 +32,7 @@ use std::{
 };
 
 use co_callers::{
+    Asked,
     Files,
     NoIndex,
     Readers,
@@ -601,8 +602,8 @@ impl PushBuilds {
     }
 
     /// Keeps of the head of `change`, whose commits `copy` holds, what is kept of its base, and answers by it, where it changes
-    /// no code, no manifest and no lock file: that needs no build, and so no folder of the branch. None where it changes one,
-    /// or where the base is still to be read.
+    /// nothing that a build reads: that needs none, and so no folder of the branch. None where it may, or where the base is
+    /// still to be read.
     fn as_its_base(
         &self,
         change: &Pointed,
@@ -613,9 +614,12 @@ impl PushBuilds {
         if base == head || shelf.is_due(base, None, Timestamp::now())? {
             return Ok(None);
         }
-        // Where git gives no answer, the build says why.
-        let changes = Readers::any_reads(copy, (base, head), true, &System::default());
-        if changes.unwrap_or(true) || !shelf.keep_as(head, base)? {
+        let asked = Asked {
+            clone: copy,
+            base: base.clone(),
+            head: head.clone(),
+        };
+        if !shelf.keep_as_base(&asked, &System::default())? {
             return Ok(None);
         }
         self.news.kept();

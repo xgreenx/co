@@ -17,6 +17,10 @@ use co_core::{
     System,
 };
 use co_fixtures::github::Repo as _;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use std::{
     collections::{
         BTreeMap,
@@ -1821,6 +1825,62 @@ fn a_file_is_run_by_the_tests_that_read_it() -> Outcome {
         let found = base.picked(&Change(file, "", "another\n"))?;
         assert_eq!(found, tests, "{file}");
     }
+    Ok(())
+}
+
+/// Breaks: take the index of the base for a commit that changes or takes away a file that the compiler, a build script or code
+/// reads, moves a submodule or a link, or says how all is built; build one that changes a text that nobody reads; take a base
+/// that another try may give more of; or leave the list of the head at the base's commit.
+#[test]
+fn a_commit_has_the_index_of_its_base_where_no_build_reads_the_change() -> Outcome {
+    let base = Base::of(&FILES)?;
+    let clone = base.program.path();
+    let takes = |head: &Sha| -> Outcome<bool> {
+        let asked = Asked {
+            clone,
+            base: base.commit.clone(),
+            head: head.clone(),
+        };
+        Ok(base.shelf.keep_as_base(&asked, &System::default())?)
+    };
+    for (file, is_taken) in [
+        ("NOTES.md", true),
+        ("kit/src/told.txt", false),
+        ("made/three.txt", false),
+        ("yard/texts/new.txt", false),
+        ("rust-toolchain", false),
+        ("kit/src/lib.rs", false),
+        ("Cargo.lock", false),
+    ] {
+        let head = base.head(&Change(file, "", "# another\n"), false)?;
+        assert_eq!(takes(&head)?, is_taken, "{file}");
+        assert_eq!(base.shelf.holds(&head)?, is_taken, "{file}");
+    }
+
+    let gone = |words: &[&str]| -> Outcome<Sha> {
+        clone.run(&["checkout", "--quiet", "--detach", base.commit.as_str()]);
+        clone.run(words);
+        clone.run(&["commit", "--quiet", "-m", "a change"]);
+        let head = clone.run(&["rev-parse", "HEAD"]).trim().parse()?;
+        clone.run(&["reset", "--quiet", "--hard", base.commit.as_str()]);
+        Ok(head)
+    };
+    assert!(!takes(&gone(&["rm", "--quiet", "kit/src/told.txt"])?)?);
+    let module = format!("160000,{},libraries/kit", base.commit);
+    let moved = gone(&["update-index", "--add", "--cacheinfo", &module])?;
+    assert!(!takes(&moved)?, "a submodule");
+
+    let head = base.head(&Change("NOTES.md", "", "# more\n"), false)?;
+    assert!(takes(&head)?);
+    let next = base.head(&Change("NOTES.md", "", "# most\n"), false)?;
+    let picked = base
+        .shelf
+        .picked(clone, (&head, &next), &next, &System::default())?;
+    assert_eq!(picked.ok_or("a list")?.since, head);
+
+    let again = Timestamp::now().checked_add(SignedDuration::from_hours(1))?;
+    base.shelf.keep_until(&base.index, None, Some(again))?;
+    assert!(!takes(&next)?, "another try may give more of the base");
     Ok(())
 }
 

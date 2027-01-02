@@ -540,15 +540,33 @@ impl Shelf {
         self.write((index.commit(), base), reading, Some(index))
     }
 
-    /// Keeps of `head`, whose code is that of `base`, what is kept of that; false where no index of it is. One that lacks a part
-    /// is not made again: the next one of the main branch brings it.
-    pub fn keep_as(&self, head: &Sha, base: &Sha) -> Result<bool, ShelfError> {
-        let Some(index) = self.read(base)? else {
+    /// Keeps for the head of `asked` what is kept of its base, where it changes nothing that a build of that reads; false where
+    /// it may, by the files that the base's list of tests tells, and where there is none or another try may give more of the
+    /// base.
+    pub fn keep_as_base(
+        &self,
+        asked: &Asked<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<bool, ShelfError> {
+        let Asked { clone, base, head } = asked;
+        if self.note(base)?.is_none_or(|note| note.reading.waits()) {
+            return Ok(false);
+        }
+        let (Some(index), Some(tests)) = (self.read(base)?, self.tests(base)?) else {
             return Ok(false);
         };
+        // Where git gives no answer, the build says why.
+        let is_read = Readers::any_reads(clone, (base, head), true, runner)
+            .and_then(|reads| Ok(reads || tests.may_read_change(clone, head, runner)?));
+        if is_read.unwrap_or(true) {
+            return Ok(false);
+        }
         let index = Index {
             commit: head.clone(),
-            tests: self.tests(base)?,
+            tests: Some(Tests {
+                commit: head.clone(),
+                ..tests
+            }),
             remarks: self.remarks(base)?,
             ..index
         };

@@ -621,7 +621,7 @@ fn the_base_of_a_push_is_read_once_and_before_it() {
 }
 
 /// Breaks: build a commit that changes a text alone, in a folder of its own, though its base was read; take the answer of the
-/// base for one that changes a lock file; or for one whose base nobody read.
+/// base for one that changes a lock file, for one whose base nobody read, or where no list tells what the base's build read.
 #[test]
 fn a_push_that_changes_no_code_has_the_answer_of_its_base() {
     let clone = Clone::new();
@@ -633,19 +633,22 @@ fn a_push_that_changes_no_code_has_the_answer_of_its_base() {
         fs::write(path.join(file), "# more\n").expect("written");
         clone.at(&path.commit_all("words").parse().expect("a commit"))
     };
-    let (text, other, lock) = (
-        commit("README.md"),
-        commit("NOTES.md"),
-        commit("Cargo.lock"),
-    );
+    let [text, unlisted, other, lock] =
+        ["README.md", "USES.md", "NOTES.md", "Cargo.lock"].map(commit);
     let nothing = Looked::Said(Remarks::default());
 
     assert_eq!(clone.pushes(&text), nothing);
     let first = [base, &text.change.head].map(Sha::to_string);
     assert_eq!(clone.built(), first, "its base was not read");
 
+    assert_eq!(clone.pushes(&unlisted), nothing);
+    let built = [first.to_vec(), vec![unlisted.change.head.to_string()]].concat();
+    assert_eq!(clone.built(), built, "no list of its base is kept");
+
+    let read = Desk::index_said(base, NOTHING);
+    clone.shelf().keep(&read, None).expect("kept");
     assert_eq!(clone.pushes(&other), nothing);
-    assert_eq!(clone.built(), first);
+    assert_eq!(clone.built(), built);
     let (shelf, head) = (clone.shelf(), &other.change.head);
     assert!(shelf.holds(head).expect("a look"));
     assert_eq!(
@@ -654,7 +657,7 @@ fn a_push_that_changes_no_code_has_the_answer_of_its_base() {
     );
 
     assert_eq!(clone.pushes(&lock), nothing);
-    assert_eq!(clone.built()[2..], [lock.change.head.to_string()]);
+    assert_eq!(clone.built()[3..], [lock.change.head.to_string()]);
 }
 
 /// Pushes come without a gap, so the duty builds nothing there. Breaks: leave the base of a request to the duty; read it
