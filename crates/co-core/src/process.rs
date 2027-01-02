@@ -9,6 +9,7 @@ mod alone;
 #[cfg(target_os = "macos")]
 mod darwin;
 mod git_version;
+mod group;
 mod launcher;
 mod lead;
 #[cfg(target_os = "linux")]
@@ -63,6 +64,7 @@ pub use git_version::{
     GitVersion,
     NoGitVersion,
 };
+pub use group::LeadsGroup;
 pub use launcher::{
     CliTokens,
     LauncherRecord,
