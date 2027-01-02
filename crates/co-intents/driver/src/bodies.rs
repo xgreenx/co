@@ -165,10 +165,10 @@ impl<'tcx> Reader<'tcx> {
             )
         };
         // Nearly all of the time goes into this, also where the crate itself has not changed: cargo's `incremental` folder
-        // does not keep it.
+        // does not keep it, and `ensure_ok` would build nothing there.
         tcx.par_hir_body_owners(|id| {
             if is_read(id) {
-                tcx.ensure_ok().mir_drops_elaborated_and_const_checked(id);
+                tcx.mir_drops_elaborated_and_const_checked(id);
             }
         });
         for id in tcx.hir_body_owners().filter(|id| is_read(*id)) {
@@ -372,17 +372,18 @@ impl<'tcx> Reader<'tcx> {
         if let ty::FnDef(id, _) = value.ty().kind() {
             return Value::Function(self.path(*id));
         }
-        let mut shown = Vec::new();
-        if let Const::Unevaluated(of, _) = value
-            && let Some(at) = of.promoted
-        {
+        let text = match value {
             // The compiler drew it out of the function: what it is made of says more than its name.
-            Constants(&mut shown).visit_body(&self.tcx.promoted_mir(of.def)[at]);
-        }
-        if shown.is_empty() {
-            shown.push(with_no_trimmed_paths!(value.to_string()));
-        }
-        let text = shown.join(", ");
+            Const::Unevaluated(of, _) if let Some(at) = of.promoted => {
+                let mut shown = Vec::new();
+                Constants(&mut shown).visit_body(&self.tcx.promoted_mir(of.def)[at]);
+                match shown.as_slice() {
+                    [] => "an empty value".to_owned(),
+                    shown => shown.join(", "),
+                }
+            }
+            _ => with_no_trimmed_paths!(value.to_string()),
+        };
         Value::Fixed(self.draft.name(text.chars().take(SHOWN).collect()))
     }
 
