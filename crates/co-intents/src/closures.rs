@@ -119,7 +119,7 @@ impl<'f> Program<'f> {
                     !call.dynamic && call.real == self.bodies[closure].facts.path;
                 match Hands::of(call) {
                     _ if itself => Goes::Runs { many: false },
-                    Hands::Runs => Goes::Runs { many: false },
+                    Hands::Runs | Hands::MayRun => Goes::Runs { many: false },
                     Hands::RunsEach => Goes::Runs { many: true },
                     Hands::Keeps if call.result.steps.is_empty() => Goes::On {
                         to: call.result.local,

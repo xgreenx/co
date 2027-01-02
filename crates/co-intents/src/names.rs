@@ -358,12 +358,19 @@ impl Leaves {
     }
 }
 
-/// Those that run a closure which they are handed before they answer, once or not at all.
-const RUNNING: [Named; 38] = [
-    ("Entry", "or_insert_with"),
+/// Those that run a closure which they are handed before they answer. An iterator runs it for the next thing that it has.
+const RUNNING: [Named; 7] = [
+    ("DoubleEndedIterator", "next_back"),
     ("Fn", "call"),
     ("FnMut", "call_mut"),
     ("FnOnce", "call_once"),
+    ("Iterator", "next"),
+    ("scoped", "scope"),
+    ("thread", "scope"),
+];
+/// Those that do so once or not at all.
+const MAY_RUN: [Named; 31] = [
+    ("Entry", "or_insert_with"),
     ("OnceCell", "get_or_init"),
     ("OnceLock", "get_or_init"),
     ("Option", "and_then"),
@@ -394,10 +401,6 @@ const RUNNING: [Named; 38] = [
     ("Result", "or_else"),
     ("Result", "unwrap_or_else"),
     ("bool", "then"),
-    ("DoubleEndedIterator", "next_back"),
-    ("Iterator", "next"),
-    ("scoped", "scope"),
-    ("thread", "scope"),
 ];
 /// Those that run it for each thing in a list or a text.
 const RUNNING_EACH: [Named; 57] = [
@@ -494,6 +497,8 @@ const KEEPING_LAZY: [Named; 26] = [
 pub(crate) enum Hands {
     /// It runs it before it answers.
     Runs,
+    /// It does so, or does not run it at all.
+    MayRun,
     /// It runs it for each of several things.
     RunsEach,
     /// It keeps it in the iterator that it answers.
@@ -510,6 +515,7 @@ impl Hands {
         }
         let rules = [
             (&RUNNING[..], Self::Runs),
+            (&MAY_RUN, Self::MayRun),
             (&RUNNING_EACH, Self::RunsEach),
             (&KEEPING_LAZY, Self::Keeps),
         ];

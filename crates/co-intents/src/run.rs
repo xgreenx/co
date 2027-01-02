@@ -37,7 +37,6 @@ use crate::{
     deeds::Deed,
     facts::{
         End,
-        Kind as BodyKind,
         Makes,
         Misfit,
         Value,
@@ -67,6 +66,7 @@ use crate::{
         Program,
         Spot,
     },
+    rounds::Loops,
     text::{
         Ask,
         Check,
@@ -316,6 +316,14 @@ impl<'p, 'f, Q: Along<'p, 'f>> Along<'p, 'f> for Climb<'p, 'f, Q> {
         self.along.here(spot)
     }
 
+    fn failing(&self, spot: Spot) -> (Ways<'p, 'f>, GoesOn) {
+        self.along.failing(spot)
+    }
+
+    fn itself(&self, spot: Spot) -> (Ways<'p, 'f>, GoesOn) {
+        self.along.itself(spot)
+    }
+
     fn again(&self, spot: Spot) -> Option<Rc<str>> {
         self.along.again(spot)
     }
@@ -333,28 +341,6 @@ impl<'p, 'f, Q: Along<'p, 'f>> Asks<'p, 'f> for Climb<'p, 'f, Q> {
 
     fn top(&self, body: usize) -> String {
         (self.top)(self.program, body)
-    }
-}
-
-/// Whether a place stands in a loop, or runs in one.
-struct Loops<'p, 'f>(&'p Program<'f>);
-
-impl<'p, 'f> Along<'p, 'f> for Loops<'p, 'f> {
-    fn here(&self, spot: Spot) -> (Ways<'p, 'f>, GoesOn) {
-        let program = self.0;
-        let code = &program.bodies[spot.body];
-        let many = code.facts.kind == BodyKind::Closure && program.ran(spot.body).many;
-        match many || code.repeats(spot.block) {
-            true => {
-                let why = move || format!("it repeats at {}", program.told(spot));
-                (Ways::yes(why), GoesOn::default())
-            }
-            false => (Ways::default(), GoesOn::FREE),
-        }
-    }
-
-    fn again(&self, _: Spot) -> Option<Rc<str>> {
-        None
     }
 }
 

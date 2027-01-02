@@ -3399,3 +3399,325 @@ pub mod by_traits {
         }
     }
 }
+
+/// Loops that come to what they lead to on each round, and loops that may not.
+pub mod rounds {
+    use std::cell::OnceCell;
+
+    pub fn acts() {}
+
+    pub fn looks() -> Result<(), ()> {
+        Ok(())
+    }
+
+    pub enum Ask {
+        Show,
+        Act,
+    }
+
+    fn by_case(ask: &Ask) {
+        match ask {
+            Ask::Show => {}
+            Ask::Act => acts(),
+        }
+    }
+
+    pub fn each_case() {
+        for ask in [Ask::Show, Ask::Show] {
+            by_case(&ask);
+        }
+    }
+
+    fn after_a_failure() -> Result<(), ()> {
+        looks()?;
+        acts();
+        Ok(())
+    }
+
+    pub fn each_start() {
+        for _ in 0..3 {
+            let _ = after_a_failure();
+        }
+    }
+
+    fn after_a_refusal(ask: &Ask) -> Result<(), ()> {
+        let Ask::Act = ask else {
+            return Err(());
+        };
+        acts();
+        Ok(())
+    }
+
+    fn refused(ask: &Ask) -> Result<(), ()> {
+        after_a_refusal(ask)
+    }
+
+    pub fn each_refusal() {
+        for ask in [Ask::Show, Ask::Show] {
+            assert!(refused(&ask).is_err());
+        }
+    }
+
+    pub fn around_itself(all: &[Ask]) {
+        for ask in all {
+            if let Ask::Act = ask {
+                acts();
+            }
+        }
+    }
+
+    pub fn around_its_closure(all: &[Option<u8>]) {
+        for one in all {
+            one.map(|_| acts());
+        }
+    }
+
+    fn always(ask: &Ask) -> u8 {
+        let one = match ask {
+            Ask::Show => 1,
+            Ask::Act => 2,
+        };
+        acts();
+        if one == 1 { 3 } else { 4 }
+    }
+
+    pub fn each_always(all: &[Ask]) {
+        for ask in all {
+            always(ask);
+        }
+    }
+
+    fn or_ends(ask: &Ask) {
+        if let Ask::Show = ask {
+            panic!("no");
+        }
+        acts();
+    }
+
+    pub fn each_or_ends(all: &[Ask]) {
+        for ask in all {
+            or_ends(ask);
+        }
+    }
+
+    fn by_a_closure() {
+        acts();
+    }
+
+    pub fn for_each(all: &[Ask]) {
+        all.iter().for_each(|_| by_a_closure());
+    }
+
+    fn by_an_iterator() {
+        acts();
+    }
+
+    pub fn mapped(all: &[Ask]) {
+        for _ in all.iter().map(|_| by_an_iterator()) {}
+    }
+
+    fn skipped() {
+        acts();
+    }
+
+    pub fn each_skipped(all: &[Ask]) {
+        for ask in all {
+            if let Ask::Show = ask {
+                continue;
+            }
+            skipped();
+        }
+    }
+
+    fn inner() {
+        acts();
+    }
+
+    pub fn each_inner(all: &[Vec<Ask>]) {
+        for some in all {
+            if some.len() > 3 {
+                for _ in some {
+                    inner();
+                }
+            }
+        }
+    }
+
+    fn behind_a_loop() {
+        acts();
+    }
+
+    pub fn each_behind_a_loop(all: &[Vec<Ask>]) {
+        for some in all {
+            for _ in some {
+                let _ = looks();
+            }
+            behind_a_loop();
+        }
+    }
+
+    fn until_a_failure() {
+        acts();
+    }
+
+    pub fn each_until_a_failure(all: &[Ask]) -> Result<(), ()> {
+        for _ in all {
+            looks()?;
+            until_a_failure();
+        }
+        Ok(())
+    }
+
+    fn made_once() {
+        acts();
+    }
+
+    pub fn each_made_once(all: &[Ask], kept: &OnceCell<()>) {
+        for _ in all {
+            kept.get_or_init(|| made_once());
+        }
+    }
+
+    fn by_both(ask: &Ask) {
+        if let Ask::Act = ask {
+            by_one();
+        }
+    }
+
+    fn by_one() {
+        acts();
+    }
+
+    pub fn each_by_both(all: &[Ask]) {
+        for ask in all {
+            by_both(ask);
+            by_one();
+        }
+    }
+
+    fn by_none(ask: &Ask) {
+        if let Ask::Act = ask {
+            acts();
+        }
+    }
+
+    pub fn no_loop() {
+        by_none(&Ask::Act);
+    }
+
+    fn ends_by_failure() -> Result<(), ()> {
+        looks()?;
+        acts();
+        Ok(())
+    }
+
+    fn hands_it_on() -> Result<(), ()> {
+        ends_by_failure()
+    }
+
+    pub fn each_that_ends(all: &[Ask]) -> Result<(), ()> {
+        for _ in all {
+            hands_it_on()?;
+        }
+        Ok(())
+    }
+
+    fn must_be_good() -> Option<u8> {
+        looks().ok()?;
+        acts();
+        Some(1)
+    }
+
+    pub fn each_that_must(all: &[Ask]) {
+        for _ in all {
+            must_be_good().expect("good");
+        }
+    }
+
+    fn told_and_passed_over() -> Result<(), ()> {
+        looks()?;
+        acts();
+        Ok(())
+    }
+
+    pub fn each_told(all: &[Ask]) {
+        for _ in all {
+            match told_and_passed_over() {
+                Ok(()) => {}
+                Err(()) => println!("it failed"),
+            }
+        }
+    }
+
+    fn inside_of_one_that_logs() -> Result<(), ()> {
+        looks()?;
+        acts();
+        Ok(())
+    }
+
+    fn logs() {
+        if inside_of_one_that_logs().is_err() {
+            println!("it failed");
+        }
+    }
+
+    pub fn each_log(all: &[Ask]) {
+        for _ in all {
+            logs();
+        }
+    }
+
+    fn done_or_failed(ask: &Ask) -> Result<(), ()> {
+        looks()?;
+        if let Ask::Show = ask {
+            return Ok(());
+        }
+        acts();
+        Ok(())
+    }
+
+    pub fn each_done_or_failed(all: &[Ask]) -> Result<(), ()> {
+        for ask in all {
+            done_or_failed(ask)?;
+        }
+        Ok(())
+    }
+
+    async fn waited_for() -> Result<(), ()> {
+        looks()?;
+        acts();
+        Ok(())
+    }
+
+    pub async fn each_waited_for(all: &[Ask]) -> Result<(), ()> {
+        for _ in all {
+            waited_for().await?;
+        }
+        Ok(())
+    }
+
+    async fn waited_and_passed_over() -> Result<(), ()> {
+        looks()?;
+        acts();
+        Ok(())
+    }
+
+    pub async fn each_passed_over(all: &[Ask]) {
+        for _ in all {
+            waited_and_passed_over().await.ok();
+        }
+    }
+
+    fn by_a_list() -> Result<(), ()> {
+        looks()?;
+        acts();
+        Ok(())
+    }
+
+    pub fn each_of_a_list(all: &[Ask]) -> Result<(), ()> {
+        all.iter().try_for_each(|_| {
+            by_a_list()?;
+            Ok(())
+        })
+    }
+}

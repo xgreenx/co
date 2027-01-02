@@ -33,6 +33,7 @@ use crate::{
     },
     truth::Ways,
 };
+pub(crate) use helped::Said;
 use helped::{
     Helped,
     Site,
@@ -1232,6 +1233,7 @@ impl Comes {
         let mut way = GoesOn {
             free: behind.is_none(),
             behind,
+            ..GoesOn::default()
         };
         for (maybe, inside) in maybe {
             if !way.free && way.behind.is_none() {
@@ -1326,6 +1328,7 @@ impl<'p, 'f> Onward<'p, 'f> {
         let goes_on = GoesOn {
             free: comes.free,
             behind: comes.behind,
+            ..GoesOn::default()
         };
         (ways, goes_on)
     }

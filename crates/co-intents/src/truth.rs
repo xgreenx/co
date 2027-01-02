@@ -151,6 +151,15 @@ impl<'w> Why<'w> {
     }
 }
 
+/// What may turn the code aside on a way to a place.
+#[derive(Clone)]
+pub(crate) enum Aside {
+    /// This, as a person reads it.
+    At(Rc<str>),
+    /// What did so further down.
+    Below,
+}
+
 /// What the ways to one place say together: for each of yes, in part, no and not known, what the first way said that says it.
 /// Ways are only ever added.
 #[derive(Clone, Default)]
@@ -166,6 +175,8 @@ pub(crate) struct Ways<'w, 'f> {
     perhaps_yes: Option<Why<'w>>,
     /// The no of such a way.
     perhaps_no: Option<Why<'w>>,
+    /// The yes of a way that hangs on a branch further down, which is not named yet.
+    below: Option<Why<'w>>,
     /// What the ways hang on that take it from what their function is given.
     given: BTreeSet<Place<&'f str>>,
     /// Whether a no is of something that is there, and not of a list or a text in which nothing lies yet.
@@ -293,6 +304,7 @@ impl<'w, 'f> Ways<'w, 'f> {
         new |= take(&mut self.unless, other.unless);
         new |= take(&mut self.perhaps_yes, other.perhaps_yes);
         new |= take(&mut self.perhaps_no, other.perhaps_no);
+        new |= take(&mut self.below, other.below);
         new |= take(&mut self.beside, other.beside);
         for (mine, theirs) in [
             (&mut self.solid, other.solid),
@@ -372,6 +384,7 @@ impl<'w, 'f> Ways<'w, 'f> {
             unless: self.unless.or(other.unless),
             perhaps_yes: None,
             perhaps_no: None,
+            below: None,
             beside,
             given,
             solid: self.solid || other.solid,
@@ -398,6 +411,7 @@ impl<'w, 'f> Ways<'w, 'f> {
             unless: self.unless.or(other.unless),
             perhaps_yes: None,
             perhaps_no: None,
+            below: None,
             beside: self.beside.or(other.beside),
             given: self.given.into_iter().chain(other.given).collect(),
             solid: self.solid || other.solid,
@@ -423,6 +437,7 @@ impl<'w, 'f> Ways<'w, 'f> {
         Self {
             perhaps_yes: self.yes.or(self.perhaps_yes).map(tell),
             perhaps_no: self.no.or(self.perhaps_no).map(tell),
+            below: self.below.map(tell),
             open: self
                 .open
                 .or_else(|| untold.then(|| Why(Some(Rc::clone(&call))))),
@@ -512,6 +527,31 @@ impl<'w, 'f> Ways<'w, 'f> {
         self
     }
 
+    /// The same ways behind what may turn the code aside, so that it does not come to what they lead to.
+    pub(crate) fn turned_aside(mut self, by: &Aside) -> Self {
+        let held = self.yes.take().or(self.perhaps_yes.take());
+        self.below = self.below.or(held);
+        self.named(by)
+    }
+
+    /// The same ways, where those that hang on a branch further down hang on this one.
+    pub(crate) fn named(mut self, by: &Aside) -> Self {
+        let Aside::At(by) = by else {
+            return self;
+        };
+        let below = self.below.take().map(|why| {
+            let by = Rc::clone(by);
+            Why(Some(Rc::new(move || {
+                let why = why.written();
+                format!(
+                    "{why}, and whether it comes to the place from there hangs on {by}"
+                )
+            })))
+        });
+        self.open = self.open.or(below);
+        self
+    }
+
     /// None of these ways known, for this reason.
     pub(crate) fn unsure_all(self, why: impl Fn() -> String + Clone + 'w) -> Self {
         self.unsure(why.clone()).doubted(why)
@@ -535,6 +575,7 @@ impl<'w, 'f> Ways<'w, 'f> {
             unless: self.unless,
             perhaps_yes: self.perhaps_yes.map(tell),
             perhaps_no: self.perhaps_no.map(tell),
+            below: self.below.map(tell),
             beside: self.beside.map(tell),
             given: self.given,
             solid: self.solid,

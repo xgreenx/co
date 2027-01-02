@@ -405,17 +405,28 @@ impl<'f> Code<'f> {
         self.reached(&self.next(block), &BTreeSet::new())
     }
 
-    /// The blocks behind which `block` may run.
-    pub(crate) fn leading_to(&self, block: usize) -> Vec<bool> {
+    /// The blocks from which the code comes to one of `to`, these among them, where no way goes on back from each of `stops`.
+    pub(crate) fn leading_from(
+        &self,
+        to: &[usize],
+        stops: &BTreeSet<usize>,
+    ) -> Vec<bool> {
         let mut leading = vec![false; self.blocks().len()];
-        let mut todo = self.before(block).to_vec();
+        let mut todo = to.to_vec();
         while let Some(block) = todo.pop() {
             if !leading[block] {
                 leading[block] = true;
-                todo.extend(self.before(block));
+                if !stops.contains(&block) {
+                    todo.extend(self.before(block));
+                }
             }
         }
         leading
+    }
+
+    /// The blocks behind which `block` may run.
+    pub(crate) fn leading_to(&self, block: usize) -> Vec<bool> {
+        self.leading_from(self.before(block), &BTreeSet::new())
     }
 
     /// Whether `block` may run a second time, other than to wait for an answer.
@@ -1639,6 +1650,25 @@ impl<'f> Program<'f> {
             End::Go(_) => self.crash(spot).map(|crash| crash.line),
             End::Switch { .. } | End::Return | End::Dead => None,
         }
+    }
+
+    /// File and line of the branch at the end of a block: where what it is by was made, as far as that is told.
+    pub(crate) fn told_branch(&self, body: usize, block: usize) -> String {
+        let code = &self.bodies[body];
+        let end_of = |block| code.end_of(body, block);
+        let last = code.blocks()[block].writes.len().checked_sub(1);
+        let here = last.map(|at| Spot {
+            at,
+            ..end_of(block)
+        });
+        let before = match code.before(block) {
+            [one] => Some(end_of(*one)),
+            _ => None,
+        };
+        let line = |spot: Spot| self.line(spot);
+        let spot = here.filter(|one| line(*one).is_some());
+        let spot = spot.or(before.filter(|one| line(*one).is_some()));
+        self.told(spot.unwrap_or_else(|| end_of(block)))
     }
 
     /// File and line of a spot.
