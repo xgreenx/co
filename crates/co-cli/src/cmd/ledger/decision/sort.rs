@@ -161,7 +161,7 @@ impl DecisionSort {
                 }
             }
             write.add_rows(&ended, "replaced decisions ended")?;
-            let notes = Notes::of(write)?;
+            let notes = Notes::legible(write)?;
             let mut lines = Vec::new();
             for Sorted { id, .. } in &sorted {
                 let signature = Signature {

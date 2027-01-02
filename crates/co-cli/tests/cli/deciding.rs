@@ -225,5 +225,15 @@ fn an_answer_sends_the_notes_on_what_it_replaces_back() -> Result<(), Box<dyn Er
         .collect::<Result<_, _>>()?;
     let over = State::Ended(End::Moved(Ending::Overturned));
     assert_eq!(states, [State::Waiting, over]);
+
+    // A damaged line of the notes keeps no answer of the owner's out of the ledger.
+    let torn = ["{torn".to_owned()];
+    store.write(|write| write.add_lines("notes", &torn, "note"))?;
+    let last = decide(&answer(3), None)?;
+    let next = decide(&answer(4), Some(last))?;
+    assert_eq!(
+        Ledger::of(&**store)?.recorded(next).map(|next| next.id),
+        Some(next)
+    );
     Ok(())
 }

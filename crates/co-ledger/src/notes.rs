@@ -54,6 +54,7 @@ use co_core::{
 };
 use co_store::{
     log::LogRow,
+    store::StoreError,
     task::Tasks,
 };
 use serde::{
@@ -345,6 +346,16 @@ impl Notes {
         (notes, unread)
     }
 
+    /// The [`Notes::readable`] of the store's log, each line that does not read named in co's own log: for who must go on all the
+    /// same.
+    pub fn legible(tasks: &(impl Tasks + ?Sized)) -> Result<Notes, StoreError> {
+        let (notes, unread) = Notes::readable(&Line::log_text(tasks)?);
+        for error in unread {
+            tracing::warn!(%error, "a line of the notes log does not read");
+        }
+        Ok(notes)
+    }
+
     /// The note `id`, or a refusal when the log has none.
     pub fn note(&self, id: NoteId) -> Result<&Standing, Refusal> {
         let standing = self.held.get(&id);
@@ -386,6 +397,7 @@ impl Notes {
     }
 
     /// The lines that end each note the judge made of the decision `id`, which says something else by now or nothing any more.
+    /// None from a log that does not read whole: what the owner decided is not refused for it.
     pub fn end_judged(
         &self,
         id: DecisionId,
@@ -393,6 +405,10 @@ impl Notes {
         signature: Signature<'_>,
         approvals: &Approvals,
     ) -> Result<Vec<Line>, Refusal> {
+        if self.partial {
+            tracing::warn!(%id, "the notes on a decision stay as they are: a line of their log does not read");
+            return Ok(Vec::new());
+        }
         let source = Source::Decision { id };
         let judged = self.resting_on(&source);
         let judged = judged.filter(|standing| standing.note.by == JUDGE);
@@ -418,6 +434,9 @@ impl Notes {
         let because = format!("{new} replaces {old}");
         let mut lines = self.end_judged(old, &because, signature, approvals)?;
         let mut back = Vec::new();
+        if self.partial {
+            return Ok((lines, back));
+        }
         for standing in self.resting_on(&Source::Decision { id: old }) {
             if standing.state == State::Live && standing.note.by != JUDGE {
                 let moving = Moving {

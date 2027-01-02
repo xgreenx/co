@@ -66,10 +66,7 @@ use co_ledger::{
         Wanted,
         Work,
     },
-    notes::{
-        self,
-        Notes,
-    },
+    notes::Notes,
 };
 use co_messages::{
     awaited::PutRoute,
@@ -882,10 +879,7 @@ impl DecisionAdd {
             let untaken = Untaken::of(&ledger, &decision, &said);
             let kept = given.message.as_ref().and_then(|message| ledger.keep(message));
             write.add_rows(&Vec::from_iter(kept.into_iter().chain([line])), "decision")?;
-            let (notes, unread) = Notes::readable(&notes::Line::log_text(write)?);
-            for error in unread {
-                tracing::warn!(%error, "co decision add: a line of the notes log does not read");
-            }
+            let notes = Notes::legible(write)?;
             let mut rechecked = Vec::new();
             if let Some(old) = decision.supersedes {
                 let by = office.caller()?;
@@ -1057,8 +1051,8 @@ impl DecisionEnd {
             // A note that was made once the decision was over stays.
             if ledger.recorded(self.id).is_some_and(Decision::is_endless) {
                 let why = format!("{} is over: {}", self.id, self.why);
-                let lines =
-                    Notes::of(write)?.end_judged(self.id, &why, signature, approvals)?;
+                let lines = Notes::legible(write)?
+                    .end_judged(self.id, &why, signature, approvals)?;
                 write.add_rows(&lines, "notes a decision touches")?;
             }
             office.print_pages(write, ledger.recorded(self.id))?;

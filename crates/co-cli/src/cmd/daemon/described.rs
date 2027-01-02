@@ -140,10 +140,7 @@ impl Memories {
             })
             .collect();
 
-        let (notes, unread) = Notes::readable(&NoteLine::log_text(&*self.store)?);
-        for error in unread {
-            tracing::warn!(%error, "a note did not read");
-        }
+        let notes = Notes::legible(&*self.store)?;
         texts.extend(notes.live().map(Remembered::remembered));
 
         let rulings = self.build.decisions_md();

@@ -123,7 +123,7 @@ impl Decides for LedgerDecides {
                 };
                 let replaced = (old, decision.id);
                 let (lines, _) =
-                    Notes::of(write)?.decision_replaced(replaced, signature, approvals)?;
+                    Notes::legible(write)?.decision_replaced(replaced, signature, approvals)?;
                 write.add_rows(&lines, "notes a decision touches")?;
             }
             let company = Company::watcher(&set.config, &set.build, self.store.as_ref());

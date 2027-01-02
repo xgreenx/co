@@ -2434,15 +2434,42 @@ fn what_ends_a_decision_ends_the_judges_note_of_it() -> Outcome {
     Ok(())
 }
 
-/// Break: read the notes log whole, and one damaged line keeps the owner's decision out of the ledger.
+/// Break: read the notes log whole as a decision is added, replaced, sorted or ended, and one damaged line keeps the owner's word
+/// out of the ledger.
 #[test]
 fn a_damaged_notes_log_keeps_no_decision_out() -> Outcome {
     let desk = Desk::open();
+    desk.add("manager", decision("before"))?;
+    desk.shown(resting(
+        "Release on Fridays.",
+        Source::Decision {
+            id: "P-0001".parse()?,
+        },
+    ))?;
     desk.folder.store().write(|write| {
         write.add_lines(notes::Line::FOLDER, &["{torn".to_owned()], "note")
     })?;
-    desk.add("manager", decision("w"))?;
-    assert_eq!(desk.log("decisions")?.lines().count(), 1);
+    let replaces = Some("P-0001".parse()?);
+    desk.add(
+        "manager",
+        DecisionAdd {
+            replaces,
+            ..decision("w")
+        },
+    )?;
+    let sort = DecisionSort {
+        id: Some("P-0002".parse()?),
+        reach: reach("company", None, "replaced"),
+        settles: Some("said better".to_owned()),
+        file: None,
+    };
+    desk.by("manager", |pen| sort.run(pen))?;
+    let end = DecisionEnd {
+        id: "P-0002".parse()?,
+        why: "it fell away".to_owned(),
+    };
+    desk.by("manager", |pen| end.run(pen))?;
+    assert_eq!(desk.log("decisions")?.lines().count(), 4);
     Ok(())
 }
 
