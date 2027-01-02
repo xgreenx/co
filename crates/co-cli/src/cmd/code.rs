@@ -46,7 +46,6 @@ use co_core::{
     Ancestry as _,
     Done,
     GitDir,
-    Home,
     IfThere as _,
     Refusal,
     Refuses,
@@ -411,6 +410,12 @@ impl<'h> Shelves<'h> {
     /// The same for commits that the repository in `folder` holds beside those of the clone.
     fn read_in(self, folder: &'h Path) -> Shelves<'h> {
         Shelves { folder, ..self }
+    }
+
+    /// That of the clone's last commit, else of the nearest one before; none where none is there.
+    fn last(&self) -> Result<Option<Index>, Refusal> {
+        let head = Indexed::last(self.here)?;
+        Ok(head.map(|head| self.nearest(&head)).transpose()?.flatten())
     }
 
     /// Whether `co code` can read the commit `head`, by an index at or before it or the clone's last commit.
