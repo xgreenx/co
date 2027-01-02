@@ -185,9 +185,9 @@ impl Sending {
     /// `answer` to the caller's ask `item`, sent to the ask's sender, whom its address must name, or to the standing
     /// member that has the name of a sender that left the staff. With none but the caller, it is logged to the sender,
     /// so the ask closes. As a notice, it prompts a sender who waits for words and else rides with their next wake, and a
-    /// merge line stays open, which its pull request's merge answers. When `item` is no open ask of the caller's, the same message to its address, resolving nothing: it asks nothing back where the
-    /// member it goes to sent the caller `item`, and is a new message where not. One that repeats the answer `item` got
-    /// is that answer.
+    /// merge line stays open, which its pull request's merge answers. When `item` is no open ask of the caller's, the
+    /// same message to its address, resolving nothing: it asks nothing back where the member it goes to sent the caller
+    /// `item`, and is a new message where not. One that repeats the answer `item` got is that answer.
     fn re(
         &self,
         asking: &Asking,
