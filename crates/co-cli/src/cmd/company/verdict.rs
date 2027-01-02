@@ -1230,7 +1230,7 @@ impl Given {
         if rests_on == Some(RestsOn::Summary) {
             post.out.print(format_args!(
                 "This chat was shortened after the change was laid in it, and the verdict says so: it rests on a summary. Where you \
-                 judged by that alone, read the place with `co code` and give the verdict again.\n"
+                 judged by that alone, read the place with `co code`, and give another verdict where that changes yours.\n"
             ))?;
             let lead = task.lead(&gone).unwrap_or(MANAGER);
             if lead != member {
