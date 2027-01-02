@@ -13,14 +13,12 @@ use std::{
     },
 };
 
+use co_core::TestFolder;
 use tempfile::TempDir;
 
 /// A folder short enough for a daemon's socket under it.
 pub(crate) fn short_home() -> TempDir {
-    tempfile::Builder::new()
-        .prefix("co")
-        .tempdir_in("/tmp")
-        .expect("a short home")
+    TestFolder::open().expect("a short home")
 }
 
 /// An output whose reader is gone.

@@ -26,6 +26,7 @@ use co_core::{
     RunError,
     SANDBOX_TESTS,
     StartsAlone as _,
+    TestFolder,
 };
 use co_sys::{
     Bytes,
@@ -90,8 +91,6 @@ const GONE: Duration = Duration::from_secs(10);
 const GIT: Duration = Duration::from_secs(60);
 /// The folders of the system's own programs.
 const SYSTEM: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
-/// The folder that a test's own files lie below: the path of a socket has room for 103 bytes.
-const FILES: &str = "/tmp";
 
 /// A test program with one of the [`MAC_TESTS`].
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -613,8 +612,7 @@ impl Start<'_> {
     /// with it, and it writes to files, which tell what it said up to its end, whoever still holds them open.
     fn says(&self, words: &[&str]) -> Result<Heard, SuiteError> {
         self.laid.is_whole()?;
-        let own = tempfile::Builder::new().prefix("co-").tempdir_in(FILES);
-        let own = own.map_err(suite_io(FILES.as_ref()))?;
+        let own = TestFolder::open().map_err(suite_io(TestFolder::BESIDE.as_ref()))?;
         let at = own.path().canonicalize().map_err(suite_io(own.path()))?;
         let [home, files] = ["home", "files"].map(|name| at.join(name));
         for folder in [&home, &files] {
