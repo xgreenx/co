@@ -596,6 +596,7 @@ fn whoever_has_a_row_hears_that_it_rests_and_that_it_goes_on() {
         },
         rows: Vec::new(),
         not_built: false,
+        by: None,
     };
     let given = word(vec![hums], Vec::new(), Vec::new());
     fs::write(log.join("events.jsonl"), format!("{order}\n{given}\n")).unwrap();

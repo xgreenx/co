@@ -36,6 +36,7 @@ use co_core::{
     ClosedTasks,
     Config,
     DecisionId,
+    DifferenceId,
     Home,
     IfThere as _,
     MANAGER,
@@ -329,13 +330,20 @@ impl Command for LedgerArgs {
                 .collect()
         };
         // Puts each difference from `order` that the owner was not asked about yet.
-        let put = |order: DecisionId, task: Option<&TaskId>| {
+        // None is told from a copy of the store.
+        let tell = |notice: &Outgoing| match company.copy_folder() {
+            None => company.deliver(notice),
+            Some(_) => Err(Refusal::new("this is a copy of the store")),
+        };
+        let put = |order: DecisionId, task: Option<&TaskId>, new: &[DifferenceId]| {
             PutDifferences {
                 store: company.reader()?,
+                build: company.build(),
+                tell: &tell,
                 daemon: company.daemon(),
                 task,
             }
-            .put(&[order])
+            .put(&[order], new)
         };
         let printed = match self {
             LedgerArgs::Decision(DecisionCommand::Add(add)) => {
@@ -357,26 +365,32 @@ impl Command for LedgerArgs {
                 let mut printed = recorded.to_string();
                 printed.push_str(&built(recorded.planned.as_ref())?);
                 printed.push_str(&told(recorded.notices()));
-                if recorded.word.is_some() {
-                    printed.push_str(&put(recorded.decision.id, None)?);
+                if let Some(word) = &recorded.word {
+                    printed.push_str(&put(recorded.decision.id, None, &word.new)?);
                 }
                 printed
             }
             LedgerArgs::Decision(DecisionCommand::Work(work)) => {
                 let worked = work.run(&writes()?, || company.new_pin())?;
                 let mut printed = format!("{worked}{}", built(worked.planned.as_ref())?);
-                if worked.word.is_some() {
-                    printed.push_str(&put(worked.decision.id, None)?);
+                if let Some(word) = &worked.word {
+                    printed.push_str(&put(worked.decision.id, None, &word.new)?);
                 }
                 printed
             }
             LedgerArgs::Decision(DecisionCommand::Word(word)) => {
-                let given = word.run(&writes()?)?;
-                let told = given.map(|given| given.to_string());
-                told.unwrap_or_default() + &put(word.id, word.task.as_ref())?
+                let given = word.run(&writes()?, company.daemon())?;
+                let new = given.as_ref().map_or(&[][..], |given| &given.new);
+                let put = put(word.id, word.task.as_ref(), new)?;
+                given.map_or_else(String::new, |given| given.to_string()) + &put
             }
             LedgerArgs::Decision(DecisionCommand::Confirm(confirm)) => {
-                confirm.run(&writes()?)?
+                let order = confirm.asks_the_owner();
+                let mut printed = confirm.run(&writes()?, company.daemon())?;
+                if let Some(order) = order {
+                    printed.push_str(&put(order, None, &[])?);
+                }
+                printed
             }
             LedgerArgs::Decision(DecisionCommand::None(none)) => {
                 let called = none.run(&writes()?)?;
@@ -386,7 +400,9 @@ impl Command for LedgerArgs {
             LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::End(end)) => end.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::List(list)) => list.run(&reads()?)?,
-            LedgerArgs::Decision(DecisionCommand::Show(show)) => show.run(&reads()?)?,
+            LedgerArgs::Decision(DecisionCommand::Show(show)) => {
+                show.run(&reads()?, company.daemon())?
+            }
             LedgerArgs::Decision(DecisionCommand::Tie(tie)) => {
                 tie.run(&writes()?, || {
                     let hearing = company.hearing(company.reader()?)?;

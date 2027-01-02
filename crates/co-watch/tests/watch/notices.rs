@@ -168,6 +168,7 @@ use co_messages::{
             PrHold,
             Read,
             Record,
+            RowsAtMerge,
             Sent,
             Settling,
             Until,
@@ -464,7 +465,7 @@ impl Settles for NoParks {
         pr: &PullRequestRef,
         _: Option<At>,
         _: Settling,
-        _: &BTreeSet<String>,
+        _: &RowsAtMerge,
     ) -> Result<Vec<String>, Refusal> {
         Err(Refusal::new(format!("no ask waits on {pr}")))
     }
@@ -5740,6 +5741,8 @@ struct Built {
     stopped: bool,
     /// The builder's notices of the merge.
     notices: usize,
+    /// Whether the notice has the builder go on with the row.
+    goes_on: bool,
 }
 
 impl Built {
@@ -5751,6 +5754,7 @@ impl Built {
             line: Some(HEAD),
             stopped: false,
             notices: 0,
+            goes_on: false,
         }
     }
 
@@ -5816,8 +5820,8 @@ impl Built {
         }
     }
 
-    /// How often the builder hears of the merge of PR 12.
-    fn hears(&self) -> usize {
+    /// How often the builder hears of the merge of PR 12, and whether one of these wakes them to go on with the row.
+    fn hears(&self) -> (usize, bool) {
         let folder = tempfile::tempdir().expect("a folder");
         let lines = self.line.map(|head| merge_line(&pr(12), head).to_vec());
         let room = folder.room(&lines.unwrap_or_default());
@@ -5844,14 +5848,18 @@ impl Built {
                 .messages("local_developer")
                 .expect("the log")
         });
-        let line = log.iter().filter(|sent| sent.sender == WATCHER).count();
-        linker + line
+        let line: Vec<&Sent> = log.iter().filter(|sent| sent.sender == WATCHER).collect();
+        let goes_on = |sent: &&Sent| sent.text.contains("/Menu is open yet: go on");
+        let going = line.iter().copied().find(goes_on);
+        assert!(going.is_none_or(|sent| sent.wakes() == Wake::Now));
+        (linker + line.len(), going.is_some())
     }
 }
 
 /// The last merge of a row brings its builder the word on the row, which names it, and no notice beside that one. Breaks,
 /// each in turn: tell the merge whatever that word says, by the merge line or to who linked it; or leave it out where the
-/// row gets no such word, or where another head merged than the builder's line named.
+/// row gets no such word, or where another head merged than the builder's line named; let the notice ride where another
+/// request for the row is open, and its builder sits idle; or have them go on with a row that a stop holds.
 #[test]
 fn the_builder_of_a_merged_row_hears_of_the_merge_once() {
     let whole = Built::whole;
@@ -5893,6 +5901,34 @@ fn the_builder_of_a_merged_row_hears_of_the_merge_once() {
             Built {
                 prs: &[12, 14],
                 notices: 1,
+                goes_on: true,
+                ..whole()
+            },
+        ),
+        (
+            "held by a person, another request is open",
+            Built {
+                state: Some("held"),
+                prs: &[12, 14],
+                notices: 1,
+                ..whole()
+            },
+        ),
+        (
+            "the owner's stop, another request is open",
+            Built {
+                stopped: true,
+                prs: &[12, 14],
+                notices: 1,
+                ..whole()
+            },
+        ),
+        (
+            "a table without states, another request is open",
+            Built {
+                state: None,
+                prs: &[12, 14],
+                notices: 1,
                 ..whole()
             },
         ),
@@ -5913,7 +5949,7 @@ fn the_builder_of_a_merged_row_hears_of_the_merge_once() {
             },
         ),
     ] {
-        assert_eq!(built.hears(), built.notices, "{case}");
+        assert_eq!(built.hears(), (built.notices, built.goes_on), "{case}");
     }
 }
 

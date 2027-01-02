@@ -23,7 +23,10 @@ use co_cli::cmd::update::trial::{
     Trial,
     Tries as _,
 };
-use co_core::Home;
+use co_core::{
+    Home,
+    TestFolder,
+};
 use co_fixtures::renamed::Renamed;
 
 fn main() -> io::Result<ExitCode> {
@@ -42,7 +45,7 @@ fn main() -> io::Result<ExitCode> {
     }
     let company = Renamed::serving(&built)?;
     // Short, for the address of the daemon's socket lies below it.
-    let home = tempfile::Builder::new().prefix("co").tempdir_in("/tmp")?;
+    let home = TestFolder::open()?;
     if versions[0] == Path::new("--serving") {
         let [_, serving] = versions.as_slice() else {
             return Err(io::Error::other("`--serving` takes one program"));

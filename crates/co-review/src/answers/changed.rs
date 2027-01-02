@@ -222,10 +222,10 @@ impl OwnersAnswers<'_> {
 impl fmt::Display for OwnersAnswers<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.each().try_for_each(|(point, answer)| {
-            let stands = point.difference.and_then(|id| self.differences.state(id));
+            let stands = point.difference.and_then(|id| self.differences.stand(id));
             match (stands, answer.and_then(Answer::words)) {
-                (Some(state), _) => {
-                    writeln!(f, "{point} As for that difference, {state}.")
+                (Some(stand), _) => {
+                    writeln!(f, "{point} As for that difference, {stand}.")
                 }
                 (None, Some(words)) => {
                     writeln!(f, "{point} The owner answered: “{words}”")

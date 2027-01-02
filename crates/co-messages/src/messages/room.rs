@@ -2,10 +2,7 @@
 //! daemon serves before its log is open; every answer waits until it is.
 
 use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
+    collections::BTreeMap,
     process,
     sync::{
         Arc,
@@ -60,6 +57,7 @@ use super::{
         MessageId,
         Met,
         Record,
+        RowsAtMerge,
         Sent,
         Settling,
         Until,
@@ -428,20 +426,21 @@ impl Room {
         at: At,
         how: Settling,
     ) -> Result<bool, MailroomError> {
-        self.settle_beside(pr, at, how, &BTreeSet::new())
+        self.settle_beside(pr, at, how, &RowsAtMerge::default())
     }
 
-    /// The same, with no notice of the merge to those of `asked`, whom another message tells of it.
+    /// The same, with no notice of the merge to those whose row it ends by `rows`, whom another message tells of it; who goes
+    /// on with a row is woken.
     pub fn settle_beside(
         &self,
         pr: &PullRequestRef,
         at: At,
         how: Settling,
-        asked: &BTreeSet<String>,
+        rows: &RowsAtMerge,
     ) -> Result<bool, MailroomError> {
         self.append(
             |mailroom| {
-                let records = mailroom.settling(pr, at, how, asked);
+                let records = mailroom.settling(pr, at, how, rows);
                 let logged = !records.is_empty();
                 Ok((records, logged))
             },

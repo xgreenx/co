@@ -28,6 +28,7 @@ use std::{
 use co_core::{
     Home,
     Refusal,
+    TestFolder,
     company::LAUNCHD_PREFIX,
     daemon::{
         Caller,
@@ -106,10 +107,7 @@ struct Fake {
 
 impl Fake {
     fn new() -> Fake {
-        let folder = tempfile::Builder::new()
-            .prefix("co-")
-            .tempdir_in("/tmp")
-            .expect("a short folder");
+        let folder = TestFolder::open().expect("a short folder");
         let path = folder.path().join("d.sock");
         Fake {
             _folder: folder,
@@ -805,10 +803,7 @@ fn a_daemon_not_back_within_its_restart_is_not_running() {
 /// the company's restart window; each command over the copy waits a minute.
 #[test]
 fn a_copy_whose_daemon_ended_is_not_running_at_once() {
-    let home = tempfile::Builder::new()
-        .prefix("co-")
-        .tempdir_in("/tmp")
-        .expect("a short home");
+    let home = TestFolder::open().expect("a short home");
     let id: StoreId = ID.parse().expect("an id");
     let socket =
         Socket::of(&id, StoreKind::Copy(&Home::at(home.path()))).expect("a socket");

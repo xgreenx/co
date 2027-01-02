@@ -47,6 +47,7 @@ use co_callers::{
     Kind,
     Namer,
     NoIndex,
+    Reading,
     Shelf,
     Source,
     TraceShelf,
@@ -66,6 +67,7 @@ use code::{
     scip,
 };
 use jiff::Timestamp;
+use serde::Deserialize;
 use std::{
     collections::{
         BTreeMap,
@@ -499,6 +501,63 @@ fn a_shelf_answers_by_the_index_of_the_head_alone() {
     };
     assert_eq!(reaches.index, head);
     assert_eq!(only(reaches.changed).0, "size");
+}
+
+/// The fields of a commit's note that a program reads which knows nothing of a lost reading.
+#[derive(Debug, PartialEq, Deserialize)]
+struct NoteBefore {
+    tries: u32,
+    reading: Reading,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum WrittenBefore {
+    V1(NoteBefore),
+}
+
+/// Breaks: store a lost reading in a form that an earlier program does not read; take one that the commit may have caused for
+/// lost; or leave the index of a commit as it is whose next reading was lost, though the cause is gone.
+#[test]
+fn a_lost_reading_is_told_from_any_other() {
+    let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    let [lost, other] = ["b", "c"].map(|name| name.repeat(40).parse().expect("a commit"));
+    let now = Timestamp::UNIX_EPOCH;
+    let again = now + Duration::from_secs(60 * 60);
+    let not_now = NoIndex::NotNow {
+        why: "the machine was lost".to_owned(),
+        again,
+    };
+    let indexed = post.index.commit();
+    shelf.keep(&post.index, None).expect("kept");
+    for commit in [&lost, indexed] {
+        let loss = shelf.loss(commit, now).expect("a look");
+        assert_eq!(loss.again, Some(again));
+        let of = (commit, None);
+        shelf.keep_lost(of, not_now.clone(), loss).expect("kept");
+    }
+    shelf
+        .keep_none(&other, None, not_now.clone())
+        .expect("kept");
+    let due = || {
+        [&lost, indexed, &other]
+            .map(|commit| shelf.is_due(commit, None, now).expect("a look"))
+    };
+    assert_eq!(due(), [false; 3]);
+    shelf.ended_well().expect("kept");
+    assert_eq!(due(), [true, true, false]);
+    assert!(shelf.holds(indexed).expect("a look"));
+
+    let note = shelf.note(&lost).expect("a look").expect("a note");
+    assert!(note.lost.is_some());
+    let line = note.written().expect("a line");
+    let WrittenBefore::V1(before) = serde_json::from_slice(&line).expect("it reads");
+    let reading = Reading::None(not_now);
+    assert_eq!(before, NoteBefore { tries: 1, reading });
+    let note = shelf.note(&other).expect("a look").expect("a note");
+    let line = String::from_utf8(note.written().expect("a line")).expect("a text");
+    assert!(!line.contains("lost\":"), "{line}");
 }
 
 #[test]

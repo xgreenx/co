@@ -1481,6 +1481,11 @@ impl Desk {
         self.writes("spec.md", text);
     }
 
+    /// Puts `text` into the task's `intake.md`.
+    pub(crate) fn intake(&self, text: &str) {
+        self.writes("intake.md", text);
+    }
+
     fn writes(&self, file: &str, text: &str) {
         fs::write(self.case.path(file), text).expect("a file of the task");
     }

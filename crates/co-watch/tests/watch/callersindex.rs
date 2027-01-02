@@ -57,6 +57,7 @@ use co_core::{
     Sha,
     System,
     TaskId,
+    attached::Sum,
     company,
     daemon::Serves as _,
 };
@@ -206,8 +207,14 @@ struct Given {
     refused: Option<Sha>,
     /// Whether that may pass.
     may_pass: bool,
+    /// The commits whose readings are lost, as when the machine goes away.
+    lost: BTreeSet<Sha>,
+    /// By which the settings are known; none where they do not read.
+    sum: Option<Sum>,
     /// Whether each index lacks a part that another try may give.
     lacks: bool,
+    /// Whether the machine is lost before such a part of each index came.
+    cuts: bool,
     /// Whether each index is of compiled code, with a list of its tests where the build may keep one.
     is_compiled: bool,
     /// Whether the daemon dies as a build begins.
@@ -356,6 +363,11 @@ impl Noted {
         });
     }
 
+    /// Has the readings of `commits` alone be lost.
+    fn loses(&self, commits: &[&Sha]) {
+        self.set(|given| given.lost = commits.iter().copied().cloned().collect());
+    }
+
     /// Has `commit` alone get no index for now, and say `why`.
     pub(crate) fn lacks_at(&self, commit: &Sha, why: &str) {
         self.lacks(why);
@@ -369,6 +381,10 @@ impl Compiles for Noted {
         let told = given.settings.iter();
         told.flat_map(|read_by| repos.iter().map(|repo| (repo.clone(), read_by.clone())))
             .collect()
+    }
+
+    fn settings_sum(&self) -> Option<Sum> {
+        self.0.lock().expect("it").sum.clone()
     }
 
     fn is_busy(&self) -> bool {
@@ -421,6 +437,9 @@ impl Compiles for Noted {
         {
             clock.pass(*long);
         }
+        if given.lost.contains(commit) {
+            return Err(Unmade::Lost("the machine was lost".to_owned()));
+        }
         let gives_none = given.refused.as_ref().is_none_or(|one| one == commit);
         match given.refuses.as_ref().filter(|_| gives_none) {
             Some(why) => Err(match given.may_pass {
@@ -436,6 +455,7 @@ impl Compiles for Noted {
                     _ => index.without_tests(),
                 })
             }
+            None if given.cuts => Ok(Desk::index_of_part(commit).after_loss()),
             None => Ok(match given.lacks {
                 true => Desk::index_of_part(commit),
                 false => Index::read(Desk::index(commit, &given.items).as_bytes())
@@ -857,6 +877,20 @@ impl Desk {
             r#"{{"form":1,"head":"{head}","index":"{head}","items":[],"calls":[]}}"#
         );
         Traces::read(text.as_bytes()).expect("traces")
+    }
+
+    /// Two requests whose heads leave the main branch of `o/r`, which has an index; the second one is a draft.
+    fn two_heads(&self) -> [UnderReview; 2] {
+        let (origin, first) = self.head_beside_main();
+        let second = Desk::head(&origin, 3);
+        origin.run(&["update-ref", "refs/pull/7/head", first.as_str()]);
+        origin.run(&["update-ref", "refs/pull/8/head", second.as_str()]);
+        let draft = UnderReview {
+            name: "https://github.com/o/r/pull/8".parse().expect("a request"),
+            draft: true,
+            ..self.request(&second)
+        };
+        [self.request(&first), draft]
     }
 }
 
@@ -1421,6 +1455,134 @@ fn a_commit_is_tried_five_times_with_growing_waits() {
         let why = desk.missing().expect("a reason");
         assert_eq!(why.contains("the next try is at"), asked < 5, "{why}");
         assert_eq!(why.contains("it was tried 5 times"), asked == 5, "{why}");
+    }
+}
+
+/// Breaks: leave a lost head to its hour though another one of its repository was read since; try it again with none read; or
+/// read the draft's again before that of the ready request.
+#[test]
+fn a_lost_head_is_read_again_once_another_reading_ends_well() {
+    let desk = Desk::new();
+    let [ready, draft] = desk.two_heads();
+    let mut duty = desk.duty(FakeGitHub::new(), &[]);
+    let mut pass = |open: &[&UnderReview], minutes| {
+        let before = desk.compiler.asked().len();
+        duty.reviewed = Arc::new(Open(open.iter().copied().cloned().collect()));
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        let asked = desk.compiler.asked().split_off(before).into_iter();
+        asked.map(|(_, commit)| commit).collect::<Vec<_>>()
+    };
+    let [one, two] = [&ready.head, &draft.head].map(ToString::to_string);
+    desk.compiler.loses(&[&ready.head, &draft.head]);
+    assert_eq!(pass(&[&ready, &draft], 0), [one.clone(), two.clone()]);
+    assert!(pass(&[&ready, &draft], 10).is_empty(), "nothing was read");
+    desk.shelf().ended_well().expect("kept");
+    desk.compiler.loses(&[&ready.head]);
+    let again = [one.clone(), two, one];
+    assert_eq!(pass(&[&ready, &draft], 20), again, "the draft's ends well");
+    assert!(pass(&[&ready, &draft], 30).is_empty(), "none since");
+    desk.compiler.loses(&[]);
+    // Its hour stays as it was.
+    assert_eq!(pass(&[&ready, &draft], 60).len(), 1);
+}
+
+/// Breaks: leave a lost head to its hour though the settings changed; take the first look at them for a change; or try one again
+/// whose commit may be the cause.
+#[test]
+fn a_lost_head_is_read_again_once_the_settings_change() {
+    let sum = |byte: u8| Some(Sum::from([byte; 32]));
+    for (is_lost, asked) in [(true, 2), (false, 1)] {
+        let desk = Desk::new();
+        let (_, head) = desk.head_beside_main();
+        match is_lost {
+            true => desk.compiler.loses(&[&head]),
+            false => desk.compiler.lacks_at(&head, "a folder is not there"),
+        }
+        desk.compiler.says(Some(ReadBy::default()));
+        // Each after a start of the daemon.
+        for (minutes, settings, asked) in [
+            (0, None, 1),
+            (1, sum(1), 1),
+            (2, sum(1), 1),
+            (3, sum(2), asked),
+            (4, None, asked),
+            (5, sum(2), asked),
+        ] {
+            desk.compiler.set(|given| given.sum = settings);
+            let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+            duty.pass(&mut KeepsNothing, Desk::at(minutes))
+                .expect("a pass");
+            assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
+        }
+    }
+}
+
+/// Breaks: read a commit again and again that loses the machine each time; take a try before its time for one of the five, or wait
+/// longer after it; or leave a commit that was given up, once the cause is gone.
+#[test]
+fn tries_before_their_time_leave_the_timed_ones() {
+    let often = [
+        (0, false, 1),
+        (59, false, 1),
+        (60, false, 2),
+        (61, true, 3),
+        (62, true, 4),
+        (63, true, 5),
+        (64, true, 6),
+        (65, true, 7),
+        (66, true, 7),
+        (180, false, 8),
+        (420, false, 9),
+        (900, false, 10),
+        (901, true, 10),
+    ];
+    let given_up = [
+        (0, false, 1),
+        (60, false, 2),
+        (180, false, 3),
+        (420, false, 4),
+        (900, false, 5),
+        (5_000, false, 5),
+        (5_001, true, 6),
+    ];
+    for tries in [&often[..], &given_up] {
+        let desk = Desk::new();
+        let (_, head) = desk.head_beside_main();
+        desk.compiler.loses(&[&head]);
+        let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+        for &(minutes, is_mended, asked) in tries {
+            if is_mended {
+                desk.shelf().ended_well().expect("kept");
+            }
+            duty.pass(&mut KeepsNothing, Desk::at(minutes))
+                .expect("a pass");
+            assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
+        }
+        let why = desk.shelf().why(&head).expect("a look").expect("a reason");
+        assert!(why.to_string().contains("it was tried 5 times"), "{why}");
+    }
+}
+
+/// Breaks: take a reading for a good one whose code was lost on the way, which frees the others; throw its index away; or leave it
+/// to its hour though the cause is gone.
+#[test]
+fn an_index_whose_code_was_lost_is_made_again_once_the_cause_is_gone() {
+    let desk = Desk::new();
+    let (_, head) = desk.head_beside_main();
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    desk.compiler.set(|given| given.cuts = true);
+    for (minutes, asked, gaps) in [(0, 1, 1), (1, 1, 1), (2, 2, 0), (3, 2, 0)] {
+        if minutes == 2 {
+            assert_eq!(desk.shelf().conditions().expect("a look").mended, None);
+            desk.shelf().ended_well().expect("kept");
+            desk.compiler.set(|given| given.cuts = false);
+        }
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
+        let traces = desk.traces().read(&head).expect("a look");
+        assert_eq!(traces.expect("traces").gaps.len(), gaps, "after {minutes}");
     }
 }
 

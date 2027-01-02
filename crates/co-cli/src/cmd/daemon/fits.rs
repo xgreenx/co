@@ -79,7 +79,7 @@ impl<C> Fits<C> {
             false => memories.texts(now)?,
         };
         texts.retain(|text| {
-            text.shown_as().is_some() && rights.may_read(text) && rights.is_for(text)
+            Kind::of(text.kind).is_some() && rights.may_read(text) && rights.is_for(text)
         });
         texts.sort_by_key(|text| (text.task.is_some(), text.from.map(Timestamp::from)));
         Ok(texts)
@@ -117,23 +117,13 @@ impl<C> Fits<C> {
 
 /// What is shown of a text.
 trait Shown {
-    fn shown_as(&self) -> Option<Kind>;
     fn line(&self, words: &str) -> Option<&str>;
-    fn shows(&self, kind: Kind) -> String;
+    fn shows(&self) -> String;
     fn sentence(&self, bears: &Bears) -> Option<Sentence>;
     fn memory(&self, bears: &Bears) -> Option<Memory>;
 }
 
 impl Shown for Text {
-    /// What it is to its reader; none for a part of the company's own texts or a skill, which no look shows.
-    fn shown_as(&self) -> Option<Kind> {
-        match self.kind {
-            TextKind::Decision => Some(Kind::Decision),
-            TextKind::Note => Some(Kind::Note),
-            TextKind::Rule => None,
-        }
-    }
-
     /// The line of it in which the copied `words` stand. Of a decision it is one of the owner's own words or of what they settle:
     /// the question that he was asked is none of his. None where it stands elsewhere.
     fn line(&self, words: &str) -> Option<&str> {
@@ -147,16 +137,16 @@ impl Shown for Text {
     }
 
     /// The command that prints all of it. A file stands there by its whole path: where the member works, another one may have its name.
-    fn shows(&self, kind: Kind) -> String {
+    fn shows(&self) -> String {
         let id = &self.id;
-        match (&self.file, kind) {
+        match (&self.file, self.kind) {
             (Some(file), _) => {
                 let file = file.display().to_string();
                 let quoted = shlex::try_quote(&file).map(Cow::into_owned);
                 format!("cat {}", quoted.unwrap_or(file))
             }
-            (None, Kind::Decision) => format!("co decision show {id}"),
-            (None, Kind::Note) => format!("co recall {id}"),
+            (None, TextKind::Decision) => format!("co decision show {id}"),
+            (None, TextKind::Note | TextKind::Rule) => format!("co recall {id}"),
         }
     }
 
@@ -174,21 +164,20 @@ impl Shown for Text {
     }
 
     /// What the member reads of it: the judge's sentence, the line that bears on its step, for whom it holds and what ends it, and all
-    /// of it. None of what no look shows.
+    /// of it. None of a part of the company's own texts.
     fn memory(&self, bears: &Bears) -> Option<Memory> {
-        let kind = self.shown_as()?;
         let is_said = self.sentence(bears) == Some(Sentence::Said);
         let line = self.line(&bears.words);
         let line = line.map_or_else(String::new, |line| format!("> {line}\n"));
         Some(Memory {
             id: self.id.clone(),
-            kind,
+            kind: Kind::of(self.kind)?,
             text: format!(
                 "{line}(holds for {}; {})\n{}",
                 self.reach, self.until, self.words
             ),
             says: is_said.then(|| bears.say.trim().to_owned()),
-            shows: self.shows(kind),
+            shows: self.shows(),
         })
     }
 }
@@ -290,14 +279,11 @@ impl<C: Clock + Send + Sync> Finder for Fits<C> {
             let Some(text) = text.filter(|text| text.key() == one.key) else {
                 continue;
             };
-            let Some(memory) = text.memory(one) else {
-                continue;
-            };
             let sentence = text.sentence(one);
             report
                 .sentences
                 .extend(sentence.map(|sentence| (text.id.clone(), sentence)));
-            memories.push(memory);
+            memories.extend(text.memory(one));
         }
         Ok(Found {
             memories,

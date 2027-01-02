@@ -94,8 +94,10 @@ pub use index::{
     Index,
     Kind,
     MAKER,
+    PartKind,
     Place,
     Source,
+    TypePart,
     What,
 };
 pub use last_build::LastBuild;
@@ -108,6 +110,8 @@ pub use lints::{
 pub use missing::Language;
 pub use names::NameKind;
 pub use note::{
+    Conditions,
+    Lost,
     NoIndex,
     Note,
     Reading,

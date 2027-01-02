@@ -297,6 +297,7 @@ impl Reader for Contracts<'_> {
             ignored: BTreeMap::new(),
             absent: BTreeSet::new(),
             later: false,
+            is_lost: false,
             outside: None,
             test_files: test_files.clone(),
             lints: None,
@@ -853,6 +854,7 @@ impl<'c, 't> Laid<'c, 't> {
                 off: false,
                 tested,
                 callers: Vec::new(),
+                parts: None,
             });
         }
         let calls = reader.calls()?;
@@ -933,6 +935,7 @@ impl<'c, 't> Laid<'c, 't> {
                     off: false,
                     tested,
                     callers: Vec::new(),
+                    parts: None,
                 });
                 for item in reached.iter().filter_map(|id| numbers.get(id)) {
                     let call = Call {

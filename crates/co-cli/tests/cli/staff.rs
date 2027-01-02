@@ -37,6 +37,7 @@ use co_core::{
     Refusal,
     TEAM_LEAD,
     TaskId,
+    TestFolder,
     company::{
         OWNER,
         OWNER_WORD,
@@ -555,7 +556,7 @@ fn a_manager_s_hook_card_fits_one_hook_s_output_and_counts_the_rest() -> Outcome
 #[test]
 fn a_member_s_card_leaves_the_wait_to_a_mod_that_listens() -> Outcome {
     // The path of a socket has room for about 100 characters, and the folder for temporary files takes most of them.
-    let short = tempfile::Builder::new().prefix("co").tempdir_in("/tmp")?;
+    let short = TestFolder::open()?;
     let hall = Hall {
         home: Home::at(short.path()),
         ..Hall::open()

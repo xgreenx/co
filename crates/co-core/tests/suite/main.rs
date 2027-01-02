@@ -41,6 +41,7 @@ mod solidity;
 mod steady;
 mod subject;
 mod test_command;
+mod test_folder;
 mod test_path;
 mod text;
 mod there;

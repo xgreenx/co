@@ -701,9 +701,6 @@ impl HandIn {
             ))
         })?;
         // Its findings were written before their reviewer read what others say.
-        Ok(match latest.behind_verdict(&link, out)? {
-            Leaves::Nothing => leaves,
-            more => more,
-        })
+        latest.behind_verdict(&link, leaves, out)
     }
 }

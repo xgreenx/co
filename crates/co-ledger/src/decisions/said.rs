@@ -77,9 +77,14 @@ impl Said {
         from <= end && to.is_none_or(|to| to > start)
     }
 
+    /// The moment that its second, minute or day begins; none past every moment jiff knows.
+    pub fn start(self) -> Option<Timestamp> {
+        Some(self.civil().to_zoned(TimeZone::UTC).ok()?.timestamp())
+    }
+
     /// The moment its last second, minute or day ends, whichever is the smallest written; none past every moment jiff knows.
     pub fn end(self) -> Option<Timestamp> {
-        let start = self.civil().to_zoned(TimeZone::UTC).ok()?.timestamp();
+        let start = self.start()?;
         let length = match self.time {
             Some(Clock { seconds: true, .. }) => SignedDuration::from_secs(1),
             Some(_) => SignedDuration::from_mins(1),

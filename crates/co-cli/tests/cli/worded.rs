@@ -456,3 +456,102 @@ fn a_write_of_several_rows_leaves_a_difference_on_its_own() {
     desk.rewrites(["shuts a door", "paints a door"], "nothing")
         .expect("no row holds it");
 }
+
+/// Breaks: record a difference by an older decision that does not cover it; take the word of its writer, or of another member, for a
+/// second person's; take an older decision whose words nothing proves; show that one no text, or a sum of one; take the order's id for each of its differences; or say after a doubt that it is settled.
+#[test]
+fn a_second_person_reads_both_texts_and_answers() {
+    let desk = Worded::new();
+    desk.0.intake("Writing is fine where nobody hears.\n");
+    let line = format!(".tasks/{}/intake.md:1", desk.0.task());
+    let rule = |source: &str, words: &str| {
+        let rule = [
+            "add",
+            "--said",
+            "2026-11-20",
+            "--source",
+            source,
+            "--settles",
+            "s",
+            "--task",
+            desk.0.task(),
+            "--for",
+            "company",
+            "--ends",
+            "replaced",
+            "--replaces",
+            "none",
+            "--words",
+            words,
+            "--feature",
+            "none",
+        ];
+        desk.decides("manager", &rule).expect("an older one")
+    };
+    rule(&line, "Writing is fine where nobody hears.");
+    rule("chat:2", "Pictures are fine too.");
+    let order = |by: &str| {
+        let differs = format!("Talk: it writes; why: nobody hears; by {by}");
+        let places = ["--asked", "Talk=Talk to me.", "--no-wish", "3"];
+        let settled = "2=P-0001: Writing is fine; fits: pictures are written";
+        let says = ["--settled", settled, "--otherwise", &differs];
+        desk.adds(SAID, "Talk", &[places, says].concat())
+    };
+    let before = desk.0.decisions();
+    let refused = order("P-0001=Singing is fine; fits: it is the same")
+        .expect_err("the owner did not say it");
+    assert!(refused.contains("did not say"), "{refused}");
+    let refused = order("P-0002=Pictures are fine; fits: it is the same")
+        .expect_err("nothing proves it");
+    assert!(refused.contains("is not proven"), "{refused}");
+    assert_eq!(desk.0.decisions(), before);
+    let printed =
+        order("P-0001=Writing is fine; fits: it is the same").expect("it is recorded");
+    for id in ["d1", "d2"] {
+        let waits = format!(
+            "P-0003/{id}: it waits for a second person, dry-team-lead: `co decision confirm P-0003/{id}`\n"
+        );
+        assert!(printed.contains(&waits), "{printed}");
+    }
+
+    for key in ["manager", "developer"] {
+        let refused = desk
+            .decides(key, &["confirm", "P-0003/d2"])
+            .expect_err("no second person");
+        assert!(
+            refused.contains("your own word") || refused.contains("waits for another"),
+            "{refused}"
+        );
+    }
+    let shown = desk
+        .decides("team-lead", &["show", "P-0003", "--said"])
+        .expect("it shows");
+    for text in [
+        "> Writing is fine where nobody hears.\n",
+        "> Talk to me. Open the pictures. Thanks.\n",
+        "No question of ours is kept with them",
+        ", not proven:\n",
+        "`co decision confirm P-0003/d2 --doubt",
+        // Nothing tells how the differences stand here.
+        "said no to another difference from these words is not known now",
+    ] {
+        assert!(shown.contains(text), "{text}: {shown}");
+    }
+    let refused = desk
+        .decides("team-lead", &["confirm", "P-0003"])
+        .expect_err("each by its own id");
+    assert!(refused.contains("waits for no confirmation"), "{refused}");
+    let told = desk
+        .decides("team-lead", &["confirm", "P-0003/d1"])
+        .expect("its sentence");
+    assert_eq!(told, "P-0003/d1: confirmed: P-0001 settles it\n");
+    let doubt = ["confirm", "P-0003/d2", "--doubt", "that was for letters"];
+    let told = desk.decides("team-lead", &doubt).expect("a doubt");
+    for text in [
+        "P-0003/d2: in doubt, so ",
+        "P-0003/d1: an older decision settles it",
+        "is not asked yet: ",
+    ] {
+        assert!(told.contains(text), "{text}: {told}");
+    }
+}

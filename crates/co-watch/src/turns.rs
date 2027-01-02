@@ -440,6 +440,7 @@ impl Waiting<'_> {
         now: Timestamp,
     ) -> Result<Vec<UnderReview>, CallersIndexError> {
         let shelf = Shelf::of(self.state, repo);
+        let conditions = shelf.conditions()?;
         let requests = self.reviewed.under_review(repo);
         let mut due = Vec::new();
         for request in requests.unwrap_or_default() {
@@ -448,7 +449,7 @@ impl Waiting<'_> {
             }
             let is_due = match request.shelf(self.state).note(&request.head)? {
                 None => true,
-                Some(note) if note.is_due(now, shelf.read_by().limits) => true,
+                Some(note) if note.is_due(now, conditions) => true,
                 // It may hold code of the branch that it left.
                 Some(note) if note.is_untouched_elsewhere(request.base.name()) => true,
                 // No build of its base tells more of it.

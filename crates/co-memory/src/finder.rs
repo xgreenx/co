@@ -40,6 +40,8 @@ use serde::{
     Serialize,
 };
 
+use crate::described::TextKind;
+
 pub use fit::{
     Purse,
     Report,
@@ -297,6 +299,15 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// What a text of `kind` is to the reader of a look; none for a part of the company's own texts, which no look finds.
+    pub fn of(kind: TextKind) -> Option<Kind> {
+        match kind {
+            TextKind::Decision => Some(Kind::Decision),
+            TextKind::Note => Some(Kind::Note),
+            TextKind::Rule => None,
+        }
+    }
+
     /// The word for it.
     fn word(self) -> &'static str {
         match self {

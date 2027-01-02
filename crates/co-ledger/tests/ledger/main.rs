@@ -1,5 +1,6 @@
 //! co-ledger's suite: the decisions, the notes, the records and what waits on the owner, read from the logs and written back.
 
+mod before;
 mod consents;
 mod corpus;
 mod decisions;

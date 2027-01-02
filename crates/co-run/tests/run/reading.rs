@@ -265,6 +265,63 @@ fn the_files_beside_an_answer_come_by_their_names() -> Outcome {
     Ok(())
 }
 
+/// Break: move them by their name alone, which no system does from one disk to another.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_files_beside_an_answer_go_to_another_disk() -> Outcome {
+    use std::{
+        os::unix::fs::{
+            MetadataExt as _,
+            symlink,
+        },
+        slice,
+    };
+
+    use tempfile::TempDir;
+
+    let there = There::of(SETTINGS, ("a.txt", b"a\n"))?;
+    let disk = TempDir::new_in("/dev/shm")?;
+    let home = &there.world.server.home;
+    assert_ne!(disk.path().metadata()?.dev(), home.metadata()?.dev());
+    symlink(disk.path(), home.join("answers"))?;
+    let name = format!("{}.flow-1", "0".repeat(64));
+    let own = there.world.server.program.join("co");
+    own.script(&format!(
+        "#!/bin/bash\ntouch \"$5\"\nmkdir \"$5.flows\"\nprintf a > \"$5.flows/{name}\"\n"
+    ))?;
+    there.reads("main", &[])??;
+    let on = (&System::default() as &dyn CommandRunner, None);
+    let given = there.asked(on, ("main", &[]), |reads, wanted| {
+        reads.code(wanted, slice::from_ref(&name), MOST)
+    })?;
+    assert_eq!(given, Ok(BTreeMap::from([(name.clone(), b"a".to_vec())])));
+    let left = there
+        .readings("acme.tool/main.made/answer.flows")
+        .join(name);
+    assert!(!left.exists());
+    Ok(())
+}
+
+/// Breaks: call a reading lost without the machine's reason; or keep that reason there.
+#[test]
+fn a_lost_reading_says_why() -> Outcome {
+    let there = There::of(SETTINGS, ("a.txt", b"a\n"))?;
+    let answers = there.world.server.home.join("answers");
+    let own = there.world.server.program.join("co");
+    own.script(&format!(
+        "#!/bin/bash\ntouch \"$5\"\nrm -rf '{0}'\ntouch '{0}'\n",
+        answers.display()
+    ))?;
+    let lost = there.reads("main", &[])?.map_err(|why| why.to_string());
+    let why = lost.err().ok_or("it was read")?;
+    let says = format!(
+        "the other machine was lost before the end; its last lines: {}/",
+        answers.display()
+    );
+    assert!(why.starts_with(&says), "{why}");
+    Ok(())
+}
+
 /// Breaks: read more than four commits at once; or have the fourth one wait.
 #[test]
 fn four_commits_are_read_at_a_time() -> Outcome {
@@ -329,7 +386,7 @@ fn a_machine_that_lacks_the_program_gets_it_once() -> Outcome {
     let full = Err(Stays::Here("no space is left".to_owned()));
     assert_eq!(reads(full.clone(), false)?, full);
     let still = "the other machine still lacks this version".to_owned();
-    assert_eq!(reads(Ok(()), false)?, Err(Stays::Here(still)));
+    assert_eq!(reads(Ok(()), false)?, Err(Stays::Shut(still)));
     assert_eq!(reads(Ok(()), true)?, Ok(()));
     assert!(there.given(&[])??.is_some());
     assert_eq!(reads(full, false)?, Ok(()));

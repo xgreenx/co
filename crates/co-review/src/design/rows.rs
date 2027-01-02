@@ -355,7 +355,7 @@ impl Company<'_> {
             // It ends first: the plan has to read as `co plan` wrote it for that.
             if large.open() {
                 let tasks = write.tasks()?.tasks;
-                let word = OrderWords::read(self.config.routing.asks_word, write, write.now())?;
+                let word = OrderWords::read(self.config.routing.asks_word, self.build, write, write.now())?;
                 let waits = Waits::of(&tasks, |id| write.plan(id), &told, &word)?;
                 let staff = self.staff()?;
                 let own = task.member_of(&self.session).unwrap_or(&self.session.id);

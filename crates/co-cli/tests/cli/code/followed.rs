@@ -504,15 +504,16 @@ fn an_answer_without_room_waits_for_the_next_call() -> Outcome {
 fn an_answer_longer_than_any_call_shows_blocks_no_other() -> Outcome {
     let world = with_long(60_000)?;
     let chat = Chat::open(&world)?;
+    let place = "\n- `long` src/long.rs:1-3, 60022 bytes";
     let line = "\"$CO\" code --around long; \"$CO\" code stop";
     chat.runs(line)?;
     let told = chat.behind(line, "", None)?.updated_tool_output.stdout;
     assert!(told.contains(STOP), "{told}");
-    assert!(told.contains("fn long()"), "{told}");
+    assert!(told.contains(place), "{told}");
     let (_, file) = told
-        .split_once("more characters; all of the output: ")
+        .split_once("and stands in ")
         .ok_or("no word of the rest")?;
-    let (file, _) = file.split_once(']').ok_or("no path")?;
+    let (file, _) = file.split_once(". So here").ok_or("no path")?;
     let whole = fs::read_to_string(file)?;
     assert!(whole.contains(&"x".repeat(60_000)), "{file}");
     let twice = chat.behind("ls", "", None)?.updated_tool_output.stdout;
@@ -521,7 +522,7 @@ fn an_answer_longer_than_any_call_shows_blocks_no_other() -> Outcome {
     let line = "\"$CO\" code --around long";
     chat.runs(line)?;
     let again = chat.behind(line, "", None)?.updated_tool_output.stdout;
-    assert!(again.contains("fn long()"), "{again}");
+    assert!(again.contains(place), "{again}");
     assert!(!again.contains("still the same as above"), "{again}");
     Ok(())
 }
@@ -535,9 +536,15 @@ fn first_lines_that_were_cut_come_again() -> Outcome {
         "The code below `{}/` was not read. {LAST}",
         "m".repeat(3_000)
     );
+    // So many functions that their places have no room either.
+    let many: String = (0..1000)
+        .map(|nth| format!("fn of_{nth}() {{}}\n"))
+        .collect();
+    let file = world.clone.join("src/long.rs");
+    fs::write(&file, fs::read_to_string(&file)? + &many)?;
     world.keeps_with_gap(&LONG.each_ref().map(Of::written), &gap)?;
     let chat = Chat::open(&world)?;
-    let line = "\"$CO\" code --around long; \"$CO\" code stop";
+    let line = "\"$CO\" code src/long.rs; \"$CO\" code stop";
     chat.runs(line)?;
     let told = chat.behind(line, "", None)?.updated_tool_output.stdout;
     let (cut, stop) = told
@@ -952,21 +959,21 @@ fn one_answer_alone_goes_past_the_room() -> Outcome {
 /// Breaks: show the two ends of an answer that no call shows where there is room to say where all of its code stands.
 #[test]
 fn an_answer_that_no_call_shows_names_its_places() -> Outcome {
-    let world = with_long(70_000)?;
-    let chat = Chat::open(&world)?;
-    let line = "\"$CO\" code long";
-    chat.runs(line)?;
-    let told = chat.behind(line, "", None)?.updated_tool_output.stdout;
-    assert!(
-        told.contains("\n- `long` src/long.rs:1-3, 70022 bytes"),
-        "{told}"
-    );
-    assert!(!told.contains("xxx"), "{told}");
-    let (_, file) = told
-        .split_once("and stands in ")
-        .ok_or("no word of the file")?;
-    let (file, _) = file.split_once(". So here").ok_or("no path")?;
-    assert!(fs::read_to_string(file)?.contains(&"x".repeat(70_000)));
+    for long in [70_000, 40_000] {
+        let world = with_long(long)?;
+        let chat = Chat::open(&world)?;
+        let line = "\"$CO\" code long";
+        chat.runs(line)?;
+        let told = chat.behind(line, "", None)?.updated_tool_output.stdout;
+        let place = format!("\n- `long` src/long.rs:1-3, {} bytes", long + 22);
+        assert!(told.contains(&place), "{told}");
+        assert!(!told.contains("xxx"), "{told}");
+        let (_, file) = told
+            .split_once("and stands in ")
+            .ok_or("no word of the file")?;
+        let (file, _) = file.split_once(". So here").ok_or("no path")?;
+        assert!(fs::read_to_string(file)?.contains(&"x".repeat(long)));
+    }
     Ok(())
 }
 

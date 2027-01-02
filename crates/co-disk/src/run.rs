@@ -141,11 +141,7 @@ impl Run<'_> {
         if paths.is_empty() {
             return Ok(None);
         }
-        let take = self.aside(kind, name, &folder, &paths)?;
-        self.log.add(&Record::Takes(take.clone()))?;
-        for (n, path) in paths.iter().enumerate() {
-            fs::rename(path, take.aside.join(n.to_string()))?;
-        }
+        let take = self.log.move_aside(kind, name, &folder, paths)?;
         // What waits for the locks goes on in the folder while the rest is deleted beside it.
         drop(held);
         self.log.delete(&take).map(|_| None)
@@ -176,14 +172,16 @@ impl Run<'_> {
         })?;
         Ok(None)
     }
+}
 
-    /// An empty folder in `folder` for `paths`, as the log names it.
-    fn aside(
+impl RunLog {
+    /// Moves `paths`, which stand in `folder`, to an empty folder in it, each in one step, once the log names them.
+    pub(crate) fn move_aside(
         &self,
         kind: KindName,
         name: &str,
         folder: &Path,
-        paths: &[PathBuf],
+        paths: Vec<PathBuf>,
     ) -> io::Result<Take> {
         let aside = folder.join(ASIDE);
         match fs::create_dir(&aside) {
@@ -195,18 +193,21 @@ impl Run<'_> {
             made => made?,
         }
         let held = fs::symlink_metadata(&aside)?;
-        Ok(Take {
+        let take = Take {
             kind,
             name: name.to_owned(),
             aside,
             dev: held.dev(),
             ino: held.ino(),
-            paths: paths.to_vec(),
-        })
+            paths,
+        };
+        self.add(&Record::Takes(take.clone()))?;
+        for (n, path) in take.paths.iter().enumerate() {
+            fs::rename(path, take.aside.join(n.to_string()))?;
+        }
+        Ok(take)
     }
-}
 
-impl RunLog {
     /// Deletes what an earlier run moved aside and did not delete: only the very folder its log names.
     pub(crate) fn finish(&self) -> io::Result<()> {
         for take in self.unfinished()? {

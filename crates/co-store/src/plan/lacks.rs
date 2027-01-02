@@ -14,6 +14,7 @@ use co_core::{
 use super::Plan;
 use crate::{
     difference::{
+        DifferenceStand,
         DifferenceState,
         DifferenceStates,
     },
@@ -29,7 +30,9 @@ pub enum WordLack {
     Word(DecisionId),
     /// The owner did not agree to this difference, which stands on the row; without a state where nobody told how it
     /// stands.
-    Difference(DifferenceId, Option<DifferenceState>),
+    Difference(DifferenceId, Option<DifferenceStand>),
+    /// An older decision is said to settle a sentence of the order by this difference, and does not yet or no more.
+    Sentence(DifferenceId, DifferenceStand),
 }
 
 impl WordLack {
@@ -40,7 +43,23 @@ impl WordLack {
 
     /// Whether the owner's answer alone ends it.
     pub fn is_the_owners(&self) -> bool {
-        matches!(self, WordLack::Difference(_, Some(DifferenceState::Waits)))
+        let owners = DifferenceStand::Asked(DifferenceState::Waits);
+        match self {
+            WordLack::Difference(_, stand) => *stand == Some(owners),
+            WordLack::Sentence(_, stand) => *stand == owners,
+            WordLack::Place(_) | WordLack::Word(_) => false,
+        }
+    }
+
+    /// Whether the answer of somebody who was asked ends it: of the owner, or of a second person.
+    pub fn is_asked(&self) -> bool {
+        match self {
+            WordLack::Difference(_, stand) => {
+                stand.is_some_and(DifferenceStand::is_asked)
+            }
+            WordLack::Sentence(_, stand) => stand.is_asked(),
+            WordLack::Place(_) | WordLack::Word(_) => false,
+        }
     }
 
     /// It in words, for `row`, with the command that ends it where there is one.
@@ -69,24 +88,45 @@ impl fmt::Display for WordLackTold<'_> {
                 "nobody said what it does otherwise than {order}: `co decision word {order} --row {row} --otherwise nothing`, or \
                  each difference in the place of `nothing`"
             ),
-            WordLack::Difference(id, state) => {
+            WordLack::Sentence(id, stand) => {
+                let lack = &WordLack::Difference(*id, Some(*stand));
+                write!(f, "a sentence of {} has no place: ", id.order)?;
+                WordLackTold { lack, row }.fmt(f)
+            }
+            WordLack::Difference(id, stand) => {
                 let order = id.order;
-                match state {
-                    None => write!(f, "how {id} stands with {OWNER} is not known"),
-                    Some(DifferenceState::NotAsked) => write!(
+                let Some(stand) = stand else {
+                    return write!(f, "how {id} stands with {OWNER} is not known");
+                };
+                match stand {
+                    DifferenceStand::Settled => {
+                        write!(f, "an older decision settles {id}")
+                    }
+                    DifferenceStand::Unconfirmed => write!(
+                        f,
+                        "{id} waits for a second person, who says `co decision confirm {id}`; where nobody is left for that, \
+                         `co decision word {order}` asks {OWNER}"
+                    ),
+                    DifferenceStand::Lapsed => write!(
+                        f,
+                        "the older decision does not settle {id} here, and {OWNER} is not asked yet: `co decision word {order}` asks"
+                    ),
+                    DifferenceStand::Asked(DifferenceState::NotAsked) => write!(
                         f,
                         "{OWNER} is not asked about {id} yet: `co decision word {order}` asks"
                     ),
-                    Some(DifferenceState::Waits) => {
+                    DifferenceStand::Asked(DifferenceState::Waits) => {
                         write!(f, "{id} waits for {OWNER}'s answer")
                     }
-                    Some(DifferenceState::Refused) => write!(
+                    DifferenceStand::Asked(DifferenceState::Refused) => write!(
                         f,
                         "{OWNER} did not agree to {id}: `co decision word {order} --row {row} --drop d{}` once the row is to be \
                          built as {OWNER} said",
                         id.number
                     ),
-                    Some(DifferenceState::Agreed) => write!(f, "{OWNER} agreed to {id}"),
+                    DifferenceStand::Asked(DifferenceState::Agreed) => {
+                        write!(f, "{OWNER} agreed to {id}")
+                    }
                 }
             }
         }

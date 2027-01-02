@@ -1,5 +1,7 @@
 //! co-disk's suite: what a look lets go, and each reason for which a folder stays.
 
+mod checkouts;
+mod ended;
 mod finished;
 mod images;
 mod run;

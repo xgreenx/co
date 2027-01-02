@@ -29,6 +29,7 @@ use co_ledger::{
         Ends,
         KeptLedger,
         Level,
+        OwnerAsked,
         Reach,
         Wanted,
     },
@@ -256,6 +257,13 @@ impl Reader {
         (!hides).then_some(repos)
     }
 
+    /// What we had asked before a decision in `repos`; none where the page may not show its text or the task that it was asked for.
+    pub(crate) fn asked(&self, asked: &OwnerAsked, repos: &[Repo]) -> Option<Line> {
+        let task = asked.task.iter().map(TaskId::as_str);
+        let hides = self.screen.names(task, repos);
+        self.line(&asked.text, repos).filter(|_| !hides)
+    }
+
     /// Whether any text of `decision`, which holds as `reach` says, names what the page never shows.
     pub(crate) fn hides(
         &self,
@@ -282,7 +290,7 @@ impl Reader {
             parts: _,
             named: _,
             message: _,
-            // It shows no question beside the words.
+            // What shows it beside the words judges it by [`Reader::asked`].
             question: _,
             owes_word: _,
         } = decision;

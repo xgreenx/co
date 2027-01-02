@@ -444,8 +444,10 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         let still = Still::between(steps, now);
         let roster = self.store.roster()?;
         let staff = self.attendance.rows()?;
+        let set = self.sends.settings.now();
         let word = OrderWords::read(
-            self.sends.settings.now().config.routing.asks_word,
+            set.config.routing.asks_word,
+            &set.build,
             &*self.store,
             now,
         )?;

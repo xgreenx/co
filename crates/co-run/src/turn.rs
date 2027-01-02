@@ -813,12 +813,9 @@ impl Turn {
                 if self.entry.losses < LOSSES {
                     return End::Refused;
                 }
-                let last = match last.is_empty() {
-                    true => "it said nothing".to_owned(),
-                    false => format!("its last lines: {}", last.join(" / ")),
-                };
+                let said = Stays::said(&last);
                 End::Unstarted(format!(
-                    "the other machine began it {LOSSES} times and gave no end; {last}"
+                    "the other machine began it {LOSSES} times and gave no end; {said}"
                 ))
             }
             Stays::Cut(limit) => End::Cut(limit),

@@ -386,7 +386,13 @@ impl Indexed {
             )));
         }
         for subject in &subjects {
-            told.add(self.commits(source, (question, subject))?);
+            let one = self.commits(source, (question, subject));
+            told.add(one.unwrap_or_else(|error| {
+                let changed = subject.told("");
+                Histories::of(format!(
+                    "\n## History of `{what}`\nWhich commits {changed} is not told: {error}\n"
+                ))
+            }));
         }
         Ok(told)
     }
@@ -416,11 +422,18 @@ impl Indexed {
         match self.meant(word, question.within) {
             Meant::One(one, _) => return Ok(vec![item(&one)]),
             Meant::Several(all) => return Ok(all.iter().map(item).collect()),
+            // A bare name is a word like others, and a type may be before it in many places.
+            Meant::Parts(all) if word.contains("::") => {
+                let lines = all.into_iter().map(|(of, part)| {
+                    Subject::Lines(of.at.file, part.line..part.line + 1)
+                });
+                return Ok(lines.collect());
+            }
             Meant::File(file, _) => return Ok(vec![Subject::File(file)]),
             Meant::Files(files) => {
                 return Ok(files.into_iter().map(Subject::File).collect());
             }
-            Meant::Nothing => {}
+            Meant::Parts(_) | Meant::Nothing => {}
         }
         if let Some((path, lines)) = word.rsplit_once(':')
             && let Some(lines) = Asked::of(lines)

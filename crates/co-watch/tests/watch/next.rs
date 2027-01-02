@@ -35,6 +35,7 @@ use co_core::{
     Clock as _,
     Config,
     Decision,
+    DifferenceId,
     Instead,
     MergesWithoutOwner,
     Message,
@@ -124,10 +125,13 @@ use co_github::{
 use co_ledger::decisions::{
     Because,
     Difference,
+    Fits,
     KeptLedger,
     Ledger,
     Mark,
     On,
+    Place,
+    Placed,
     WordGiven,
 };
 use co_messages::{
@@ -411,6 +415,7 @@ impl Desk {
             store: self.folder.store(),
             staff: None,
             limits: &self.limits,
+            build: self.folder.build(),
             asks_word: true,
             told: told.map(|told| told.by(&self.config)),
             movers: None,
@@ -651,6 +656,8 @@ fn every() -> Next {
     Next {
         unworded: Vec::new(),
         unplaced: Vec::new(),
+        older: Vec::new(),
+        unseconded: Vec::new(),
         questions: Vec::new(),
         moves: vec![
             Move {
@@ -1227,6 +1234,7 @@ fn an_order_without_its_word_is_the_managers_and_its_row_the_leads() {
     let unplaced = Unplaced {
         order: "P-0001".parse().expect("a decision"),
         sentences: vec![1, 2],
+        unconfirmed: Vec::new(),
     };
     assert_eq!(manager.unplaced, [unplaced]);
     assert!(
@@ -1245,6 +1253,128 @@ fn an_order_without_its_word_is_the_managers_and_its_row_the_leads() {
         "{lead}"
     );
     assert_eq!((other.unworded, other.unplaced), (Vec::new(), Vec::new()));
+}
+
+/// Breaks: leave out a difference that waits for a second person, or ask for another place for its sentence meanwhile; name it to whoever gave it or to another; keep it once that one
+/// spoke; say to nobody that none is left for it; or refuse everything for a difference whose order names a task that does not read.
+#[test]
+fn a_second_person_sees_the_older_decision_that_waits_for_them() {
+    let desk = Desk::open();
+    let log = desk.folder.root().join("decisions");
+    fs::create_dir_all(&log).expect("the ledger's folder");
+    let added = |id: &str, said: &str, words: &str, reach: &str| {
+        format!(
+            "{{\"v\":1,\"kind\":\"added\",\"id\":\"{id}\",\"at\":\"{AT}\",\"said\":\"{said}\",\"words\":\"{words}\",\
+             \"settles\":\"s\",\"task\":\"{0}\",\"source\":\".tasks/{0}/intake.md:1\",\"supersedes\":\"\",\
+             \"reach\":{{\"level\":\"company\",\"ends\":\"replaced\"}}{reach}}}\n",
+            desk.task
+        )
+    };
+    let wanted = format!(",\"wanted\":{{\"features\":[\"{}/Talk\"]}}", desk.task);
+    let id: DifferenceId = "P-0002/d1".parse().expect("a difference");
+    let word = WordGiven {
+        order: id.order,
+        places: Vec::new(),
+        otherwise: vec![Difference {
+            id,
+            on: On::Sentence("Open them.".to_owned()),
+            instead: Instead {
+                proposed: "a list".to_owned(),
+                why: "they are many".to_owned(),
+            },
+            rows: Vec::new(),
+            not_built: false,
+            by: Some("P-0001=Lists will do; fits: the same".parse().expect("one")),
+        }],
+        again: Vec::new(),
+        dropped: Vec::new(),
+        rows: Vec::new(),
+        by: "dry-team-lead".to_owned(),
+        at: AT.parse().expect("a time"),
+    };
+    let unplaced = |log_text: String| {
+        fs::write(log.join("events.jsonl"), log_text).expect("the ledger");
+        let next = desk.next("manager", None, &mut NoCarry);
+        next.expect("the moves").unplaced
+    };
+    let mut wish = word.clone();
+    wish.places = vec![Placed {
+        sentence: "Open them.".to_owned(),
+        place: Place::NotBuilt(id),
+        left: vec!["Open them.".to_owned()],
+    }];
+    wish.otherwise[0].not_built = true;
+    let owing = format!("{wanted},\"owes_word\":true");
+    let of_wish = [
+        added("P-0001", "2026-11-01", "Lists will do.", ""),
+        added("P-0002", "2026-12-17", "Open them. Be kind.", &owing),
+        wish.line().line().expect("a line") + "\n",
+    ];
+    let [open] = &unplaced(of_wish.concat())[..] else {
+        panic!("one order")
+    };
+    assert_eq!(
+        (&open.sentences[..], &open.unconfirmed[..]),
+        (&[2][..], &[id][..])
+    );
+    assert!(
+        open.to_string()
+            .contains("; P-0002/d1 waits for a second person"),
+        "{open}"
+    );
+    let lines = [
+        added("P-0001", "2026-11-01", "Lists will do.", ""),
+        added("P-0002", "2026-12-17", "Open them.", &wanted),
+        word.line().line().expect("a line") + "\n",
+    ];
+    fs::write(log.join("events.jsonl"), lines.concat()).expect("the ledger");
+    let next = |key: &str| desk.next(key, None, &mut NoCarry).expect("the moves");
+    assert_eq!(next("manager").older, [id]);
+    assert!(
+        next("manager")
+            .to_string()
+            .contains("`co decision confirm P-0002/d1`")
+    );
+    for key in ["team-lead", "developer"] {
+        assert_eq!(next(key).older, [], "{key}");
+    }
+    let fits = Fits {
+        difference: id,
+        decision: "P-0001".parse().expect("a decision"),
+        doubt: None,
+        by: "dry-manager".to_owned(),
+        at: AT.parse().expect("a time"),
+    };
+    let said = fits.line().line().expect("a line") + "\n";
+    fs::write(log.join("events.jsonl"), lines.concat() + &said).expect("the ledger");
+    assert_eq!(next("manager").older, []);
+
+    // A manager gave it, and its order is of a task that nobody leads, or of none that reads.
+    let by_manager = lines.concat().replace("dry-team-lead", "manager");
+    let of = |task: &str| {
+        let own = format!("\"task\":\"{}\"", desk.task);
+        let talk = format!("{}/Talk", desk.task);
+        let log_text = by_manager
+            .replace(&own, &format!("\"task\":\"{task}\""))
+            .replace(&talk, &format!("{task}/Talk"));
+        fs::write(log.join("events.jsonl"), log_text).expect("the ledger");
+    };
+    desk.folder
+        .create_up_to("T-0008", "Alone", &session("local_manager"));
+    of("T-0008");
+    let alone = next("manager");
+    assert_eq!(
+        (alone.older.len(), alone.unseconded.as_slice()),
+        (0, &[id][..])
+    );
+    assert!(
+        alone.to_string().contains("`co decision word P-0002` asks"),
+        "{alone}"
+    );
+    assert_eq!(next("developer").unseconded, []);
+    of("T-0099");
+    let unread = next("manager");
+    assert_eq!((unread.older, unread.unseconded), (Vec::new(), Vec::new()));
 }
 
 /// Break: leave out a row with a request whose difference from an order nobody has put to the owner yet.
@@ -1282,6 +1412,7 @@ fn a_member_sees_the_row_that_rests_for_a_difference_nobody_asked_about() {
             },
             rows: vec![room.clone()],
             not_built: false,
+            by: None,
         }],
         again: Vec::new(),
         dropped: Vec::new(),
@@ -2080,6 +2211,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
         store: desk.folder.store(),
         staff: None,
         limits: &StaffLimits::default(),
+        build: desk.folder.build(),
         asks_word: false,
         told: None,
         movers: None,
@@ -4299,6 +4431,7 @@ fn developer_next_reads_no_plan_and_carries_the_hold() {
         store: desk.folder.store(),
         staff: Some(&staff),
         limits: &StaffLimits::default(),
+        build: desk.folder.build(),
         asks_word: false,
         told: None,
         movers: None,

@@ -200,6 +200,15 @@ pub struct Texts {
     pub text: String,
     /// The task with whose members the rest stays; `text` is then [`Texts::words`] alone.
     pub kept_by: Option<TaskId>,
+    /// Whether a mark stands in the question or in the owner's words in the place of a part.
+    pub is_cut: bool,
+}
+
+impl Texts {
+    /// Whether the reader has all of them.
+    pub fn is_whole(&self) -> bool {
+        self.kept_by.is_none() && self.question_kept_by.is_none() && !self.is_cut
+    }
 }
 
 impl fmt::Display for Texts {
@@ -231,12 +240,17 @@ impl Ledger {
             Ok(text) => (text, None),
             Err(task) => (words.clone(), Some(task)),
         };
+        let message = self.message_of(decision).map(|message| &message.kept);
+        let asked = decision.question.as_ref().map(|asked| &asked.kept);
+        let mut marked = message.into_iter().chain(asked).flatten();
+        let is_cut = marked.any(|kept| reader.kept_from([kept.task.as_str()]).is_some());
         Texts {
             question,
             question_kept_by,
             words,
             text,
             kept_by,
+            is_cut,
         }
     }
 

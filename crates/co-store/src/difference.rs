@@ -28,13 +28,6 @@ pub enum DifferenceState {
     Refused,
 }
 
-impl DifferenceState {
-    /// Whether a row may do what the difference says, `state` being how that stands; nobody told where there is none.
-    pub fn goes_ahead(state: Option<DifferenceState>) -> bool {
-        state == Some(DifferenceState::Agreed)
-    }
-}
-
 impl fmt::Display for DifferenceState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -44,6 +37,68 @@ impl fmt::Display for DifferenceState {
             DifferenceState::Refused => write!(
                 f,
                 "{OWNER} gave no plain yes to it: read the answer, then drop it or say what is done otherwise"
+            ),
+        }
+    }
+}
+
+/// How a difference stands on a row, or on a sentence: with the owner, or by an older decision of the owner's that is said to settle
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DifferenceStand {
+    /// As the owner's answer leaves it.
+    Asked(DifferenceState),
+    /// An older decision is said to settle it, and no second person has said whether it does.
+    Unconfirmed,
+    /// An older decision settles it, as a second person confirmed.
+    Settled,
+    /// The older decision does not settle it: a second person doubts that, or it does not hold or reach so far by now.
+    Lapsed,
+}
+
+impl DifferenceStand {
+    /// Whether a row may do what the difference says: every place that lets work go on asks this.
+    pub fn goes_ahead(self) -> bool {
+        matches!(
+            self,
+            DifferenceStand::Asked(DifferenceState::Agreed) | DifferenceStand::Settled
+        )
+    }
+
+    /// Whether the owner has the question, or has answered it.
+    pub fn is_put(self) -> bool {
+        matches!(
+            self,
+            DifferenceStand::Asked(
+                DifferenceState::Waits
+                    | DifferenceState::Agreed
+                    | DifferenceState::Refused
+            )
+        )
+    }
+
+    /// Whether somebody who was asked has to answer: the owner, or a second person.
+    pub fn is_asked(self) -> bool {
+        matches!(
+            self,
+            DifferenceStand::Asked(DifferenceState::Waits) | DifferenceStand::Unconfirmed
+        )
+    }
+}
+
+impl fmt::Display for DifferenceStand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DifferenceStand::Asked(state) => state.fmt(f),
+            DifferenceStand::Unconfirmed => f.write_str(
+                "an older decision is said to settle it, which a second person has not confirmed yet",
+            ),
+            DifferenceStand::Settled => {
+                f.write_str("an older decision settles it, as a second person confirmed")
+            }
+            DifferenceStand::Lapsed => write!(
+                f,
+                "the older decision does not settle it, and {OWNER} is not asked yet"
             ),
         }
     }

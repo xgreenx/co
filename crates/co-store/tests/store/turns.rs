@@ -868,6 +868,71 @@ fn the_manager_decides_over_a_changes_where_the_company_has_no_team_lead() {
     );
 }
 
+/// A team lead who was called to its seat approves behind `changes` that it had not heard of, and again once it had.
+/// Breaks: take its first approve for its word on them, and the reviewer is asked again while the author waits; or its
+/// second for none, and the author mends what the lead decided against; or read the lead's verdict at an older commit as one
+/// behind them.
+#[test]
+fn changes_that_the_lead_had_not_heard_of_stay_their_author_s() {
+    let on = On::pr(HEAD, DEVELOPER_AND_AUDITOR);
+    for (is_called, before) in [(true, None), (true, Some(OLD)), (false, None)] {
+        let mut case = Case::new();
+        if let Some(older) = before {
+            case.verdict("team-lead", Decision::Approve, On::pr(older, &[]));
+        }
+        for who in ["developer", "peer"] {
+            case.verdict(who, Decision::Approve, on);
+        }
+        let approve = |case: &mut Case| {
+            let verdict = Verdict {
+                taken: is_called.then_some(case.at),
+                ..on.ballot("team-lead", Decision::Approve)
+            };
+            case.by("team-lead", verdict);
+        };
+        case.verdict("security-auditor", Decision::Changes, on);
+        let overruled = (
+            reviewers(&[&["security-auditor"]]),
+            ids(&["security-auditor"]),
+        );
+        approve(&mut case);
+        let first = match is_called {
+            true => (Some(Mover::Author(Does::Answer)), ids(&["developer"])),
+            false => overruled.clone(),
+        };
+        assert_eq!(case.who(), first, "called: {is_called}, before: {before:?}");
+        assert!(case.turn(URL).decide.is_empty());
+        approve(&mut case);
+        assert_eq!(case.who(), overruled, "the lead approved again");
+    }
+}
+
+/// Break: go by the seat of the `changes` that the lead had not heard of, and the next ones of the same reviewer, given after
+/// its approve, are the author's again, while nobody asks the lead.
+#[test]
+fn changes_after_those_that_the_lead_had_not_heard_of_are_the_leads_to_decide() {
+    let on = On::pr(HEAD, DEVELOPER_AND_AUDITOR);
+    for approves_between in [false, true] {
+        let mut case = Case::new();
+        for who in ["developer", "peer"] {
+            case.verdict(who, Decision::Approve, on);
+        }
+        case.verdict("security-auditor", Decision::Changes, on);
+        let approve = Verdict {
+            taken: Some(case.at),
+            ..on.ballot("team-lead", Decision::Approve)
+        };
+        case.by("team-lead", approve);
+        if approves_between {
+            case.verdict("security-auditor", Decision::Approve, on);
+        }
+        case.verdict("security-auditor", Decision::Changes, on);
+        let turn = case.turn(URL);
+        assert_eq!(turn.notify, ids(&["team-lead"]), "{approves_between}");
+        assert_eq!(turn.decide, ["security-auditor"]);
+    }
+}
+
 /// Two members object after the team lead's approve at one head: the turn is the lead's, not theirs.
 #[test]
 fn a_changes_after_the_team_leads_approve_is_the_leads_to_decide_then_the_objectors() {

@@ -435,8 +435,8 @@ impl Case {
         let tasks = reading.tasks().expect("the tasks").tasks;
         let id: TaskId = self.task.parse().expect("an id");
         let questions = (*self.duty.room).of(&[id]).expect("its questions");
-        let word =
-            OrderWords::read(true, &**reading, reading.now()).expect("the decisions");
+        let word = OrderWords::read(true, self.folder.build(), &**reading, reading.now())
+            .expect("the decisions");
         let waits = Waits::of(&tasks, |id| reading.plan(id), &questions, &word);
         let waits = waits.expect("the plans");
         let rows = waits.rows(&self.task).iter();

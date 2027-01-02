@@ -678,9 +678,9 @@ impl PointServed {
             return Ok(Pointing::Outside);
         }
         let shelf = Shelf::of(&self.state, &pointed.repo);
-        let (note, limits) = (shelf.note(&pointed.head)?, shelf.read_by().limits);
+        let (note, conditions) = (shelf.note(&pointed.head)?, shelf.conditions()?);
         Ok(
-            match note.is_none_or(|note| note.is_due(Timestamp::now(), limits)) {
+            match note.is_none_or(|note| note.is_due(Timestamp::now(), conditions)) {
                 true => Pointing::Soon,
                 false => Pointing::Rests,
             },

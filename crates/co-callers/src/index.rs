@@ -75,6 +75,9 @@ pub struct Index {
     /// Whether another try may give some of what is missing.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub(crate) later: bool,
+    /// Whether that is for a loss of the machine that held it. The commit's [`Note`](crate::Note) keeps it.
+    #[serde(skip)]
+    pub(crate) is_lost: bool,
     /// The packages in the repository that are no members of its workspace, by their folders: none of their code was read.
     /// None where nothing was compiled.
     #[serde(default)]
@@ -255,6 +258,42 @@ pub(crate) struct Item {
     pub(crate) tested: bool,
     /// Who names it.
     pub(crate) callers: Vec<Call>,
+    /// The variants and fields of a type, from the first line down; none of another item, of a type without any, and where the
+    /// index does not tell, as an older version's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) parts: Option<Vec<TypePart>>,
+}
+
+/// A variant or a field of a type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypePart {
+    /// Its name below its type, that of an enum's field behind the variant.
+    pub name: String,
+    /// The line of its name.
+    pub line: u32,
+    /// What it is.
+    pub kind: PartKind,
+    /// The items whose code names it, each by its number and the line.
+    pub(crate) users: Vec<(u32, u32)>,
+}
+
+/// What a part of a type is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PartKind {
+    /// A variant of an enum.
+    Variant,
+    /// A field that has a name.
+    Field,
+}
+
+impl fmt::Display for PartKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            PartKind::Variant => "variant",
+            PartKind::Field => "field",
+        })
+    }
 }
 
 /// A place that names an item.
@@ -411,6 +450,8 @@ impl Index {
         for item in &mut self.items {
             item.name.cut();
             item.at.file.cut();
+            let parts = item.parts.iter_mut().flatten();
+            parts.for_each(|part| part.name.cut());
             if let Some((_, known)) = &mut item.entry {
                 known.cut();
             }
@@ -519,6 +560,17 @@ impl Index {
         self.later = true;
         self.absent.retain(|place| !place.is_taken());
         self
+    }
+
+    /// The same, where the machine was lost before all of it came.
+    pub fn after_loss(mut self) -> Index {
+        self.is_lost = true;
+        self
+    }
+
+    /// Whether a part of it was lost for a cause that is not the commit's.
+    pub fn is_lost(&self) -> bool {
+        self.is_lost
     }
 
     /// Whether another try may give some of what is missing from it.

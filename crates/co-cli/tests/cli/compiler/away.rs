@@ -14,6 +14,7 @@ use std::{
         Path,
         PathBuf,
     },
+    slice,
     sync::{
         Arc,
         Mutex,
@@ -37,8 +38,13 @@ use co_cli::cmd::daemon::compiler::{
     },
 };
 use co_core::{
+    Home,
     Repo,
     Sha,
+    company::{
+        PROGRAM_REPOSITORY,
+        Place as CompanyPlace,
+    },
 };
 use co_facts::flow::{
     Draft,
@@ -92,6 +98,7 @@ const REFUSED: &str = "[threads]\nrefuse = ['ghp_[A-Za-z0-9]{36,}']\n[notes]\nre
 /// it forgets is another the next time, where that lies beside it.
 const PROGRAM: &str = r#"at=$(dirname "$0")
 read -r order
+[ ! -e "$at/bare" ] || { echo 'lacks the program'; exit 3; }
 case $order in
   *'"asks":{"give"'*)
     [ -e "$at/read" ] || exit 3
@@ -105,11 +112,13 @@ case $order in
     head -c "$size" > /dev/null
     sleep 0.2
     echo "$order" >> "$at/orders"
+    [ ! -e "$at/gone" ] || exit 255
     [ ! -e "$at/lacking" ] || { echo 'refused: it is full'; exit 2; }
     touch "$at/read"
     echo begins ;;
   *'"asks":{"code"'*)
     echo "$order" > "$at/asked"
+    [ ! -e "$at/cut" ] || exit 255
     cat "$at/code" ;;
 esac
 "#;
@@ -319,6 +328,56 @@ fn a_commit_of_ours_is_read_once_and_on_the_other_machine() -> Outcome {
     Ok(())
 }
 
+/// Breaks: call a reading lost that the machine ended with a word of its own; or call one by any other name that it gave no end,
+/// that found no program there, or for which the settings name no machine.
+#[test]
+fn a_reading_without_an_end_is_lost() -> Outcome {
+    let world = World::new()?;
+    let mut compiler = world.compiler(false)?;
+    // It holds no commit of the program, so none is brought.
+    let holds_none = CompanyPlace {
+        repo: PROGRAM_REPOSITORY.parse()?,
+        checkout: "clone".to_owned(),
+        main: "main".to_owned(),
+    };
+    let source = compiler.source.source.clone();
+    compiler.source.source =
+        source.with_places(slice::from_ref(&holds_none), &Home::at(world.home.path()));
+    let by = World::settings(&compiler, "acme/station")?;
+    for (file, is_lost) in [
+        ("server/gone", true),
+        ("server/lacking", false),
+        ("server/bare", true),
+    ] {
+        fs::write(world.at(file), "")?;
+        let made = world.made(&compiler, (Place::Main, &by))?;
+        assert_eq!(matches!(made, Err(Unmade::Lost(_))), is_lost, "{made:?}");
+        fs::remove_file(world.at(file))?;
+    }
+    for lanes in ["[", ""] {
+        fs::write(world.at("build/lanes.toml"), lanes)?;
+        let made = world.made(&compiler, (Place::Main, &by))?;
+        assert!(matches!(made, Err(Unmade::Lost(_))), "{lanes}: {made:?}");
+    }
+    Ok(())
+}
+
+/// Breaks: miss a change of one of the files that say what a commit is read with; or tell one where none was.
+#[test]
+fn a_change_of_the_settings_is_known_by_their_sum() -> Outcome {
+    let world = World::new()?;
+    let compiler = world.compiler(false)?;
+    let mut sums = vec![compiler.settings_sum().ok_or("no sum")?];
+    for file in ["build/compiles.toml", "build/server.toml"] {
+        fs::write(world.at(file), "# one\n")?;
+        let sum = compiler.settings_sum().ok_or("no sum")?;
+        assert_eq!(compiler.settings_sum().as_ref(), Some(&sum));
+        assert!(!sums.contains(&sum), "{file}");
+        sums.push(sum);
+    }
+    Ok(())
+}
+
 /// Breaks: build here what the other machine does not read for now, or what it says of another commit or of other files; or try
 /// a commit again that gives no index; or leave out that this machine alone has a folder which its build may need.
 #[test]
@@ -424,9 +483,13 @@ fn the_code_of_functions_comes_from_the_other_machine() -> Outcome {
 
     fs::remove_file(world.at("server/code"))?;
     world.answers(&Answered::Index(world.with_code(&[&of_two, &absent])?))?;
+    fs::write(world.at("server/cut"), "")?;
+    let cut = world.made(&compiler, (Place::Main, &by))?;
+    assert!(cut.map_err(|why| why.to_string())?.is_lost());
+    fs::remove_file(world.at("server/cut"))?;
     let silent = world.made(&compiler, (Place::Main, &by))?;
     let silent = silent.map_err(|why| why.to_string())?;
-    assert!(silent.may_grow());
+    assert!(silent.may_grow() && !silent.is_lost());
     let told = String::from_utf8(silent.written()?)?;
     assert!(
         told.contains(&of_two) && told.contains("its file did not come: "),

@@ -2399,7 +2399,7 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
             source: "chat:1".parse()?,
             supersedes: None,
             owes_word: true,
-            reach: None,
+            reach: Some(Reach::of(Level::Company, Ends::Replaced)?),
             keeps: None,
             wanted: Some(Wanted::Features(vec![menu.clone()])),
             parts: BTreeMap::new(),
@@ -2421,6 +2421,7 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
             },
             rows: vec![format!("{task}/Menu").parse()?],
             not_built: false,
+            by: None,
         })
     };
     let word =
@@ -2430,10 +2431,15 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
                 places: otherwise
                     .iter()
                     .filter(|one| one.not_built)
-                    .map(|one| Placed {
-                        sentence: "Sing.".to_owned(),
-                        place: SentencePlace::NotBuilt(one.id),
-                        left: vec!["Sing.".to_owned()],
+                    .filter_map(|one| {
+                        let On::Sentence(sentence) = &one.on else {
+                            return None;
+                        };
+                        Some(Placed {
+                            sentence: sentence.clone(),
+                            place: SentencePlace::NotBuilt(one.id),
+                            left: vec![sentence.clone()],
+                        })
                     })
                     .collect(),
                 otherwise,
@@ -2453,6 +2459,30 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
             rows: Vec::new(),
             not_built: true,
             ..differs("P-0001/d4", "it gets no work")?
+        },
+        Difference {
+            by: Some("P-0002=a waiter may say it; fits: the same hall".parse()?),
+            ..differs("P-0001/d5", "a waiter says it twice")?
+        },
+        Difference {
+            rows: Vec::new(),
+            not_built: true,
+            by: Some("P-0002=a waiter may say it; fits: the same hall".parse()?),
+            ..differs("P-0001/d6", "P-0002 settles it")?
+        },
+        Difference {
+            by: Some("P-0002=a waiter may say it; fits: the same hall".parse()?),
+            ..differs("P-0001/d7", "a waiter sings it")?
+        },
+        Difference {
+            by: Some(
+                format!(
+                    "P-0002={}; fits: the same hall",
+                    "it may be sung ".repeat(30)
+                )
+                .parse()?,
+            ),
+            ..differs("P-0001/d8", "a choir sings it")?
         },
     ];
     let lines = [
@@ -2505,6 +2535,51 @@ fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Erro
     let word = Reply::Word { word: said.id };
     office.kitchen.act(LEAD, second, word)?;
     assert_eq!(stands("P-0001/d2"), DifferenceState::Refused);
+
+    for (id, says) in [
+        (
+            "P-0001/d5",
+            "hold here too (P-0001/d5), so: a waiter says it twice?",
+        ),
+        ("P-0001/d6", "settle this here too (P-0001/d6)?"),
+    ] {
+        asks(id)?;
+        let item = office.items().pop().ok_or("an item")?;
+        assert!(
+            item.what.starts_with("Does what you said on ") && item.what.ends_with(says),
+            "{}",
+            item.what
+        );
+        let details = item.details.as_ref().ok_or("its details")?;
+        assert!(
+            details
+                .why
+                .ends_with(" you had said: “a waiter may say it”"),
+            "{}",
+            details.why
+        );
+    }
+
+    let long = asks("P-0001/d8").expect_err("the older words are too long");
+    assert!(
+        long.contains("the words of P-0002 behind P-0001/d8 are too long"),
+        "{long}"
+    );
+
+    let newer = Decision {
+        supersedes: Some("P-0002".parse()?),
+        ..order("P-0003", "T-0008")?
+    };
+    let log = folder.join("events.jsonl");
+    let held = fs::read_to_string(&log)?;
+    fs::write(&log, held + &newer.log_line().line()? + "\n")?;
+    asks("P-0001/d7")?;
+    let item = office.items().pop().ok_or("an item")?;
+    assert_eq!(
+        item.what,
+        "May it be done otherwise than you said (P-0001/d7), so: a waiter sings it?",
+        "the older one is over"
+    );
 
     let third = asks("P-0001/d3")?;
     office.kitchen.act(LEAD, third, Reply::TakeBack)?;

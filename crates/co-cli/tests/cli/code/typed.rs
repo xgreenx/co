@@ -1,6 +1,7 @@
 //! What is typed as code is answered by the index, like a name.
 
 use super::{
+    Asks,
     Of,
     Outcome,
     STOP,
@@ -314,5 +315,165 @@ fn a_call_of_what_is_only_listed_is_told() -> Outcome {
         assert!(told.contains(call), "{first}: {told}");
         assert!(!told.contains("In files that the compiler read"), "{told}");
     }
+    Ok(())
+}
+
+/// A type behind those of `KINDS`, with a field that the compiler leaves out here.
+const LAMP: &str = "struct Lamp {
+    lines: u8,
+    #[cfg(windows)]
+    on: bool,
+}
+";
+
+/// A clone with an enum and a struct whose variants and fields the index tells.
+fn of_parts() -> Outcome<World> {
+    let world = World::with(&(KINDS.to_owned() + LAMP))?;
+    let with = |name, lines, callers, parts: &str| {
+        let item = Of(name, "src/main.rs", lines, true, false, callers).written();
+        item.replacen('{', &format!(r#"{{"parts":[{parts}],"#), 1)
+    };
+    let items = [
+        with(
+            "Kind",
+            [1, 1, 4],
+            &[(1, 7, "Type"), (2, 11, "Type")],
+            r#"{"name":"Push","line":2,"kind":"variant","users":[[1,7]]},
+               {"name":"Hook","line":3,"kind":"variant","users":[[2,11]]}"#,
+        ),
+        Of("pushes", "src/main.rs", [6, 6, 8], false, false, &[]).written(),
+        Of("hooks", "src/main.rs", [10, 10, 12], false, false, &[]).written(),
+        with(
+            "Lamp",
+            [14, 14, 18],
+            &[],
+            r#"{"name":"lines","line":15,"kind":"field","users":[[1,7],[1,8]]}"#,
+        ),
+    ];
+    world.keeps_with(&items, r#","files":["src/main.rs"]"#)?;
+    Ok(world)
+}
+
+/// Breaks: search for a variant or a field by its letters, or name those who use another one of the type.
+#[test]
+fn a_variant_and_a_field_are_told_with_those_who_name_them() -> Outcome {
+    let world = of_parts()?;
+    for typed in ["Kind::Push", "Push", "Kind::Push =>", "crate::Kind::Push"] {
+        let told = world.code(&[typed])?;
+        assert_eq!(told.code, Some(0), "{typed}: {told}");
+        let told = told.stdout;
+        for part in [
+            "\n## `Kind::Push`, variant\n",
+            "- `pushes` src/main.rs:7: Kind::Push\n",
+        ] {
+            assert!(told.contains(part), "{typed}: {part}: {told}");
+        }
+        for part in ["- `hooks`", LETTERS, "may be a variant"] {
+            assert!(!told.contains(part), "{typed}: {part}: {told}");
+        }
+    }
+    for typed in ["Lamp::lines", ".lines", "self.lines"] {
+        let told = world.code(&[typed])?.stdout;
+        for part in [
+            "\n## `Lamp::lines`, field\n",
+            "- `pushes` src/main.rs:7",
+            "- `pushes` src/main.rs:8",
+        ] {
+            assert!(told.contains(part), "{typed}: {part}: {told}");
+        }
+        assert!(!told.contains(LETTERS), "{typed}: {told}");
+    }
+    let made = world.code(&["Kind::Hook {"])?.stdout;
+    for part in ["\n## `Kind::Hook`, variant\n", "- `hooks` src/main.rs:11"] {
+        assert!(made.contains(part), "{part}: {made}");
+    }
+    Ok(())
+}
+
+/// Break: compare those who name a variant with those who use its type, or who name another one, and call the others gone.
+#[test]
+fn who_names_a_variant_is_a_list_of_its_own_in_a_conversation() -> Outcome {
+    let world = of_parts()?;
+    let asks = Asks(&world);
+    asks.goes_on("{}")?;
+    asks.reads(&["Kind"])?;
+    for (typed, by) in [("Kind::Push", "- `pushes` "), ("Kind::Hook", "- `hooks` ")] {
+        let told = asks.reads(&[typed])?;
+        assert!(
+            told.contains(&format!("### What names `{typed}`")),
+            "{told}"
+        );
+        assert!(told.contains(by), "{told}");
+        assert!(!told.contains("Gone since"), "{told}");
+    }
+    let again = asks.reads(&["Kind::Push"])?;
+    assert!(again.contains("still the same"), "{again}");
+    Ok(())
+}
+
+/// Break: keep silent on who names a field where many types have one of its name.
+#[test]
+fn who_names_a_field_of_many_types_is_told() -> Outcome {
+    let count = 61;
+    let types: String = (0..count)
+        .map(|nth| format!("struct T{nth} {{ id: u8 }}\n"))
+        .collect();
+    let world = World::with(&(types + "fn reads() {}\n"))?;
+    let line = count + 1;
+    let mut items: Vec<String> = (0..count)
+        .map(|nth| {
+            let at = nth + 1;
+            let item = Of(&format!("T{nth}"), "src/main.rs", [at; 3], true, false, &[]);
+            let part = format!(
+                r#"{{"parts":[{{"name":"id","line":{at},"kind":"field","users":[[{count},{line}]]}}],"#
+            );
+            item.written().replacen('{', &part, 1)
+        })
+        .collect();
+    items.push(Of("reads", "src/main.rs", [line; 3], false, false, &[]).written());
+    world.keeps_with(&items, r#","files":["src/main.rs"]"#)?;
+    let told = world.code(&[".id"])?.stdout;
+    assert!(
+        told.contains("\n61 variants and fields have the name `id`"),
+        "{told}"
+    );
+    let users = told.matches("- `reads` src/main.rs:62").count();
+    assert_eq!(users, 61, "{told}");
+    Ok(())
+}
+
+/// Break: take a bare word for a field in a history, in place of the folder or the text that it was before.
+#[test]
+fn a_history_takes_a_field_only_behind_its_type() -> Outcome {
+    let world = of_parts()?;
+    world.commits(("lines/one.md", "One.\n"), "A folder called as a field")?;
+    let folder = world.code(&["--history", "lines"])?.stdout;
+    assert!(
+        folder.contains("that changed the folder lines/"),
+        "{folder}"
+    );
+    let field = world.code(&["--history", "Lamp::lines"])?.stdout;
+    assert!(field.contains("that changed src/main.rs:"), "{field}");
+    Ok(())
+}
+
+/// Breaks: say of a name that the type does not have that it may be a variant; or deny one that came since the index was made, or
+/// tell one that went.
+#[test]
+fn a_part_that_a_type_lacks_is_denied_as_long_as_its_file_is_the_same() -> Outcome {
+    let world = of_parts()?;
+    let none = world.code(&["Kind::Pull"])?.stdout;
+    assert!(
+        none.contains("which is no variant and no field there"),
+        "{none}"
+    );
+    let left_out = world.code(&["Lamp::on"])?.stdout;
+    assert!(left_out.contains("which may be a variant"), "{left_out}");
+    let main = world.clone.join("src/main.rs");
+    std::fs::write(&main, KINDS.replace("    Push,", "    Pull,"))?;
+    let came = world.code(&["Kind::Pull"])?.stdout;
+    assert!(came.contains("which may be a variant"), "{came}");
+    let gone = world.code(&["Kind::Push"])?.stdout;
+    assert!(!gone.contains("`Kind::Push`, variant"), "{gone}");
     Ok(())
 }

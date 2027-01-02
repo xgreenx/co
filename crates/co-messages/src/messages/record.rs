@@ -4,7 +4,10 @@
 //! read alike.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     iter,
     ops::Not,
@@ -475,6 +478,15 @@ pub enum Settling {
     Merged(Option<Merge>),
     /// It closed unmerged.
     Closed,
+}
+
+/// What a merge does to the rows that its request is for, by the session of who has each.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RowsAtMerge {
+    /// Those whose row it leaves with each request merged: the word on that row tells them of it.
+    pub ended: BTreeSet<String>,
+    /// The row of those that have another request open for it, and go on with that.
+    pub open: BTreeMap<String, Subtask>,
 }
 
 /// An ask sent as a merge line (`co msg send --merge`): the pull request its author asks to have merged and the head

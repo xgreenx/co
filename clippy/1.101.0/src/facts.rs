@@ -23,15 +23,18 @@ use co_facts::{
     Condition,
     ENDING,
     Facts,
+    Field,
     How,
     Item,
     Kind,
     LoopCall,
+    PartUse,
     Paths,
     Use,
     Variant,
     flow::Flow,
 };
+use rustc_abi::FieldIdx;
 use rustc_attr_ir::{
     Attribute,
     AttributeKind,
@@ -56,6 +59,7 @@ use rustc_hir::{
     PatKind,
     Path,
     def::{
+        CtorKind,
         DefKind,
         Res,
     },
@@ -74,6 +78,8 @@ use rustc_middle::{
     traits::ImplSource,
     ty::{
         self,
+        AdtDef,
+        FieldDef,
         GenericArgs,
         Instance,
         InstanceKind,
@@ -82,6 +88,7 @@ use rustc_middle::{
         TyCtxt,
         TypeckResults,
         TypingEnv,
+        VariantDef,
         adjustment::{
             Adjust,
             DerefAdjustKind,
@@ -164,6 +171,17 @@ pub(crate) trait Reads<'tcx> {
     /// The variants of the enum `id`; none of another item.
     fn variants_of(self, id: LocalDefId) -> Vec<Variant>;
 
+    /// The fields of the type `id` that have a name; none of another item.
+    fn fields_of(self, id: LocalDefId) -> Vec<Field>;
+
+    /// The name of the field `field` of `of` below that type: an enum's stands behind its `variant`.
+    fn field_name(
+        self,
+        of: AdtDef<'tcx>,
+        variant: &VariantDef,
+        field: &FieldDef,
+    ) -> Option<String>;
+
     /// The traits of other packages that the type `id` derives.
     fn derived_by(self, id: LocalDefId) -> Vec<DefId>;
 
@@ -220,6 +238,35 @@ impl Used {
             called: self.called,
         }
     }
+}
+
+/// A variant or a field that stands in code.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Part {
+    /// The path of its type.
+    of: String,
+    /// Its name below that.
+    name: String,
+    line: u32,
+}
+
+impl Part {
+    /// It with the numbers of its names in `paths`.
+    fn numbered(self, paths: &mut Paths) -> PartUse {
+        PartUse {
+            of: paths.number(self.of),
+            name: paths.number(self.name),
+            line: self.line,
+        }
+    }
+}
+
+/// What a piece of code names beside its uses.
+pub(crate) struct Beside {
+    /// What it uses of the standard library, and the types of its values there.
+    standard: HashSet<DefId>,
+    /// The variants and fields.
+    parts: BTreeSet<Part>,
 }
 
 /// The uses of one item.
@@ -324,6 +371,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
         let mut uses: HashMap<LocalDefId, BTreeSet<Used>> = HashMap::new();
         let mut loops: HashMap<LocalDefId, Vec<Turn>> = HashMap::new();
         let mut standard: HashMap<LocalDefId, HashSet<DefId>> = HashMap::new();
+        let mut parts: HashMap<LocalDefId, BTreeSet<Part>> = HashMap::new();
         for owner in self.hir_body_owners() {
             let Some(item) = self
                 .item_of(owner)
@@ -334,7 +382,9 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             let mut body =
                 Body::of(self, owner, Runs::Once, uses.entry(item).or_default());
             body.visit_body(self.hir_body_owned_by(owner));
-            standard.entry(item).or_default().extend(body.end());
+            let beside = body.end();
+            standard.entry(item).or_default().extend(beside.standard);
+            parts.entry(item).or_default().extend(beside.parts);
             // A build without tests holds the same code, but for what tests alone run.
             if !self.sess.is_test_crate() {
                 let mut walk = Loops {
@@ -376,6 +426,8 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             let path = self.path_of(id.to_def_id());
             // A derive names its own type.
             uses.retain(|used| used.path != path);
+            let mut parts = parts.remove(&id).unwrap_or_default();
+            parts.retain(|part| part.of != path);
             items.push(Item {
                 file,
                 line,
@@ -385,6 +437,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
                 place: self.place_of(id),
                 kind,
                 variants: self.variants_of(id),
+                fields: self.fields_of(id),
                 derives: self
                     .derived_by(id)
                     .into_iter()
@@ -408,6 +461,10 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
                     .map(|turn| turn.told(&mut paths))
                     .collect(),
                 uses: uses.told(&mut paths),
+                parts: parts
+                    .into_iter()
+                    .map(|part| part.numbered(&mut paths))
+                    .collect(),
                 standard: self.digest_of(standard.remove(&id).unwrap_or_default()),
             });
         }
@@ -655,6 +712,42 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             }
         })
         .collect()
+    }
+
+    fn fields_of(self, id: LocalDefId) -> Vec<Field> {
+        if !matches!(
+            self.def_kind(id),
+            DefKind::Struct | DefKind::Enum | DefKind::Union
+        ) {
+            return Vec::new();
+        }
+        let of = self.adt_def(id);
+        let fields = of.variants().iter().flat_map(|variant| {
+            let fields = variant.fields.iter();
+            fields.filter_map(move |field| {
+                Some(Field {
+                    name: self.field_name(of, variant, field)?,
+                    line: self.lines(field.ident(self).span).1,
+                })
+            })
+        });
+        fields.collect()
+    }
+
+    fn field_name(
+        self,
+        of: AdtDef<'tcx>,
+        variant: &VariantDef,
+        field: &FieldDef,
+    ) -> Option<String> {
+        // One of a tuple has a number.
+        if variant.ctor_kind() == Some(CtorKind::Fn) {
+            return None;
+        }
+        Some(match of.is_enum() {
+            true => format!("{}::{}", variant.name, field.name),
+            false => field.name.to_string(),
+        })
     }
 
     fn derived_by(self, id: LocalDefId) -> Vec<DefId> {
@@ -928,8 +1021,7 @@ pub(crate) struct Body<'b, 'tcx> {
     /// Whether a run may have left before what is being read.
     left: bool,
     uses: &'b mut BTreeSet<Used>,
-    /// What it uses of the standard library, and the types of its values there.
-    standard: HashSet<DefId>,
+    beside: Beside,
 }
 
 impl<'b, 'tcx> Body<'b, 'tcx> {
@@ -950,7 +1042,10 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
             maybe: tcx.is_given(owner),
             left: false,
             uses,
-            standard: HashSet::new(),
+            beside: Beside {
+                standard: HashSet::new(),
+                parts: BTreeSet::new(),
+            },
         }
     }
 
@@ -996,8 +1091,8 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
         }
     }
 
-    /// Takes in the types of its values, and gives what it uses of the standard library.
-    pub(crate) fn end(self) -> HashSet<DefId> {
+    /// Takes in the types of its values, and gives what it names beside its uses.
+    pub(crate) fn end(self) -> Beside {
         self.uses
             .extend(self.held.into_iter().map(|(path, line)| Used {
                 path,
@@ -1006,7 +1101,57 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
                 sure: true,
                 called: false,
             }));
-        self.standard
+        self.beside
+    }
+
+    /// Takes in that the code at `span` names the variant or the field `name` of `of`.
+    fn part(&mut self, of: DefId, name: String, span: Span) {
+        if !self.tcx.is_standard(of) {
+            self.beside.parts.insert(Part {
+                of: self.tcx.path_of(of),
+                name,
+                line: self.tcx.lines(span).1,
+            });
+        }
+    }
+
+    /// Takes in a use of the variant `id`, which is one of its enum too.
+    fn variant(&mut self, id: DefId, span: Span) {
+        let of = self.tcx.parent(id);
+        self.add(of, span, How::Named);
+        self.part(of, self.tcx.item_name(id).to_string(), span);
+    }
+
+    /// Takes in the field `number` of `variant` of `of`.
+    fn field(
+        &mut self,
+        (of, variant): (AdtDef<'tcx>, &VariantDef),
+        number: FieldIdx,
+        span: Span,
+    ) {
+        let field = variant.fields.get(number);
+        let name = field.and_then(|field| self.tcx.field_name(of, variant, field));
+        if let Some(name) = name {
+            self.part(of.did(), name, span);
+        }
+    }
+
+    /// Takes in the `fields` that stand in the braces behind `path`, each by its id and place, where a value of `of` is made or
+    /// taken apart.
+    fn fields(
+        &mut self,
+        (of, path): (Ty<'tcx>, Res),
+        fields: impl IntoIterator<Item = (HirId, Span)>,
+    ) {
+        let Some(of) = of.ty_adt_def() else {
+            return;
+        };
+        let variant = of.variant_of_res(path);
+        for (id, span) in fields {
+            if let Some(number) = self.typeck.opt_field_index(id) {
+                self.field((of, variant), number, span);
+            }
+        }
     }
 
     fn add(&mut self, id: DefId, span: Span, how: How) {
@@ -1025,7 +1170,7 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
         let id = item;
         let is_standard = self.tcx.is_standard(id);
         if is_standard {
-            self.standard.insert(id);
+            self.beside.standard.insert(id);
         }
         let path = self.tcx.path_of(id);
         if !is_standard || TOLD.contains(&path.as_str()) {
@@ -1042,7 +1187,8 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
     fn hold(&mut self, of: Ty<'tcx>, span: Span) {
         let types = of.walk().filter_map(|part| part.as_type()?.ty_adt_def());
         let types = types.map(|of| of.did());
-        self.standard
+        self.beside
+            .standard
             .extend(types.filter(|of| self.tcx.is_standard(*of)));
         for of in self.tcx.named_in(of) {
             let line = self.tcx.lines(span).1;
@@ -1085,15 +1231,12 @@ impl<'b, 'tcx> Body<'b, 'tcx> {
             Res::Def(DefKind::Ctor(..), of) => {
                 // A constructor stands below its type, that of a variant below the variant.
                 let of = self.tcx.parent(of);
-                let of = match self.tcx.def_kind(of) {
-                    DefKind::Variant => self.tcx.parent(of),
-                    _ => of,
-                };
-                self.add(of, span, How::Named);
+                match self.tcx.def_kind(of) {
+                    DefKind::Variant => self.variant(of, span),
+                    _ => self.add(of, span, How::Named),
+                }
             }
-            Res::Def(DefKind::Variant, of) => {
-                self.add(self.tcx.parent(of), span, How::Named)
-            }
+            Res::Def(DefKind::Variant, of) => self.variant(of, span),
             Res::Def(DefKind::Struct | DefKind::Union, of) => {
                 self.add(of, span, How::Named)
             }
@@ -1220,11 +1363,20 @@ impl<'tcx> Visitor<'tcx> for Body<'_, 'tcx> {
                 expr.hir_id,
                 expr.span,
             ),
-            ExprKind::Struct(path, ..) => self.name(
-                self.typeck.qpath_res(path, expr.hir_id),
-                expr.hir_id,
-                expr.span,
-            ),
+            ExprKind::Struct(path, fields, _) => {
+                let res = self.typeck.qpath_res(path, expr.hir_id);
+                self.name(res, expr.hir_id, expr.span);
+                let fields = fields.iter().map(|one| (one.hir_id, one.ident.span));
+                self.fields((of, res), fields);
+            }
+            ExprKind::Field(on, name) => {
+                let on = self.typeck.expr_ty_adjusted(on).ty_adt_def();
+                if let Some(on) = on.filter(|on| !on.is_enum())
+                    && let Some(number) = self.typeck.opt_field_index(expr.hir_id)
+                {
+                    self.field((on, on.non_enum_variant()), number, name.span);
+                }
+            }
             _ => {
                 // A method, or an operator that a type defines.
                 if let Some(of) = self.typeck.type_dependent_def_id(expr.hir_id) {
@@ -1246,11 +1398,12 @@ impl<'tcx> Visitor<'tcx> for Body<'_, 'tcx> {
 
     fn visit_pat(&mut self, pat: &'tcx Pat<'tcx>) {
         if let PatKind::Struct(path, ..) | PatKind::TupleStruct(path, ..) = &pat.kind {
-            self.name(
-                self.typeck.qpath_res(path, pat.hir_id),
-                pat.hir_id,
-                pat.span,
-            );
+            let res = self.typeck.qpath_res(path, pat.hir_id);
+            self.name(res, pat.hir_id, pat.span);
+            if let PatKind::Struct(_, fields, _) = &pat.kind {
+                let fields = fields.iter().map(|one| (one.hir_id, one.ident.span));
+                self.fields((self.typeck.pat_ty(pat), res), fields);
+            }
         }
         intravisit::walk_pat(self, pat);
     }

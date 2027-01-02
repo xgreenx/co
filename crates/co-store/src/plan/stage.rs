@@ -244,11 +244,15 @@ impl Next {
             },
             Next::Come(wait @ Wait::State(_)) => whole(wait.to_string()),
             Next::Come(Wait::Word { lacks, .. }) => {
-                whole(match lacks.iter().all(WordLack::is_the_owners) {
-                    true => "waits for your answer on what it does otherwise than you said",
-                    false => "waits until its lead has said what it does otherwise than you said",
-                }
-                .to_owned())
+                let all = |is: fn(&WordLack) -> bool| lacks.iter().all(is);
+                let says = if all(WordLack::is_the_owners) {
+                    "waits for your answer on what it does otherwise than you said"
+                } else if all(WordLack::is_asked) {
+                    "waits until a second person has said whether older words of yours settle what it does otherwise"
+                } else {
+                    "waits until its lead has said what it does otherwise than you said"
+                };
+                whole(says.to_owned())
             }
             Next::Build(step) => whole(format!(
                 "is being written, step {} of {}",

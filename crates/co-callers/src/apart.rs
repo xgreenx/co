@@ -68,6 +68,7 @@ pub use shelf::{
     CodeShelves,
     LastRecord,
     Look,
+    Loss,
     NO_BASE,
     Recorded,
     ReviewedHeads,

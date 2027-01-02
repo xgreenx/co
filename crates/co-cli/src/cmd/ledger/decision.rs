@@ -7,6 +7,7 @@ mod confirm;
 mod flags;
 mod listed;
 mod none;
+mod second;
 mod show;
 mod sort;
 mod tie;
@@ -176,7 +177,8 @@ pub enum DecisionCommand {
     /// will be otherwise than the words. Without a flag it asks the owner again what did not reach them.
     Word(DecisionWord),
     /// The second person, the task's lead for a manager's word or a manager for the lead's: confirm that a decision
-    /// asks for nothing to be built, or that a line of the owner's words holds no decision.
+    /// asks for nothing to be built, that a line of the owner's words holds no decision, or that an older decision settles what an
+    /// order is done otherwise in; `--doubt` asks the owner.
     Confirm(DecisionConfirm),
     /// Manager: say why a line of the owner's words in a task's intake holds no decision: `question`, `confirms P-…` or
     /// `rule <where>`. The line leaves `co next` once a second person confirms it.

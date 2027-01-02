@@ -468,10 +468,10 @@ impl Wait {
         })
     }
 
-    /// Whether the owner's answer alone ends it, as far as the word on their orders goes.
-    pub fn is_the_owners(&self) -> bool {
+    /// Whether the answer of somebody who was asked ends it, as far as the word on the owner's orders goes.
+    pub fn is_asked(&self) -> bool {
         match self {
-            Wait::Word { lacks, .. } => lacks.iter().all(WordLack::is_the_owners),
+            Wait::Word { lacks, .. } => lacks.iter().all(WordLack::is_asked),
             Wait::State(_) | Wait::For(_) => false,
         }
     }

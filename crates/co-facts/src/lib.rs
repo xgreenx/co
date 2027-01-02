@@ -105,7 +105,7 @@ pub struct Facts {
     pub with_tests: bool,
     /// The folder below the build's `incremental` from which the compiler takes up its work on it; none where it keeps none.
     pub incremental: Option<String>,
-    /// The paths, each once: elsewhere stands the number of one.
+    /// The paths, and the names of variants and fields, each once: elsewhere stands the number of one.
     pub paths: Vec<String>,
     /// The files of its code, as the compiler was given them.
     pub files: Vec<String>,
@@ -370,6 +370,9 @@ pub struct Item {
     pub kind: Kind,
     /// The variants of an enum.
     pub variants: Vec<Variant>,
+    /// The fields of a struct, a union or an enum's variants, those without a name left out.
+    #[serde(default)]
+    pub fields: Vec<Field>,
     /// The traits of other packages that a type derives, each by its path's number.
     pub derives: Vec<u32>,
     /// Whether it is written as `pub`.
@@ -387,6 +390,9 @@ pub struct Item {
     pub implements: Option<u32>,
     /// Whom it uses, each once for each line.
     pub uses: Vec<Use>,
+    /// The variants and fields that its code names, each once for each line.
+    #[serde(default)]
+    pub parts: Vec<PartUse>,
     /// A digest of what its names from the standard library mean, by their paths: `uses` leaves them out.
     #[serde(default)]
     pub standard: u64,
@@ -421,6 +427,26 @@ pub struct Variant {
     pub first: u32,
     /// Its last line.
     pub last: u32,
+}
+
+/// A field of a type.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Field {
+    /// Its name below its type, that of an enum's behind the variant: `Push::lines`.
+    pub name: String,
+    /// The line of its name, from 1.
+    pub line: u32,
+}
+
+/// A variant or a field that an item names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct PartUse {
+    /// The number of its type's path.
+    pub of: u32,
+    /// The number of its name below its type, which stands among the paths.
+    pub name: u32,
+    /// The line, from 1.
+    pub line: u32,
 }
 
 /// What an item is.

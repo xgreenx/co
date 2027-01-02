@@ -96,9 +96,11 @@ use std::{
     },
 };
 
+mod mended;
 mod older;
 mod room;
 
+pub use mended::Loss;
 use older::Needed;
 pub use room::{
     CodeShelves,
@@ -469,9 +471,10 @@ impl Shelf {
         base: Option<&Sha>,
         now: Timestamp,
     ) -> Result<bool, ShelfError> {
-        Ok(self.note(commit)?.is_none_or(|note| {
-            note.is_due(now, self.read_by.limits) || note.is_untouched_since_another(base)
-        }))
+        let Some(note) = self.note(commit)? else {
+            return Ok(true);
+        };
+        Ok(note.is_due(now, self.conditions()?) || note.is_untouched_since_another(base))
     }
 
     /// Which of the commits of a change from `base` to `head` a build at `now` tells more of, the base first. One that a change
@@ -541,6 +544,16 @@ impl Shelf {
         base: Option<&Sha>,
         again: Option<Timestamp>,
     ) -> Result<(), ShelfError> {
+        self.keep_index(index, base, (again, None))
+    }
+
+    /// The same, where the last try was `lost`.
+    fn keep_index(
+        &self,
+        index: &Index,
+        base: Option<&Sha>,
+        (again, lost): (Option<Timestamp>, Option<Loss>),
+    ) -> Result<(), ShelfError> {
         let remarks = index.remarks.as_ref();
         let before = again.map(|_| self.read(index.commit())).transpose()?;
         let fuller = before.flatten().filter(|one| one.reads_beyond(index));
@@ -558,26 +571,26 @@ impl Shelf {
         }
         // Nobody lets a file go between its coming and the index that names it.
         let names = index.flow_names();
-        let (room, lost) = match self.room_for(&names) {
+        let (room, missing) = match self.room_for(&names) {
             Ok(room) => {
-                let lost = room.as_ref().map(|room| room.take_laid(index));
-                (room, lost.unwrap_or_default())
+                let missing = room.as_ref().map(|room| room.take_laid(index));
+                (room, missing.unwrap_or_default())
             }
             Err(error) => {
                 tracing::warn!(%error, "the code of a commit is not kept");
                 let why = format!("its file is not kept: {error}");
-                let lost = names.into_iter().map(|name| (name, why.clone()));
-                (None, lost.collect())
+                let missing = names.into_iter().map(|name| (name, why.clone()));
+                (None, missing.collect())
             }
         };
         // Who calls whom and what the lints find is worth keeping without the code.
-        let without = (!lost.is_empty()).then(|| {
+        let without = (!missing.is_empty()).then(|| {
             let mut index = index.clone();
-            index.lose(&lost);
+            index.lose(&missing);
             index
         });
         let index = without.as_ref().unwrap_or(index);
-        let written = self.write((index.commit(), base), reading, Some(index));
+        let written = self.write((index.commit(), base), (reading, lost), Some(index));
         drop(room);
         written
     }
@@ -687,7 +700,7 @@ impl Shelf {
         base: Option<&Sha>,
         why: NoIndex,
     ) -> Result<(), ShelfError> {
-        self.write((commit, base), Reading::None(why), None)
+        self.write((commit, base), (Reading::None(why), None), None)
     }
 
     /// Keeps that `head`, compared with `base`, touches no code, as its request goes into `into`, beside what else that was
@@ -709,6 +722,7 @@ impl Shelf {
             into: Some(into),
             also_into,
             tries: 0,
+            lost: None,
             limits: self.read_by.limits,
             flows: BTreeSet::new(),
             reading: Reading::None(NoIndex::Never(Why::Untouched)),
@@ -719,18 +733,20 @@ impl Shelf {
     fn write(
         &self,
         (commit, base): (&Sha, Option<&Sha>),
-        reading: Reading,
+        (reading, lost): (Reading, Option<Loss>),
         index: Option<&Index>,
     ) -> Result<(), ShelfError> {
-        let tries = match reading.waits() {
-            true => self.tries(commit)?.saturating_add(1),
-            false => 0,
+        let tries = match (lost, reading.waits()) {
+            (Some(loss), _) => loss.tries,
+            (None, true) => self.tries(commit)?.saturating_add(1),
+            (None, false) => 0,
         };
         let note = Note {
             base: base.cloned(),
             into: None,
             also_into: BTreeSet::new(),
             tries,
+            lost: lost.map(|loss| loss.lost),
             limits: self.read_by.limits,
             flows: index.map(Index::flow_names).unwrap_or_default(),
             reading,

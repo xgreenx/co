@@ -25,6 +25,10 @@ pub(crate) const WRITTEN: &str = r#"
                 {"by":0,"line":4,"how":"Trait"},
                 {"by":0,"line":4,"how":"Type"},
                 {"by":0,"line":4,"how":"Picked"}
+            ],
+            "parts":[
+                {"name":"Lit","line":4,"kind":"variant","users":[[0,4]]},
+                {"name":"Lit::watts","line":4,"kind":"field","users":[]}
             ]
         }
     ],

@@ -1,5 +1,6 @@
-//! `co decision confirm`: a second person confirms that a decision of the owner's asks for nothing to be built, or
-//! that a line of the owner's words holds no decision. The task's lead confirms what a manager said, a manager what the lead said; nobody confirms their own word.
+//! `co decision confirm`: a second person confirms that a decision of the owner's asks for nothing to be built, that a line of the
+//! owner's words holds no decision, or that an older decision settles a difference from an order. The task's lead confirms what a
+//! manager said, a manager what the lead said; nobody confirms their own word.
 
 use std::{
     fmt,
@@ -9,19 +10,31 @@ use std::{
 use clap::Args;
 use co_core::{
     DecisionId,
+    DifferenceId,
     MANAGER,
     Refusal,
+    company::OWNER,
+    daemon::Daemon,
 };
 use co_ledger::{
     Signature,
     decisions::{
+        DifferenceState,
+        DifferenceStates,
         Ledger,
+        OrderWords,
+        People,
+        Scales,
         Source,
     },
 };
 use co_store::{
     called::called,
     roster::Directory,
+    store::{
+        ReadStore,
+        Write,
+    },
     task::Tasks as _,
 };
 use thiserror::Error;
@@ -31,9 +44,12 @@ use crate::cmd::ledger::Pen;
 /// `co decision confirm`.
 #[derive(Debug, Args)]
 pub struct DecisionConfirm {
-    /// The decision, P-…, or the line of a task's intake, `.tasks/T-0001/intake.md:3`.
-    #[arg(value_name = "P-… or line")]
+    /// The decision, P-…, that asks for nothing to be built; a difference that an older decision is said to settle, P-…/d1; or the line of a task's intake, `.tasks/T-0001/intake.md:3`.
+    #[arg(value_name = "P-…, P-…/d1 or line")]
     pub what: ToConfirm,
+    /// Why the older decision may not fit a difference: the owner is asked.
+    #[arg(long, value_name = "WHY")]
+    pub doubt: Option<String>,
 }
 
 /// What waits for a second person.
@@ -41,13 +57,17 @@ pub struct DecisionConfirm {
 pub enum ToConfirm {
     /// A decision said to ask for nothing to be built.
     Decision(DecisionId),
+    /// A difference that an older decision is said to settle.
+    Difference(DifferenceId),
     /// A line of the owner's words said to hold no decision.
     Line(Source),
 }
 
 /// A text that is neither a decision nor a line of a file.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
-#[error("{0:?} is neither a decision, P-…, nor a line, `.tasks/T-0001/intake.md:3`")]
+#[error(
+    "{0:?} is neither a decision, P-…, nor a difference, P-…/d1, nor a line, `.tasks/T-0001/intake.md:3`"
+)]
 pub struct ToConfirmError(String);
 
 impl FromStr for ToConfirm {
@@ -56,6 +76,9 @@ impl FromStr for ToConfirm {
     fn from_str(text: &str) -> Result<ToConfirm, ToConfirmError> {
         if let Ok(id) = text.parse() {
             return Ok(ToConfirm::Decision(id));
+        }
+        if let Ok(id) = text.parse() {
+            return Ok(ToConfirm::Difference(id));
         }
         text.parse()
             .map(ToConfirm::Line)
@@ -67,6 +90,7 @@ impl fmt::Display for ToConfirm {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ToConfirm::Decision(id) => id.fmt(f),
+            ToConfirm::Difference(id) => id.fmt(f),
             ToConfirm::Line(source) => source.fmt(f),
         }
     }
@@ -123,27 +147,126 @@ impl Word<'_> {
 }
 
 impl DecisionConfirm {
+    /// The order whose differences go to the owner once it ran: that of a doubt.
+    pub fn asks_the_owner(&self) -> Option<DecisionId> {
+        self.doubt.as_ref()?;
+        match &self.what {
+            ToConfirm::Difference(id) => Some(id.order),
+            ToConfirm::Decision(_) | ToConfirm::Line(_) => None,
+        }
+    }
+
+    /// Records what the caller says of the difference `id`, where the owner's answers are `told`. Refused for whoever is no second
+    /// person for it, and where the owner has the question.
+    fn fits(
+        &self,
+        write: &mut Write<'_>,
+        ledger: &Ledger,
+        (id, told): (DifferenceId, Option<&DifferenceStates>),
+        office: &Pen<'_>,
+    ) -> Result<String, Refusal> {
+        let by = office.caller()?;
+        let signature = Signature {
+            by: &by,
+            at: office.now,
+        };
+        let doubt = self.doubt.as_deref();
+        let fits = ledger.fit(id, doubt, signature, &office.config.approvals)?;
+        let difference = ledger
+            .difference(id)
+            .ok_or_else(|| Refusal::new(format!("nobody gave a difference {id}")))?;
+        let state = told.map_or(DifferenceState::NotAsked, |told| told.of(id));
+        if state != DifferenceState::NotAsked {
+            return Err(Refusal::new(format!(
+                "{id} waits for no second person: {state}"
+            )));
+        }
+        let moment = office.moment();
+        let projects = OrderWords::<Ledger, ReadStore>::projects(office.build);
+        let scales = Scales {
+            ledger,
+            moment: &moment,
+            projects: &projects,
+        };
+        let plans = office.plans(ledger, id.order, write)?;
+        let rows = ledger.touched_works(difference, &plans);
+        let people = People::load(office.store, office.build)?;
+        let seconds = scales.seconds(difference, &rows, &people)?;
+        let directory = &people.directory;
+        let me = directory.member(office.session);
+        if !seconds.iter().any(|one| me == Some(one.as_str())) {
+            let names: Vec<&str> =
+                seconds.iter().map(|one| directory.label(one)).collect();
+            return Err(Refusal::new(match names.is_empty() {
+                true => format!(
+                    "nobody is left to confirm {id}: `co decision word {}` asks {OWNER}",
+                    id.order
+                ),
+                false => {
+                    format!("{id} waits for another: {} confirms it", names.join(" or "))
+                }
+            }));
+        }
+        // What changed since the word was given settles nothing, and a doubt needs no check.
+        if let (None, Some(before)) = (doubt, &difference.by) {
+            scales.check(difference, before, &rows)?;
+        }
+        write.add_rows(
+            &[fits.line()],
+            "whether an older decision settles a difference",
+        )?;
+        Ok(match &fits.doubt {
+            None => format!("{id}: confirmed: {} settles it\n", fits.decision),
+            Some(doubt) => format!("{id}: in doubt, so {OWNER} is asked: {doubt}\n"),
+        })
+    }
+
     /// Records under the store lock that the caller confirms it. Refused where it waits for no confirmation, or where
-    /// the caller is not the second person it waits for.
-    pub fn run(self, office: &Pen<'_>) -> Result<String, Refusal> {
+    /// the caller is not the second person it waits for. `daemon` tells which differences the owner is asked about.
+    pub fn run(
+        self,
+        office: &Pen<'_>,
+        daemon: Result<&dyn Daemon, Refusal>,
+    ) -> Result<String, Refusal> {
+        let told = match &self.what {
+            ToConfirm::Difference(id) => office.told(id.order, daemon)?,
+            ToConfirm::Decision(_) | ToConfirm::Line(_) => None,
+        };
         office.store.write(|write| {
             let ledger = Ledger::of(write)?;
             let what = &self.what;
-            let word = match what {
-                ToConfirm::Decision(id) => Word {
-                    by: ledger.said_nothing(*id)?,
-                    task: ledger
-                        .recorded(*id)
-                        .and_then(|decision| decision.task.as_deref()),
-                    claim: format!("{id} asks for nothing to be built"),
-                    otherwise: format!(
-                        "with `co decision confirm {id}`. Where it asks for something: `co decision work {id} \
-                         --features <file>`"
-                    ),
-                },
+            if self.doubt.is_some() && !matches!(what, ToConfirm::Difference(_)) {
+                return Err(Refusal::new(
+                    "a doubt is about a difference that an older decision is said to settle, P-…/d1",
+                ));
+            }
+            let at = office.now;
+            let (row, why, done, order) = match what {
+                ToConfirm::Difference(id) => {
+                    return self.fits(write, &ledger, (*id, told.as_ref()), office);
+                }
+                ToConfirm::Decision(id) => {
+                    let order = ledger.recorded(*id);
+                    let word = Word {
+                        by: ledger.said_nothing(*id)?,
+                        task: order.and_then(|decision| decision.task.as_deref()),
+                        claim: format!("{id} asks for nothing to be built"),
+                        otherwise: format!(
+                            "with `co decision confirm {id}`. Where it asks for something: `co decision work {id} \
+                             --features <file>`"
+                        ),
+                    };
+                    let by = &word.second(office)?;
+                    (
+                        ledger.confirm(*id, Signature { by, at })?,
+                        "a decision asks for nothing, confirmed",
+                        "it asks for nothing to be built",
+                        order,
+                    )
+                }
                 ToConfirm::Line(source) => {
                     let mark = ledger.waiting(source)?;
-                    Word {
+                    let word = Word {
                         by: Some(&mark.by),
                         task: source.task(),
                         claim: format!("{source} holds no decision"),
@@ -151,31 +274,17 @@ impl DecisionConfirm {
                             "with `co decision confirm {source}`. Where it decides something, tell {} what",
                             mark.by
                         ),
-                    }
+                    };
+                    let by = &word.second(office)?;
+                    (
+                        ledger.agree(source, Signature { by, at })?,
+                        "a line of the owner's words holds no decision, confirmed",
+                        "it holds no decision",
+                        None,
+                    )
                 }
             };
-            let by = word.second(office)?;
-            let signature = Signature {
-                by: &by,
-                at: office.now,
-            };
-            let (row, why, done) = match what {
-                ToConfirm::Decision(id) => (
-                    ledger.confirm(*id, signature)?,
-                    "a decision asks for nothing, confirmed",
-                    "it asks for nothing to be built",
-                ),
-                ToConfirm::Line(source) => (
-                    ledger.agree(source, signature)?,
-                    "a line of the owner's words holds no decision, confirmed",
-                    "it holds no decision",
-                ),
-            };
             write.add_rows(&[row], why)?;
-            let order = match what {
-                ToConfirm::Decision(id) => ledger.recorded(*id),
-                ToConfirm::Line(_) => None,
-            };
             let reader = office.reads()?;
             let places: String = order.map_or_else(String::new, |order| {
                 let typed = ledger.typed_for(order, &*write, &reader);
