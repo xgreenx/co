@@ -2,6 +2,7 @@
 
 pub(crate) use crate::facts::Spot;
 use crate::{
+    change::Touched,
     closures::Ran,
     facts::{
         Block,
@@ -880,6 +881,8 @@ pub struct Program<'f> {
     shared: OnceCell<BTreeSet<&'f str>>,
     /// What is not read beside what the facts themselves tell of.
     lacks: Vec<Unseen>,
+    /// What the change did that these facts are the head of.
+    pub(crate) touched: Option<&'f Touched>,
     /// The functions whose callers were asked for since this was last taken.
     climbed: RefCell<BTreeSet<&'f str>>,
 }
@@ -954,6 +957,7 @@ impl<'f> Program<'f> {
             own: OnceCell::new(),
             shared: OnceCell::new(),
             lacks: Vec::new(),
+            touched: None,
             climbed: RefCell::default(),
         };
         for (home, of) in facts.iter().enumerate() {
@@ -981,6 +985,22 @@ impl<'f> Program<'f> {
             }
         }
         program
+    }
+
+    /// The same as the head of a change that `touched` these lines.
+    pub fn changed_by(mut self, touched: &'f Touched) -> Self {
+        self.touched = Some(touched);
+        self
+    }
+
+    /// The first file of each crate.
+    pub(crate) fn roots(&self) -> impl Iterator<Item = &'f str> {
+        self.crates.iter().map(|home| home.facts.root())
+    }
+
+    /// The first file of the crate that a body stands in.
+    pub(crate) fn root_of(&self, body: usize) -> &'f str {
+        self.crates[self.bodies[body].home].facts.root()
     }
 
     /// The same, where whoever brings the facts knows that they lack this too. What is there for tests, measurements or

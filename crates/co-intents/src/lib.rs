@@ -36,6 +36,7 @@ mod above;
 mod answer;
 mod bound;
 mod cases;
+mod change;
 mod closures;
 mod deeds;
 pub mod facts;
@@ -60,6 +61,15 @@ pub use answer::{
     Told,
 };
 pub use bound::Bound;
+pub use change::{
+    Came,
+    Change,
+    Differs,
+    Replaced,
+    Stands,
+    Touched,
+    TouchedFile,
+};
 pub use facts::{
     CrateFacts,
     Unread,

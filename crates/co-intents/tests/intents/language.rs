@@ -69,6 +69,17 @@ fn what_a_place_does_not_have_is_not_asked() {
     );
 }
 
+/// Breaks: ask what a change touched of a place that is meant already, or where no change is asked about.
+#[test]
+fn what_changed_chooses_places_of_a_change() {
+    assert_eq!(
+        misread("check it\nfind call of a\nmust in b or changed"),
+        "line 3, column 14: `changed` stands behind `where` alone"
+    );
+    let said = refused("check it\nfind call of Store::write\nwhere changed");
+    assert!(said.contains("`co check --since <commit>`"), "{said}");
+}
+
 /// What is said of a check that names what the code has not.
 fn refused(text: &str) -> String {
     match run(text) {

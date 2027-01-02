@@ -716,7 +716,7 @@ fn the_words_hold_an_example_of_each_question() -> Outcome {
     let examples = WORDS.split("```text\n").skip(1);
     let examples: Vec<&str> =
         examples.filter_map(|one| one.split("```").next()).collect();
-    assert_eq!(examples.len(), 7);
+    assert_eq!(examples.len(), 8);
     for one in examples {
         assert_eq!(Check::read(one)?.len(), 1, "{one}");
     }
@@ -733,5 +733,70 @@ fn a_check_without_a_requirement_lists_places_with_their_line() -> Outcome {
     assert!(list.stdout.contains(said), "{list}");
     let none = world.check("check it\nfind  call of stop\nwhere in warm\n", &[])?;
     assert_eq!(none.code, Some(3), "{none}");
+    Ok(())
+}
+
+/// Breaks: tell a place that stands as before, or hide one that a change put in; compare with the named commit where the change
+/// left it earlier; or take a base without facts for an empty one.
+#[test]
+fn a_change_is_told_by_the_places_that_differ() -> Outcome {
+    let (world, facts) = World::station()?;
+    let more = STATION.replace("    stop();\n", "    stop(); stop();\n");
+    fs::write(world.clone.join("src/main.rs"), more)?;
+    let head = world.clone.commit_all("stop twice");
+    let twice = Out {
+        words: &[],
+        test: true,
+        stops: 2,
+        places: 0,
+    };
+    facts.keep(&head, true, Some(twice))?;
+    // Its branch went on since.
+    world
+        .clone
+        .git(&["checkout", "-q", "-b", "other", &world.head])?;
+    fs::write(world.clone.join("notes.txt"), "a note\n")?;
+    world.clone.commit_all("a note");
+    world.clone.git(&["checkout", "-q", &head])?;
+
+    let told = world.check(NO, &["--since", "other"])?;
+    assert_eq!(told.code, Some(1), "{told}");
+    let base = world.head.parse::<Sha>()?;
+    let begins = format!("what the change from {} to ", base.short_sha());
+    for said in [
+        begins.as_str(),
+        "  new         src/main.rs:4  station::start: no: ",
+        "    >     4 |     stop(); stop();\n",
+        "  gone        src/main.rs:4  station::start: was no\n",
+        "  2 new, 1 gone, 0 otherwise, 0 can't tell; 0 as before\n",
+    ] {
+        assert!(told.stdout.contains(said), "{said}: {told}");
+    }
+    let as_before = "check it is warmed\nfind  call of warm\nmust  in main\n";
+    let same = world.check(as_before, &["--since", "other", "--at", &head])?;
+    assert_eq!(same.code, Some(0), "{same}");
+    assert!(same.stdout.contains("; 1 as before\n"), "{same}");
+    let chosen = as_before.replace("must", "where changed\nmust");
+    let none = world.check(&chosen, &["--since", "other"])?;
+    assert_eq!(none.code, Some(3), "{none}");
+
+    let itself = world.check(NO, &["--since", "HEAD"])?;
+    assert_eq!(itself.code, Some(2), "{itself}");
+    assert!(itself.stderr.contains("no change lies between"), "{itself}");
+    Ok(())
+}
+
+/// Breaks: compare with a base that has no facts.
+#[test]
+fn a_change_from_a_commit_without_facts_is_not_told() -> Outcome {
+    let world = World::with(STATION)?;
+    let facts = Facts::of(&world)?;
+    fs::write(world.clone.join("notes.txt"), "a note\n")?;
+    let head = world.clone.commit_all("a note");
+    facts.keep(&head, false, None)?;
+    let told = world.check(YES, &["--since", &world.head])?;
+    assert_eq!((told.code, told.stdout.as_str()), (Some(2), ""), "{told}");
+    let said = format!("no facts of {}", world.head.parse::<Sha>()?.short_sha());
+    assert!(told.stderr.contains(&said), "{told}");
     Ok(())
 }

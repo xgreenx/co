@@ -24,14 +24,21 @@ use std::{
 
 use clap::Args;
 use co_callers::{
+    Change,
     CodeShelves,
     CommitCode,
+    Hunk,
+    RustItems,
     Shelf,
     Why as NoIndexWhy,
 };
 use co_core::{
+    Ancestry,
+    Done,
+    Fork,
     Refusal,
     Repo,
+    RunError,
     Sha,
     ShortSha as _,
     SteadyGit,
@@ -40,12 +47,15 @@ use co_core::{
 };
 use co_intents::{
     Answer,
+    Came,
     Check,
     CrateFacts,
-    Found,
     Outcome,
     Program,
+    Replaced,
     Shown,
+    Touched,
+    TouchedFile,
     Unseen,
     WORDS,
     Why,
@@ -90,6 +100,8 @@ use crate::{
 const MOST: u64 = 4 * 1024;
 /// How many lines stand before and behind a place at which a check does not hold.
 const AROUND: u32 = 2;
+/// The most bytes that the lines of a change take.
+const MOST_LINES: u64 = 64 * 1024 * 1024;
 /// How long the daemon has to write down how the checks ended.
 const TOLD: Duration = Duration::from_secs(2);
 
@@ -107,13 +119,18 @@ It reads checks on standard input, and `co check --words` prints their language 
 It answers by the nearest commit at or before the clone's last one whose facts a build left. Rust files that read otherwise in \
 the folder are named as not read.
 
-A check without `must` lists its places. It ends with 0 where all hold, or such a list has a place; with 1 where one does not hold; with 2 where a check does not run; and with 3 where none fails and \
+With `--since <commit>` a line `where changed` keeps to the functions that the change touched, and the code says how the \
+places end that differ. A check without `must` lists its places. It ends with 0 where all hold, or such a list has a place; with 1 where one does not hold; with 2 where a check does not run; and with 3 where none fails and \
 something is not known, nothing is meant, or code that serves was not read.")]
 pub struct CheckArgs {
     /// Ask about this commit, branch or tag of the clone, or of another repository as `<owner>/<name>@<commit or branch>`. One
     /// without facts is built first.
     #[arg(long, value_name = "commit")]
     at: Option<At>,
+    /// Show what the change since this commit did, named as for `--at`: the places that are new, gone or answer otherwise. It starts
+    /// where the two parted, and its head is the last commit of the folder unless `--at` names one.
+    #[arg(long, value_name = "commit")]
+    since: Option<At>,
     /// List also the places at which a check holds.
     #[arg(long)]
     yes: bool,
@@ -138,6 +155,24 @@ struct Subject {
     facts: CommitCode,
     /// The Rust files that read otherwise than there.
     differ: Vec<Differs>,
+    /// Where the change starts that is asked about.
+    start: Option<Start>,
+}
+
+/// Where a change starts, and what it did from there on.
+struct Start {
+    at: Sha,
+    facts: CommitCode,
+    touched: Touched,
+}
+
+/// A repository that borrows, as one that tells where its commits part.
+struct Lends<'l, 'a>(&'l LentRepo<'a>);
+
+impl Ancestry for Lends<'_, '_> {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
+        self.0.git(args)
+    }
 }
 
 /// A file that reads otherwise than where the facts were made.
@@ -281,7 +316,10 @@ impl CheckArgs {
         let company = &ctx.company;
         let folder = env::current_dir().map_err(CheckArgs::refused)?;
         let own = |here: &Here| here.own(ctx).ok();
-        let code = match &self.at {
+        let last = At::Here("HEAD".to_owned());
+        // A change lies between two commits, so the folder's own files have no part in it.
+        let at = self.at.as_ref().or(self.since.as_ref().map(|_| &last));
+        let code = match at {
             Some(at) => Indexed::asked(at, &folder, company, own)?,
             None => {
                 let here = Indexed::at(&folder, None, company, own)?;
@@ -296,7 +334,7 @@ impl CheckArgs {
         };
         let shelves = [Some(daemon.clone()), Some(daemon.pointed()), own(&here)];
         let shelves: Vec<Shelf> = shelves.into_iter().flatten().collect();
-        let found = match self.at {
+        let found = match at {
             Some(_) => {
                 match company.facts_at(&shelves, (code.repo(), &head), code.folder())? {
                     Ok(found) => found,
@@ -324,6 +362,25 @@ impl CheckArgs {
             }
         };
         let (read_at, facts) = found;
+        let start = match &self.since {
+            Some(since) => {
+                let since = Indexed::asked(since, &folder, company, own)?;
+                let at = Start::of(&since, &code)?;
+                match company.facts_at(&shelves, (code.repo(), &at), code.folder())? {
+                    Ok((start, before)) => Some(Start {
+                        touched: Touched::between(
+                            (&start, &before),
+                            (&read_at, &facts),
+                            code.folder(),
+                        )?,
+                        at,
+                        facts: before,
+                    }),
+                    Err(why) => return Ok(Err(why)),
+                }
+            }
+            None => None,
+        };
         let differ = match code.commit_read() {
             // Of a head that touches no code the facts are those of the commit that it starts from.
             Some(_) => Vec::new(),
@@ -335,6 +392,7 @@ impl CheckArgs {
             read_at,
             facts,
             differ,
+            start,
         }))
     }
 
@@ -433,6 +491,137 @@ impl Company<'_> {
     }
 }
 
+impl Start {
+    /// The commit where the change to `head` left that of `since`.
+    fn of(since: &Indexed, head: &Indexed) -> Result<Sha, Refusal> {
+        let (repo, since_repo) = (head.repo(), since.repo());
+        if repo != since_repo {
+            return Err(CheckArgs::refused(format!(
+                "`--since` names a commit of {since_repo}, and the check is about {repo}"
+            )));
+        }
+        let runner = SteadyGit::default();
+        let lent = LentRepo::empty(&runner, GIT).map_err(Refusal::of)?;
+        let (lent, _) = lent.borrows_of(head.folder()).map_err(Refusal::of)?;
+        let (since, head) = (since.head(), head.head());
+        let fork = Lends(&lent).fork(since.as_str(), head.as_str());
+        let (short, short_head) = (since.short_sha(), head.short_sha());
+        let at: Sha = match fork.map_err(Refusal::of)? {
+            Fork::At(at) => at.parse().map_err(Refusal::of)?,
+            Fork::Apart => {
+                return Err(CheckArgs::refused(format!(
+                    "{short} and {short_head} have no commit in common"
+                )));
+            }
+            Fork::NotHere => {
+                return Err(CheckArgs::refused(format!(
+                    "the repository that holds {short_head} has no commit {short}: fetch it first"
+                )));
+            }
+        };
+        match at == *head {
+            true => Err(CheckArgs::refused(format!(
+                "{short} holds {short_head} already: no change lies between them"
+            ))),
+            false => Ok(at),
+        }
+    }
+}
+
+/// What a change did, as the facts of both ends name it.
+trait Between: Sized {
+    fn between(
+        base: (&Sha, &CommitCode),
+        head: (&Sha, &CommitCode),
+        folder: &Path,
+    ) -> Result<Self, Refusal>;
+}
+
+impl Between for Touched {
+    /// From one commit of the repository at `folder` to another.
+    fn between(
+        (base, before): (&Sha, &CommitCode),
+        (head, now): (&Sha, &CommitCode),
+        folder: &Path,
+    ) -> Result<Touched, Refusal> {
+        let runner = SteadyGit::default();
+        let lent = LentRepo::empty(&runner, GIT).map_err(Refusal::of)?;
+        let (lent, _) = lent.borrows_of(folder).map_err(Refusal::of)?;
+        let lent = lent.at_most("the lines that the change touches", MOST_LINES);
+        let told = |words: &[&str]| -> Result<String, Refusal> {
+            let done = lent.git(words).map_err(Refusal::of)?;
+            let done = done.checked().map_err(Refusal::of)?;
+            Ok(String::from_utf8_lossy(&done.stdout).into_owned())
+        };
+        let rust: &[&str] = &[":(top,glob)**/*.rs"];
+        let diff = told(&[&Change::asked(base, head)[..], rust].concat())?;
+        let change = Change::read_all(&diff);
+        let stays = change.files.iter().filter(|(_, hunks)| !hunks.gone);
+        let stays: Vec<&str> = stays.map(|(file, _)| file.as_ref()).collect();
+        let asked: Vec<(&Sha, &str)> = stays.iter().map(|file| (head, *file)).collect();
+        let texts = lent.texts(&asked).map_err(Refusal::of)?;
+        let texts = texts.into_iter().map(Option::unwrap_or_default);
+        let texts: BTreeMap<&str, String> = stays.into_iter().zip(texts).collect();
+        let files = change.files.iter().map(|(file, hunks)| {
+            let text = texts.get(file.as_ref()).map_or("", String::as_str);
+            let touched = TouchedFile {
+                parts: hunks.parts.iter().map(Hunk::replaced).collect(),
+                items: RustItems::of(text).0,
+                came: match (hunks.is_new, hunks.gone) {
+                    (true, _) => Came::New,
+                    (_, true) => Came::Gone,
+                    _ => Came::Stayed,
+                },
+            };
+            (file.to_string(), touched)
+        });
+        let kept =
+            |commit: &Sha| told(&["ls-tree", "-r", "-z", "--name-only", commit.as_str()]);
+        let kept = [kept(base)?, kept(head)?];
+        let kept: BTreeSet<&str> = kept.iter().flat_map(|all| all.split('\0')).collect();
+        let named = before.crates.iter().chain(&now.crates);
+        let named = named.flat_map(CrateFacts::files);
+        Ok(Touched {
+            files: files.collect(),
+            unkept: named
+                .filter(|file| !kept.contains(file))
+                .map(str::to_owned)
+                .collect(),
+        })
+    }
+}
+
+trait Replaces {
+    /// The lines that it replaces.
+    fn replaced(&self) -> Replaced;
+}
+
+impl Replaces for Hunk<'_> {
+    fn replaced(&self) -> Replaced {
+        Replaced {
+            old: self.old.clone(),
+            new: self.new.clone(),
+        }
+    }
+}
+
+trait Misses {
+    /// The crates whose code is not there.
+    fn unseen(&self) -> impl Iterator<Item = Unseen>;
+}
+
+impl Misses for CommitCode {
+    fn unseen(&self) -> impl Iterator<Item = Unseen> {
+        self.missing.iter().map(|one| Unseen {
+            file: one.root.in_line(),
+            lines: None,
+            name: None,
+            why: Why::NoFacts(one.why.in_line()),
+            words: BTreeSet::new(),
+        })
+    }
+}
+
 impl Differs {
     /// The Rust files of the clone at `folder` that read otherwise than at `commit`, those that git does not track among them.
     fn since(commit: &Sha, folder: &Path) -> Result<Vec<Differs>, Refusal> {
@@ -510,14 +699,7 @@ impl Subject {
                 words: words.map(str::to_owned).collect(),
             }
         });
-        let missing = self.facts.missing.iter().map(|one| Unseen {
-            file: one.root.in_line(),
-            lines: None,
-            name: None,
-            why: Why::NoFacts(one.why.in_line()),
-            words: BTreeSet::new(),
-        });
-        Ok(differ.chain(missing).collect())
+        Ok(differ.chain(self.facts.unseen()).collect())
     }
 
     /// Which code it is, and where it was read.
@@ -527,6 +709,10 @@ impl Subject {
             self.head.short_sha(),
             self.read_at.short_sha(),
         );
+        if let Some(start) = &self.start {
+            let since = start.at.short_sha();
+            return format!("{repo}, what the change from {since} to {head} did\n\n");
+        }
         match self.code.commit_read() {
             Some(_) if self.head == self.read_at => format!("{repo} at {head}\n\n"),
             Some(_) => format!(
@@ -549,8 +735,8 @@ impl Subject {
         let mut wanted: BTreeMap<(&str, u32), u32> = BTreeMap::new();
         for answer in answers.iter().flatten() {
             let around = if answer.lists { 0 } else { AROUND };
-            for place in answer.places.iter().filter(|one| answer.shows_code(one)) {
-                let most = wanted.entry((&place.file, place.line)).or_default();
+            for place in answer.shown_places() {
+                let most = wanted.entry(place).or_default();
                 *most = around.max(*most);
             }
         }
@@ -603,11 +789,22 @@ impl Subject {
         args: &CheckArgs,
         printed: Printed,
     ) -> Result<Told, Refusal> {
-        let program = Program::new(&self.facts.crates).lacking(self.lacks()?);
+        let mut program = Program::new(&self.facts.crates).lacking(self.lacks()?);
+        let base = self
+            .start
+            .as_ref()
+            .map(|start| Program::new(&start.facts.crates).lacking(start.facts.unseen()));
+        if let Some(start) = &self.start {
+            program = program.changed_by(&start.touched);
+        }
         let (mut answers, mut ran) = (Vec::new(), Vec::new());
         for check in checks {
             let since = Instant::now();
-            let answer = check.run(&program).map_err(|refused| refused.to_string());
+            let answer = match &base {
+                Some(base) => check.run_since(base, &program),
+                None => check.run(&program),
+            };
+            let answer = answer.map_err(|refused| refused.to_string());
             let ended = match &answer {
                 Ok(answer) => {
                     let (yes, no, open) = answer.counted();
@@ -647,8 +844,8 @@ impl Subject {
         most: usize,
     ) -> Result<Result<String, Refusal>, Refusal> {
         let shown = self.shown(answers)?;
-        let code = |place: &Found| shown.get(&(place.file.clone(), place.line)).cloned();
-        let written = |with_lists: bool, code: &dyn Fn(&Found) -> Option<String>| {
+        let code = |file: &str, line| shown.get(&(file.to_owned(), line)).cloned();
+        let written = |with_lists: bool, code: &dyn Fn(&str, u32) -> Option<String>| {
             let listed = Shown {
                 yes: with_lists && args.yes,
                 open: with_lists && args.open,
@@ -704,7 +901,7 @@ impl Subject {
                 "Left out: the code of each place, since {most} bytes are shown. `co code <file>:<line>` prints that of one."
             )
             .ok();
-            text = written(false, &|_| None) + &left_out;
+            text = written(false, &|_, _| None) + &left_out;
         }
         Ok(match text.len() {
             size if size > most => Err(CheckArgs::refused(format!(

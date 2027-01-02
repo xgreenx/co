@@ -43,6 +43,9 @@ pub enum Wrong {
     /// The check has two lines `find`.
     #[error("the check has a line `find` already")]
     Again,
+    /// What a change touched is asked of a place that is meant alone.
+    #[error("`changed` stands behind `where` alone")]
+    Chooses,
     /// Only a call gives a case.
     #[error("only a call gives a case: `after call of F gave Ok`")]
     Caseless,
@@ -140,7 +143,7 @@ pub(crate) struct Condition {
     pub(crate) how: Asked,
     pub(crate) ask: Ask,
     /// Its first word.
-    at: Name,
+    pub(crate) at: Name,
 }
 
 /// What is asked of the ways to a place.
@@ -163,6 +166,8 @@ pub(crate) enum Ask {
     /// It stands in a file whose path begins so.
     Below(Name),
     InLoop,
+    /// The change touched its line or its function.
+    Changed,
     /// What is given there as this argument or field is made of that.
     Given(Name, From),
     /// The function ends there with a failure.
@@ -180,6 +185,13 @@ pub(crate) enum From {
     Step(Step),
     Constant(Name),
     Fixed,
+}
+
+impl Line {
+    /// Whether it asks what a change touched.
+    pub(crate) fn asks_changed(&self) -> bool {
+        self.any.iter().any(|one| matches!(one.ask, Ask::Changed))
+    }
 }
 
 impl Check {
@@ -259,6 +271,10 @@ impl Draft {
                 return Err(one.at.wrong(wrong));
             }
         }
+        let mut asked = self.must.iter().flat_map(|line| &line.any);
+        if let Some(one) = asked.find(|one| matches!(one.ask, Ask::Changed)) {
+            return Err(one.at.wrong(Wrong::Chooses));
+        }
         Ok(Check {
             only: self.only,
             must: self.must,
@@ -296,6 +312,7 @@ impl Ask {
             | Self::In(_)
             | Self::Below(_)
             | Self::InLoop
+            | Self::Changed
             | Self::NamesCases(Some(_))
             | Self::ReadsFields(_) => return None,
         };
@@ -327,7 +344,7 @@ impl Name {
 }
 
 /// Words that say the same as one of the language.
-const OTHERS: [(&str, &str); 12] = [
+const OTHERS: [(&str, &str); 13] = [
     ("argument", "arg"),
     ("before", "then"),
     ("behind", "after"),
@@ -339,6 +356,7 @@ const OTHERS: [(&str, &str); 12] = [
     ("function", "fn"),
     ("inside", "in"),
     ("once", "after"),
+    ("touched", "changed"),
     ("within", "in"),
 ];
 
@@ -503,7 +521,7 @@ impl<'t> Words<'t> {
 
     fn condition(&mut self) -> Result<Condition, Misread> {
         let expected = "`not`, `maybe`, `after`, `then`, `in`, `arg`, `an error`, `result`, \
-                        `names every case` or `reads every field of`";
+                        `names every case`, `reads every field of` or `changed`";
         let (at, _) = self.peek().ok_or_else(|| self.nothing(expected))?;
         let how = match () {
             () if self.takes("not") => Asked::No,
@@ -576,10 +594,11 @@ impl<'t> Words<'t> {
                 self.all("every field of", "`every field of`")?;
                 Ask::ReadsFields(self.named()?)
             }
+            "changed" => Ask::Changed,
             _ => {
                 let words = [
                     "not", "maybe", "after", "then", "in", "arg", "an", "result",
-                    "names", "reads",
+                    "names", "reads", "changed",
                 ];
                 return Err(first.unexpected(expected, &words));
             }

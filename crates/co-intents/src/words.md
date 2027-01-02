@@ -42,6 +42,13 @@ check where the code deletes a file
 find  call of fs::remove_file
 where not in a loop
 ```
+What a change did, by `co check --since <commit>`:
+```text
+check no new failure is lost in the functions that the change touched
+find  call of fs::write
+where changed
+must  not result lost
+```
 
 What it can't tell: the order of steps inside async code, whether two calls are about the same thing, whether a value or a text is right, and anything of TypeScript or Solidity.
 
@@ -63,6 +70,7 @@ refused. A step is `call of F`, `make of T`, `set of T.f` or `read of T.f`, the 
 | `after call of F gave Ok` | … came through that case of its answer: `Ok`, `Err`, `None`, `true`, `Ok(true)`, a variant |
 | `then <step>` | … from the place onwards does it; one that fails early counts too |
 | `in F`, `in crates/x/` | … comes through the function; the place lies in that folder |
+| `changed` | behind `where` alone: the change touched the place's line or the function that holds it, by lines that it took out too |
 | `in a loop` | … runs in a loop; of a way out: it leaves one |
 | `arg A from <source>` | … makes the argument or the field `A`, by its name or its number from 1, of that in all its parts: a step, `const C` or `a fixed value`. A named constant counts by its name and by its value, and so does the same value written out, where the constant is of ours and one number or text |
 | `an error` | the way out is a failure |

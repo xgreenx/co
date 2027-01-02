@@ -26,6 +26,11 @@ pub use by_name::{
     NearTests,
     OnLines,
 };
+pub use change::{
+    Change,
+    Hunk,
+    Hunks,
+};
 pub use descent::{
     NoDescent,
     Starts,

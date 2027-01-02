@@ -13,7 +13,6 @@ use super::{
 };
 use co_intents::{
     Bound,
-    Found,
     Outcome,
     Shown,
     Truth,
@@ -173,7 +172,7 @@ fn a_check_without_a_requirement_lists_its_places() {
     let answer = run("check it\nfind call of Store::write\nwhere in from_path")
         .expect("an answer");
     assert_eq!(answer.outcome(), Outcome::Yes);
-    let line = |place: &Found| Some(format!("    line {}\n", place.line));
+    let line = |_: &str, line| Some(format!("    line {line}\n"));
     let text = answer.told_with(Shown::default(), &line).to_string();
     for said in [
         "  place       cases.rs:44  writes::from_path\n    line 44\n",
