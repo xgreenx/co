@@ -346,7 +346,11 @@ impl Case {
             joins: Some("Page".to_owned()),
             ..TakeSaid::default()
         };
-        let joins = Taken { said, ..*took };
+        let joins = Taken {
+            repos: vec![REPO.parse()?],
+            said,
+            ..*took
+        };
         self.folder.append(&self.task, &dev, joins.into(), None)?;
         self.folder.append(&self.task, &dev, linked(URL), None)?;
         let of = PrRow {
