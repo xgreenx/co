@@ -60,6 +60,7 @@ fn every_caller_gives_a_function_what_another_one_answers() {
             ("one_of_two_elements", Open),
             ("each_element", Holds),
             ("from_a_file", Open),
+            ("with_an_ending", Holds),
             ("from_str", Open),
             ("from_wrapped", Open),
             ("from_held", Not),

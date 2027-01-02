@@ -289,44 +289,51 @@ impl<'f> Code<'f> {
         // Beside each stands whether all on the way to it may hold a borrow.
         let mut todo = vec![(local, true)];
         while let Some((local, holds)) = todo.pop() {
-            for (block, at) in self.given_at(local) {
-                let block = &self.blocks()[*block];
-                let of = match (block.writes.get(*at), &block.end) {
-                    (Some(write), _) => {
-                        match (&write.makes, write.of.as_slice()) {
-                            (Makes::Borrow, [Value::Place(of)])
-                                if holds && self.changes(&write.to) =>
-                            {
-                                held.lent.insert(of.clone());
-                            }
-                            (Makes::Closure(path), _) => {
-                                held.runs.insert(path);
-                            }
-                            _ => {}
-                        }
-                        &write.of
-                    }
-                    (None, End::Call(call)) => &call.args,
-                    _ => continue,
+            let given = self.given_at(local).iter();
+            for value in given.flat_map(|at| self.holding(&mut held, *at, holds)) {
+                let Value::Place(place) = value else {
+                    continue;
                 };
-                for value in of {
-                    match value {
-                        Value::Function(path) => {
-                            held.runs.insert(path);
-                        }
-                        Value::Place(place) => {
-                            let holds = holds && self.locals()[place.local].holds;
-                            let next = (place.local, holds);
-                            if !seen.contains(&(place.local, true)) && seen.insert(next) {
-                                todo.push(next);
-                            }
-                        }
-                        _ => {}
-                    }
+                let next = (place.local, holds && self.locals()[place.local].holds);
+                if !seen.contains(&(place.local, true)) && seen.insert(next) {
+                    todo.push(next);
                 }
             }
         }
         held
+    }
+
+    /// Takes into `held` what is lent and may run where a local is given something, and answers what it is given.
+    fn holding(
+        &self,
+        held: &mut Held<'f>,
+        (block, at): (usize, usize),
+        holds: bool,
+    ) -> &[Value<&'f str>] {
+        let block = &self.blocks()[block];
+        let of = match (block.writes.get(at), &block.end) {
+            (Some(write), _) => {
+                match (&write.makes, write.of.as_slice()) {
+                    (Makes::Borrow, [Value::Place(of)])
+                        if holds && self.changes(&write.to) =>
+                    {
+                        held.lent.insert(of.clone());
+                    }
+                    (Makes::Closure(path), _) => {
+                        held.runs.insert(path);
+                    }
+                    _ => {}
+                }
+                &write.of
+            }
+            (None, End::Call(call)) => &call.args,
+            _ => return &[],
+        };
+        held.runs.extend(of.iter().filter_map(|value| match value {
+            Value::Function(path) => Some(*path),
+            _ => None,
+        }));
+        of
     }
 
     /// Where something may be changed through a borrow that leads to several places or came out of a call, and what.
