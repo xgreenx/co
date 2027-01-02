@@ -320,24 +320,29 @@ impl Resume {
         let role = Resume::role(store, session)
             .inspect_err(|error| tracing::warn!(%error, "co_staff::wake::Resume: the member's role did not read"))
             .ok()?;
-        let size = self.compaction(role.as_deref())?;
-        let reviews = self.reviews(store, session).unwrap_or_else(|error| {
-            tracing::warn!(%error, "co_staff::wake::Resume: whether the conversation holds a review did not read");
-            false
-        });
-        Some(if reviews { size.of_review() } else { size }.by_claude())
+        self.size(store, session, role.as_deref())
+            .inspect_err(|error| tracing::warn!(%error, "co_staff::wake::Resume: no size to compact at was read"))
+            .ok()?
+            .map(|size| size.by_claude())
     }
 
-    /// Whether the conversation that the chat of `session` runs, as `store`'s staff has it, was begun for a review.
-    fn reviews(&self, store: &ReadStore, session: &str) -> Result<bool, WakeError> {
+    /// When the conversation that the chat of `session` runs, as `store`'s staff has it, is compacted.
+    fn size(
+        &self,
+        store: &ReadStore,
+        session: &str,
+        role: Option<&str>,
+    ) -> Result<Option<Compaction>, WakeError> {
         let unread = |why: &dyn std::fmt::Display| WakeError::Failed(why.to_string());
         let roster = store.roster().map_err(|error| unread(&error))?;
-        let Some(running) = roster.running.get(session) else {
-            return Ok(false);
+        let size = match roster.running.get(session) {
+            Some(running) => {
+                let runs = (session, running.conversation.as_str());
+                Exchanges::compaction(&self.build, &roster, role, runs)
+            }
+            None => self.build.compaction(role),
         };
-        let runs = (session, running.conversation.as_str());
-        Exchanges::is_of_review(&self.build, &roster, runs)
-            .map_err(|error| unread(&error))
+        size.map_err(|error| unread(&error))
     }
 
     /// The role of the member whose session is `session`: the staff's, else a manager's where an open task names it one.

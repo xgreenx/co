@@ -67,6 +67,7 @@ use co_core::{
 };
 use co_fixtures::{
     github::FakeGitHub,
+    logs::Warnings,
     movers::FoundLast,
     store::git,
     tasks::{
@@ -109,6 +110,8 @@ use co_review::{
         FreshRoute,
         Over,
         ReviewsRoute,
+        Shortened,
+        ShortenedRoute,
         ShortensRoute,
     },
     next_piece::{
@@ -565,7 +568,7 @@ fn a_conversation_past_its_roles_size_is_shortened() -> Outcome {
 }
 
 /// A member goes from its row to a review and back, in a conversation as long each time. Breaks: shorten the one of the review,
-/// which has room for the whole change; keep the one of the row, or the only one of a chat that nobody exchanges; or sum up one
+/// which has room for the whole change, or log that it is too long still; keep the one of the row, or the only one of a chat that nobody exchanges; or sum up one
 /// whose row has ended, which nobody goes on with.
 #[test]
 fn the_size_goes_by_what_the_conversation_is_for() -> Outcome {
@@ -588,10 +591,23 @@ fn the_size_goes_by_what_the_conversation_is_for() -> Outcome {
             given: Vec::new(),
         }))
     };
+    let too_long = || -> Outcome<bool> {
+        let done = Shortened {
+            conversation: RUNS.to_owned(),
+            before: Some(700_000),
+            after: Some(300_001),
+            refused: None,
+        };
+        let (told, logged) = Warnings::during(|| case.asks::<ShortenedRoute>(&done));
+        told?;
+        Ok(logged.contains("still too long"))
+    };
     let review = Action::review("developer", pull(URL).into());
     assert!(shortens()?, "it works on a row");
+    assert!(too_long()?);
     knows(slice::from_ref(&review))?;
     assert!(!shortens()?, "it reviews");
+    assert!(!too_long()?);
     assert!(reviews()?);
     knows(&[work("Page")?])?;
     assert!(shortens()?, "it is back at the row");

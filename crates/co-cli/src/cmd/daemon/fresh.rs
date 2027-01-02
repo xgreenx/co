@@ -182,10 +182,8 @@ impl Freshness {
             return Ok(false);
         };
         let set = self.looks.settings();
-        let size = set.build.compaction(Some(&member.role))?;
         let runs = (session.as_str(), conversation);
-        let reviews = Exchanges::is_of_review(&set.build, &roster, runs)?;
-        let size = size.map(|size| if reviews { size.of_review() } else { size });
+        let size = Exchanges::compaction(&set.build, &roster, Some(&member.role), runs)?;
         let Some(size) = size else {
             return Ok(false);
         };
@@ -251,7 +249,9 @@ impl Freshness {
             after,
             refused,
         } = done;
-        let size = self.looks.settings().build.compaction(Some(&member.role))?;
+        let set = self.looks.settings();
+        let runs = (session.as_str(), conversation.as_str());
+        let size = Exchanges::compaction(&set.build, &roster, Some(&member.role), runs)?;
         let at = size.map(|size| size.at);
         let member = &member.name;
         if let Some(why) = refused {

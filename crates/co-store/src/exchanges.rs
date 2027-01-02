@@ -12,6 +12,7 @@ use std::{
 
 use co_core::{
     Build,
+    Compaction,
     ConfigError,
     ForWhom,
     MANAGER,
@@ -142,6 +143,22 @@ impl Exchanges {
         };
         let exchanges = Exchanges::of(build)?;
         Ok(exchanges.is_some_and(|exchanges| exchanges.keeps(member, roster)))
+    }
+
+    /// When `conversation`, which the chat of `session` runs, is compacted: by the `role` of its member, or by the review that it
+    /// was begun for. None where the settings of `build` leave it to Claude Code.
+    pub fn compaction(
+        build: &Build,
+        roster: &Roster,
+        role: Option<&str>,
+        (session, conversation): (&str, &str),
+    ) -> Result<Option<Compaction>, ConfigError> {
+        let Some(size) = build.compaction(role)? else {
+            return Ok(None);
+        };
+        let runs = (session, conversation);
+        let reviews = Exchanges::is_of_review(build, roster, runs)?;
+        Ok(Some(if reviews { size.of_review() } else { size }))
     }
 
     /// The same as [`Exchanges::chats`], by this rule.
