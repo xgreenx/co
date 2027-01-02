@@ -963,9 +963,33 @@ fn an_answer_that_lies_in_something_is_followed() {
         ("behind_another", Open, Open),
         ("kept_by_then", Open, Open),
         ("by_a_drop", Not, Not),
+        ("by_a_drop_that_looks", Open, Open),
     ] {
         answer_of_commit(function, lost, on);
     }
+}
+
+/// Behind another value in its place nothing is told of the answer, and behind a borrow that may change it that is not known.
+#[test]
+fn an_answer_may_give_way_to_another() {
+    for (function, lost, on) in [
+        ("replaced_and_looked_at", Not, Not),
+        ("replaced_and_handed_on", Not, Not),
+        ("replaced_and_told", Open, Open),
+        ("changed_by_ours", Open, Open),
+        ("changed_here", Open, Open),
+        ("changed_by_a_swap", Open, Open),
+        ("changed_by_ours_and_asked", Open, Open),
+        ("changed_here_and_asked", Not, Not),
+        ("looked_at_and_changed", Holds, Not),
+        ("lent_to_be_changed", Holds, Holds),
+    ] {
+        answer_of_commit(function, lost, on);
+    }
+    assert_eq!(
+        says("find call of Db::found_one\nmust result handed on"),
+        told([("found_and_taken", Open)])
+    );
 }
 
 /// What becomes of the answer of `Db::commit` in this function.

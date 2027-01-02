@@ -7,6 +7,8 @@ use std::{
 
 use co_core::TestPath as _;
 
+use co_core::Sha;
+
 use super::{
     Head,
     OfFile,
@@ -20,6 +22,8 @@ pub struct Patches<'d> {
     pub plain: &'d str,
     /// With each changed function whole.
     pub whole: &'d str,
+    /// The commit where the change begins; none where it is not known.
+    pub from: Option<&'d Sha>,
 }
 
 /// Where both are one text, nothing of it can be cut.
@@ -28,6 +32,7 @@ impl<'d> From<&'d str> for Patches<'d> {
         Patches {
             plain: whole,
             whole,
+            from: None,
         }
     }
 }
@@ -59,16 +64,16 @@ struct InPieces<'d> {
 }
 
 /// A chunk of a patch with its text.
-struct Placed<'d> {
-    chunk: Chunk,
-    head: &'d str,
+pub(crate) struct Placed<'d> {
+    pub(crate) chunk: Chunk,
+    pub(crate) head: &'d str,
     /// Its lines, each with its end and with what git says of it on the next one.
-    lines: Vec<&'d str>,
+    pub(crate) lines: Vec<&'d str>,
 }
 
 impl<'d> Placed<'d> {
     /// Those of `patch`, and what stands behind the last one.
-    fn all(patch: &'d str) -> (Vec<Placed<'d>>, &'d str) {
+    pub(crate) fn all(patch: &'d str) -> (Vec<Placed<'d>>, &'d str) {
         let (chunks, behind) = Chunk::placed(patch);
         let placed = chunks.into_iter().map(|(chunk, place)| {
             let text = patch.get(place).unwrap_or_default();
@@ -92,7 +97,7 @@ impl<'d> Placed<'d> {
     }
 
     /// The first line of the function that it stands in, as git writes it behind its numbers; none outside of all.
-    fn function(&self) -> Option<&'d str> {
+    pub(crate) fn function(&self) -> Option<&'d str> {
         let (_, said) = self.head.strip_prefix("@@ ")?.split_once("@@ ")?;
         Some(said.trim_end()).filter(|said| !said.is_empty())
     }
@@ -159,7 +164,7 @@ impl<'d> Placed<'d> {
     }
 
     /// Its `lines`, as a chunk of its own.
-    fn part(&self, lines: Range<usize>, function: &str) -> String {
+    pub(crate) fn part(&self, lines: Range<usize>, function: &str) -> String {
         let count = |lines: &[(char, String)], but: char| {
             lines.iter().filter(|(sign, _)| *sign != but).count()
         };

@@ -1548,3 +1548,75 @@ pub fn all_by_one_that_takes_it(s: &Db) {
 pub fn lost_by_one_that_says(s: &Db) {
     says_of(s.commit());
 }
+pub fn replaced_and_looked_at(s: &Db) -> bool {
+    let mut done = s.commit();
+    done = other();
+    done.is_ok()
+}
+pub fn replaced_and_handed_on(s: &Db) -> Result<bool, String> {
+    let mut done = s.commit();
+    done = other();
+    done?;
+    Ok(true)
+}
+pub fn replaced_and_told(s: &Db) -> bool {
+    let mut done = s.commit();
+    let bad = done.is_err();
+    done = other();
+    bad && done.is_err()
+}
+pub fn changed_by_ours(s: &Db) -> Result<bool, String> {
+    let mut done = s.commit();
+    redo(&mut done);
+    done
+}
+pub fn changed_here(s: &Db) -> Result<bool, String> {
+    let mut done = s.commit();
+    let lent = &mut done;
+    *lent = other();
+    done
+}
+pub fn changed_by_a_swap(s: &Db) -> Result<bool, String> {
+    let mut done = s.commit();
+    let _ = std::mem::replace(&mut done, other());
+    done
+}
+pub fn looked_at_and_changed(s: &Db) -> bool {
+    let mut done = s.commit();
+    if done.is_err() {
+        asked(1);
+    }
+    redo(&mut done);
+    true
+}
+pub fn lent_to_be_changed(s: &Db) -> Result<bool, String> {
+    let mut done = s.commit();
+    if let Ok(one) = done.as_mut() {
+        *one = false;
+    }
+    done
+}
+pub fn found_and_taken(s: &Db) -> Option<String> {
+    let mut found = s.found_one();
+    found.take();
+    found
+}
+pub fn by_a_drop_that_looks(s: &Db) {
+    drop(Watched { one: s.commit() });
+}
+impl Db {
+    pub fn found_one(&self) -> Option<String> {
+        None
+    }
+}
+pub fn changed_by_ours_and_asked(s: &Db) -> bool {
+    let mut done = s.commit();
+    redo(&mut done);
+    done.is_ok()
+}
+pub fn changed_here_and_asked(s: &Db) -> bool {
+    let mut done = s.commit();
+    let lent = &mut done;
+    *lent = Ok(true);
+    lent.is_ok()
+}

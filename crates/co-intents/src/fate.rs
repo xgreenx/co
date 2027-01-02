@@ -5,18 +5,15 @@
 //! one. What no rule is about is not known.
 
 mod lies;
+mod reach;
 mod seen;
 mod uses;
 
 use crate::{
     bound::Left,
-    facts::{
-        End,
-        Kind,
-    },
+    facts::Kind,
     names::short,
     program::{
-        Code,
         Program,
         Spot,
     },
@@ -27,20 +24,13 @@ use lies::{
     Given,
     Held,
     In,
-    Lies,
     To,
 };
+use reach::From;
 use seen::Seen;
-use std::{
-    collections::{
-        BTreeMap,
-        BTreeSet,
-    },
-    ops::Bound::{
-        Excluded,
-        Included,
-        Unbounded,
-    },
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
 };
 use uses::Goes;
 
@@ -103,6 +93,7 @@ impl<'f> Program<'f> {
             within: Vec::new(),
             holds: As::Answer,
             put: Some(spot),
+            may_change: false,
             given: None,
         };
         let mut all = Ways::default();
@@ -191,12 +182,13 @@ impl<'w, 'f> Walk<'w, 'f> {
         }
         for (_, goes) in around.goes {
             match goes {
-                Goes::On(next, spot) => self.todo.push(Held {
+                Goes::On(next) => self.todo.push(Held {
                     body: held.body,
                     local: next.local,
                     within: next.within,
                     holds: next.holds,
-                    put: Some(spot),
+                    put: next.put,
+                    may_change: next.may_change,
                     given: held.given.clone(),
                 }),
                 Goes::Into(given, spot) => {
@@ -274,6 +266,7 @@ impl<'w, 'f> Walk<'w, 'f> {
                 within,
                 holds,
                 put: Some(spot),
+                may_change: false,
                 given: from,
             }),
             To::Stays => self.ends.push(Ends::Looked(format!("kept at {at}"))),
@@ -286,51 +279,9 @@ impl<'w, 'f> Walk<'w, 'f> {
     /// Whether a way from where it is put comes to the end of the function, or to where another value is put in its place,
     /// past all these `looks`. While it is `polled` it is asked for again until it is there.
     fn passes_by(&self, held: &Held<'f>, looks: &BTreeSet<Spot>, polled: bool) -> bool {
-        let code = &self.program.bodies[held.body];
-        let from = match held.put {
-            None => vec![0],
-            Some(put) => {
-                let mut behind = looks.range((Excluded(put), Unbounded));
-                if behind.next().is_some_and(|look| look.block == put.block) {
-                    return false;
-                }
-                if code.ends_in(put.block) {
-                    return true;
-                }
-                code.next(put.block)
-            }
-        };
-        let stops = looks.iter().map(|look| look.block).collect();
-        let reached = code.reached(&from, &stops);
-        let puts = match polled {
-            true => BTreeSet::new(),
-            false => {
-                let puts = self.put_again(held.body, &held.lies());
-                puts.iter().map(|put| put.block).collect()
-            }
-        };
-        let mut passed =
-            (0..reached.len()).filter(|one| reached[*one] && !stops.contains(one));
-        passed.any(|block| puts.contains(&block) || code.ends_in(block))
-    }
-
-    /// Where something else is put in its place.
-    fn put_again(&self, body: usize, lies: &Lies<'f>) -> BTreeSet<Spot> {
-        let puts = self.program.bodies[body].given_at(lies.local).iter();
-        let puts = puts.map(|(block, at)| Spot {
-            body,
-            block: *block,
-            at: *at,
-        });
-        let puts = puts.filter(|spot| {
-            let to = match self.program.write(*spot) {
-                Some(write) => Some(&write.to),
-                None => self.program.call(*spot).map(|call| &call.result),
-            };
-            let steps = to.and_then(|to| self.program.within(&to.steps));
-            steps.is_some_and(|steps| lies.within.starts_with(&steps))
-        });
-        puts.collect()
+        let puts = self.puts_of(held, polled);
+        self.reach(held.body, From::of(held.put), looks, &puts)
+            .passes
     }
 
     /// Whether a way comes from where it is put to the look at `spot` and ends behind that, and comes to none of `others` on
@@ -342,31 +293,16 @@ impl<'w, 'f> Walk<'w, 'f> {
         others: &BTreeSet<Spot>,
         polled: bool,
     ) -> bool {
-        let start = Spot { at: 0, ..spot };
-        let clear = |from| {
-            let mut between = others.range((from, Excluded(spot)));
-            between.next().is_none()
-        };
-        let comes = match held.put {
-            Some(put) if put.block == spot.block && put < spot => clear(Excluded(put)),
-            put => {
-                let code = &self.program.bodies[held.body];
-                let from = put.map_or_else(|| vec![0], |put| code.next(put.block));
-                let stops = others.iter().map(|one| one.block).collect();
-                code.reached(&from, &stops)[spot.block] && clear(Included(start))
-            }
-        };
-        let behind = Held {
-            put: Some(spot),
-            ..held.clone()
-        };
-        comes && self.passes_by(&behind, others, polled)
+        let puts = self.puts_of(held, polled);
+        let from = From::of(held.put);
+        self.reach(held.body, from, others, &puts).has(spot)
+            && self.reach(held.body, From::Use(spot), others, &puts).passes
     }
-}
 
-impl Code<'_> {
-    /// Whether a block ends with the function.
-    fn ends_in(&self, block: usize) -> bool {
-        matches!(self.blocks()[block].end, End::Return)
+    fn puts_of(&self, held: &Held<'f>, polled: bool) -> BTreeSet<Spot> {
+        match polled {
+            true => BTreeSet::new(),
+            false => self.puts(held.body, &held.lies()),
+        }
     }
 }

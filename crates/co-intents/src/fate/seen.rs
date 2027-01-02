@@ -10,20 +10,27 @@ use super::{
         In,
         Lies,
     },
+    reach::From,
     uses::{
         Goes,
         Use,
     },
 };
 use crate::{
-    facts::End,
+    facts::{
+        End,
+        Step,
+    },
     names::{
         is_language,
         short,
     },
     program::Spot,
 };
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    mem,
+};
 
 /// What is done with an answer from where it is put until it goes on.
 #[derive(Default)]
@@ -38,8 +45,10 @@ pub(crate) struct Around<'f> {
     pub(crate) sure: BTreeSet<Spot>,
     /// Where something is done with it, as far as that is known.
     pub(crate) stops: BTreeSet<Spot>,
-    /// What the function hands back of what was lent to it.
-    outs: BTreeSet<(As, Vec<In<'f>>)>,
+    /// What the function hands back of what was lent to it, and where.
+    outs: Vec<(Spot, As, Vec<In<'f>>)>,
+    /// Where something else may be put in its place through a borrow.
+    changes: BTreeSet<Spot>,
     /// Whether it is a future that is asked until the answer is there.
     pub(crate) polled: bool,
     /// The functions that are lent it and were not looked at yet.
@@ -60,6 +69,8 @@ pub(crate) struct Seen<'f> {
     perhaps: Option<String>,
     /// Whether some way does nothing with it.
     misses: bool,
+    /// Whether it may put something else in its place.
+    changes: bool,
     /// What it hands back of it.
     outs: BTreeSet<(As, Vec<In<'f>>)>,
 }
@@ -72,6 +83,7 @@ impl Default for Seen<'_> {
             looks: None,
             perhaps: None,
             misses: false,
+            changes: false,
             outs: BTreeSet::new(),
         }
     }
@@ -131,7 +143,10 @@ impl<'f> Walk<'_, 'f> {
         seen.perhaps = seen.perhaps.take().or_else(|| first(around.perhaps));
         seen.misses |= misses;
         seen.always &= !passes;
-        seen.outs.extend(around.outs);
+        seen.changes |= !around.changes.is_empty();
+        let outs = around.outs.into_iter();
+        seen.outs
+            .extend(outs.map(|(_, holds, within)| (holds, within)));
         is_new || *seen != before
     }
 
@@ -143,13 +158,22 @@ impl<'f> Walk<'_, 'f> {
         };
         let code = &self.program.bodies[held.body];
         self.bound.take(1 + code.blocks().len() / 64);
+        let puts = self.puts(held.body, &held.lies());
         let mut seen = BTreeSet::new();
         let mut todo = vec![held.lies()];
         while let Some(lies) = todo.pop() {
             if !seen.insert(lies.clone()) {
                 continue;
             }
-            for (spot, why) in self.ended_with(held.body, &lies) {
+            let replaced = self.puts(held.body, &lies);
+            let from = From::of(lies.put);
+            let here = self.reach(held.body, from, &BTreeSet::new(), &replaced);
+            if lies.may_change {
+                let changed = replaced.iter().filter(|put| self.is_through(**put));
+                around.changes.extend(changed.filter(|put| here.has(**put)));
+            }
+            let ends = self.ended_with(held.body, &lies);
+            for (spot, why) in ends.filter(|(spot, _)| here.has(*spot)) {
                 todo.extend(around.take(&lies, spot, lies.open(why)));
             }
             for used in code.uses(lies.local) {
@@ -158,6 +182,9 @@ impl<'f> Walk<'_, 'f> {
                     block: used.block,
                     at: used.at,
                 };
+                if !here.has(spot) {
+                    continue;
+                }
                 let uses = match self.use_of(&lies, spot, used) {
                     Use::Runs(given) => self.ran(given, &lies, spot, &mut around),
                     one => vec![one],
@@ -167,7 +194,87 @@ impl<'f> Walk<'_, 'f> {
                 }
             }
         }
+        self.outlived(held, &puts, &seen, &mut around);
+        self.changed(held, &puts, &mut around);
         around
+    }
+
+    /// Whether what is put at this place goes through a borrow.
+    fn is_through(&self, put: Spot) -> bool {
+        let to = match self.program.write(put) {
+            Some(write) => Some(&write.to),
+            None => self.program.call(put).map(|call| &call.result),
+        };
+        to.is_some_and(|to| to.steps.contains(&Step::Behind))
+    }
+
+    /// Takes in where something else takes its place while what was said of it, or a copy, is used later.
+    fn outlived(
+        &self,
+        held: &Held<'f>,
+        puts: &BTreeSet<Spot>,
+        all: &BTreeSet<Lies<'f>>,
+        around: &mut Around<'f>,
+    ) {
+        let code = &self.program.bodies[held.body];
+        let own = held.lies();
+        for put in puts {
+            let is_kept = all.iter().filter(|lies| **lies != own).any(|lies| {
+                let replaced = self.puts(held.body, lies);
+                let none = BTreeSet::new();
+                let from = From::of(lies.put);
+                let before = self.reach(held.body, from, &none, &replaced);
+                let behind = self.reach(held.body, From::Use(*put), &none, &replaced);
+                before.has(*put)
+                    && code.uses(lies.local).iter().any(|used| {
+                        behind.has(Spot {
+                            body: held.body,
+                            block: used.block,
+                            at: used.at,
+                        })
+                    })
+            });
+            if is_kept {
+                let at = self.program.told(*put);
+                let why = format!(
+                    "another takes its place at {at}, and what was said of it is asked behind that"
+                );
+                around.perhaps.push((*put, why));
+                around.stops.insert(*put);
+            }
+        }
+    }
+
+    /// Takes in that behind a change through a borrow something else may lie in its place.
+    fn changed(&self, held: &Held<'f>, puts: &BTreeSet<Spot>, around: &mut Around<'f>) {
+        for change in mem::take(&mut around.changes) {
+            let none = BTreeSet::new();
+            let behind = self.reach(held.body, From::Use(change), &none, puts);
+            let at = self.program.told(change);
+            let why = || format!("it may be changed through a borrow, {at}");
+            for (spot, goes) in &mut around.goes {
+                if behind.has(*spot) {
+                    *goes = Goes::Open(why());
+                }
+            }
+            let is_behind = |spot: &Spot| *spot != change && behind.has(*spot);
+            let looks = mem::take(&mut around.looks);
+            let (open, looks): (Vec<_>, Vec<_>) =
+                looks.into_iter().partition(|(spot, _)| is_behind(spot));
+            around.looks = looks;
+            around
+                .perhaps
+                .extend(open.iter().map(|(spot, _)| (*spot, why())));
+            around.sure.retain(|spot| !is_behind(spot));
+            let outs = mem::take(&mut around.outs);
+            let (open, outs): (Vec<_>, Vec<_>) =
+                outs.into_iter().partition(|(spot, ..)| is_behind(spot));
+            around.outs = outs;
+            around
+                .perhaps
+                .extend(open.iter().map(|(spot, ..)| (*spot, why())));
+            around.changes.insert(change);
+        }
     }
 
     /// Where something in which it lies ends by code of ours, which may look at it.
@@ -209,6 +316,9 @@ impl<'f> Walk<'_, 'f> {
         around.looks.extend(looks.map(|why| (spot, why)));
         let perhaps = seen.perhaps.iter().cloned();
         around.perhaps.extend(perhaps.map(|why| (spot, why)));
+        if seen.changes {
+            around.changes.insert(spot);
+        }
         if seen.always {
             around.look(lies, spot);
         } else if !seen.misses && seen.outs.is_empty() {
@@ -219,7 +329,11 @@ impl<'f> Walk<'_, 'f> {
         };
         let outs = seen.outs.iter().cloned();
         let outs = outs.map(|(holds, within)| {
-            match self.put(spot, &call.result, holds, within) {
+            let back = Lies {
+                holds,
+                ..lies.clone()
+            };
+            match self.put(&back, spot, &call.result, within) {
                 Use::Lies(next) => Use::Lies(Lies {
                     perhaps: seen.misses,
                     ..next
@@ -264,7 +378,12 @@ impl<'f> Around<'f> {
                 self.look(lies, spot);
                 self.looks.push((spot, why));
             }
-            Use::Perhaps(why) => self.perhaps.push((spot, why)),
+            Use::Perhaps(why) => {
+                self.perhaps.push((spot, why));
+                if lies.may_change {
+                    self.changes.insert(spot);
+                }
+            }
             // Of what is lent only a future has an answer that goes on, and that is the caller's.
             Use::Goes(_) if self.is_lent => {
                 self.perhaps.push((
@@ -296,7 +415,7 @@ impl<'f> Around<'f> {
     /// The caller has it: what was lent goes back to where it was lent, and a copy of the answer is handed on.
     fn out(&mut self, lies: Lies<'f>, spot: Spot, why: String) {
         if self.is_lent {
-            self.outs.insert((lies.holds, lies.within));
+            self.outs.push((spot, lies.holds, lies.within));
             return;
         }
         let holds = match lies.holds {

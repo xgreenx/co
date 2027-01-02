@@ -204,7 +204,7 @@ pub enum Leaves {
     #[error("no check is required of it, or none ran at its head")]
     Unchecked,
     /// The branch it goes into is red, and stays so until a run of the same workflow passes there.
-    #[error("{branch} is red: the job \"{job}\" failed, {run}")]
+    #[error("{branch} is red: the job \"{job}\" failed at {commit}, {run}")]
     Red {
         /// The branch.
         branch: String,
@@ -212,6 +212,10 @@ pub enum Leaves {
         job: String,
         /// Its run.
         run: RunRef,
+        /// The commit that it tested.
+        commit: Sha,
+        /// The job of its workflow that passes when its tests did.
+        gate: String,
     },
     /// The branch it goes into is red by a check that is required there, and stays so until a later commit passes it.
     #[error("{branch} is red: the check \"{check}\" failed at {commit}")]
@@ -275,6 +279,33 @@ impl Leaves {
                 && path.ends_with(NOTE_ASKS)
         });
         notes.map(|note| Leaves::Asks(note.filename.clone()))
+    }
+
+    /// Whether nothing but a named mend merges into the default branch of `repo` while it is red, by a row of `mains`.
+    fn stops_merges(repo: &Repo, mains: &[MainRow]) -> bool {
+        mains
+            .iter()
+            .any(|row| row.stops_merges && row.repo == *repo)
+    }
+
+    /// Whether it is a red run that `pr`, which stands as `state` has it, mends: its description names that run, its head holds
+    /// the commit which the run tested, and the check that is red there passed at its head. Waiting for the branch would keep it
+    /// from the merge that ends the wait. A check that runs after a merge alone never passed there.
+    fn is_mended_by(
+        &self,
+        github: &impl GitHub,
+        (pr, state): (&PullRequestRef, &State),
+    ) -> Result<bool, GitHubError> {
+        let Leaves::Red {
+            run, commit, gate, ..
+        } = self
+        else {
+            return Ok(false);
+        };
+        let ci = &state.standing.ci;
+        Ok(state.joins.mends(github, pr)?.as_ref() == Some(run)
+            && ci.has_passed(gate)
+            && github.contains(&pr.repo, commit, ci.head.as_str())?)
     }
 
     /// Whether it is of the branch the request goes into, not of the request.
@@ -348,9 +379,7 @@ impl Leaves {
             Leaves::Stop(stop) => {
                 matches!(stop.kind, StopKind::ToRead | StopKind::Checks)
             }
-            Leaves::Red { .. } => !mains
-                .iter()
-                .any(|row| row.stops_merges && row.repo == *repo),
+            Leaves::Red { .. } => !Leaves::stops_merges(repo, mains),
             Leaves::Unlinked
             | Leaves::NoLine
             | Leaves::NoCommit(_)
@@ -435,6 +464,11 @@ impl Leaves {
     /// How it is cleared, where that says more than who does it.
     fn clears(&self) -> Option<&'static str> {
         match self {
+            Leaves::Red { .. } => Some(
+                "a run that passes there clears it; the request that mends it merges before that, once `co pr says <link> --mends \
+                 <run>` names that run, its branch holds that commit and it passed the same check, but where runs.toml sets \
+                 `stops_merges`",
+            ),
             // Another line of its author's clears it.
             Leaves::NoWord => Some("its author clears it"),
             Leaves::Stop(stop) => match stop.kind {
@@ -532,6 +566,8 @@ impl Leaves {
                             repo: repo.clone(),
                             id: run.id,
                         },
+                        commit: run.head.clone(),
+                        gate: gate.clone(),
                     }),
                 },
             );
@@ -1021,11 +1057,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             true => Leaves::red(github, ahead, (&pr.repo, mains), spared)?,
             false => Leaves::red_checks(github, ahead, (&pr.repo, ci), spared)?,
         };
-        let red = red.into_iter();
-        // Where no job tests a request, none tests the branch.
-        leaves.extend(
-            red.filter(|why| !(only_settings && matches!(why, Leaves::Unwatched(_)))),
-        );
+        let waits = Leaves::stops_merges(&pr.repo, mains);
+        for why in red {
+            // Where no job tests a request, none tests the branch.
+            let untested = only_settings && matches!(why, Leaves::Unwatched(_));
+            if !untested && (waits || !why.is_mended_by(github, (pr, state))?) {
+                leaves.push(why);
+            }
+        }
         let listing = self.store.as_ref().tasks()?;
         let tags = listing
             .task_of(&pr.into())

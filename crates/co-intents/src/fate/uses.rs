@@ -10,6 +10,7 @@ use super::{
         Meets,
         To,
     },
+    reach::From,
 };
 use crate::{
     facts::{
@@ -30,6 +31,7 @@ use crate::{
     program::{
         By,
         Code,
+        Program,
         Spot,
         Used,
     },
@@ -38,8 +40,7 @@ use std::collections::BTreeSet;
 
 /// Where the answer itself goes.
 pub(crate) enum Goes<'f> {
-    /// Into this local, which is given it at this spot.
-    On(Lies<'f>, Spot),
+    On(Lies<'f>),
     /// Into a function of ours, by the call at this spot.
     Into(Given<'f>, Spot),
     /// To the caller: it, or what was said of it, behind these steps of what the function answers.
@@ -89,6 +90,7 @@ impl<'f> Walk<'_, 'f> {
             true => {
                 copied = Lies {
                     holds: As::Borrow,
+                    may_change: false,
                     ..lies.clone()
                 };
                 &copied
@@ -113,8 +115,7 @@ impl<'f> Walk<'_, 'f> {
             }
             (By::Arg(_) | By::Switch, _) => {
                 // A branch has no line of its own.
-                let puts = self.put_again(spot.body, lies);
-                let at = puts.first().map_or(at, |put| self.program.told(*put));
+                let at = lies.put.map_or(at, |put| self.program.told(put));
                 Use::Look(format!("looked at, {at}"))
             }
         }
@@ -126,29 +127,17 @@ impl<'f> Walk<'_, 'f> {
         let [_, _, ..] = code.uses(lies.local) else {
             return false;
         };
-        let puts = self.put_again(spot.body, lies);
-        let stops = puts.iter().map(|put| put.block).collect();
-        let reached = code.reached(&code.next(spot.block), &stops);
-        let put_before = |used: &Used| {
+        let puts = self.puts(spot.body, lies);
+        let behind = self.reach(spot.body, From::Use(spot), &BTreeSet::new(), &puts);
+        code.uses(lies.local).iter().any(|used| {
             let at = Spot {
                 block: used.block,
                 at: used.at,
                 ..spot
             };
-            let start = match used.block == spot.block && at > spot {
-                true => spot,
-                false => Spot { at: 0, ..at },
-            };
-            puts.range(start..at).next().is_some()
-        };
-        code.uses(lies.local).iter().any(|used| {
-            let is_behind =
-                reached[used.block] || used.block == spot.block && used.at > spot.at;
-            let is_other = (used.block, used.at) != (spot.block, spot.at);
             let steps = &used.place(code).steps;
-            is_other
-                && is_behind
-                && !put_before(used)
+            at != spot
+                && behind.has(at)
                 && matches!(self.program.meets(steps, &lies.within), Meets::Holds(_))
         })
     }
@@ -160,6 +149,7 @@ impl<'f> Walk<'_, 'f> {
         };
         let lies = Lies {
             holds: As::Answer,
+            may_change: false,
             ..lies.clone()
         };
         self.passed(&lies, spot, &write.to, Vec::new())
@@ -176,7 +166,15 @@ impl<'f> Walk<'_, 'f> {
         let at = self.program.told(spot);
         match &write.makes {
             Makes::Same => self.passed(lies, spot, &write.to, rest),
-            Makes::Borrow => self.put(spot, &write.to, lies.holds.lent(), rest),
+            Makes::Borrow => {
+                let to = &self.program.bodies[spot.body].locals()[write.to.local];
+                let lent = Lies {
+                    holds: lies.holds.lent(),
+                    may_change: to.may_change || !write.to.steps.is_empty(),
+                    ..lies.clone()
+                };
+                self.put(&lent, spot, &write.to, rest)
+            }
             Makes::Made(path) => {
                 rest.insert(0, In::Field(path, number));
                 self.passed(lies, spot, &write.to, rest)
@@ -194,7 +192,7 @@ impl<'f> Walk<'_, 'f> {
                 Use::Nothing
             }
             Makes::VariantOf(_) => Use::Look(format!("looked at, {at}")),
-            Makes::Computed => self.put(spot, &write.to, As::Says, Vec::new()),
+            Makes::Computed => self.put(&lies.said(), spot, &write.to, Vec::new()),
             Makes::Closure(_) => lies.open(format!("a closure takes it, {at}")),
             Makes::Untold => lies.open(format!("what is made of it is not told, {at}")),
         }
@@ -209,19 +207,16 @@ impl<'f> Walk<'_, 'f> {
         within: Vec<In<'f>>,
     ) -> Use<'f> {
         if lies.holds != As::Answer {
-            return self.put(spot, to, lies.holds, within);
+            return self.put(lies, spot, to, within);
         }
         let at = self.program.told(spot);
         Use::Goes(match self.program.goes_to(spot.body, to, within) {
-            To::Local(local, within) => Goes::On(
-                Lies {
-                    local,
-                    within,
-                    holds: As::Answer,
-                    perhaps: false,
-                },
-                spot,
-            ),
+            To::Local(local, within) => Goes::On(Lies {
+                local,
+                within,
+                put: Some(spot),
+                ..lies.clone()
+            }),
             To::Stays => Goes::Used(format!("kept at {at}")),
             To::Untold => {
                 Goes::Open(format!("kept at {at}, in something that is not followed"))
@@ -229,12 +224,12 @@ impl<'f> Walk<'_, 'f> {
         })
     }
 
-    /// Something of it is put into `to`.
+    /// What `lies` is put into `to`, which stays where it is beside that.
     pub(crate) fn put(
         &self,
+        lies: &Lies<'f>,
         spot: Spot,
         to: &Place<&'f str>,
-        holds: As,
         within: Vec<In<'f>>,
     ) -> Use<'f> {
         let at = self.program.told(spot);
@@ -242,10 +237,10 @@ impl<'f> Walk<'_, 'f> {
             To::Local(local, within) => Use::Lies(Lies {
                 local,
                 within,
-                holds,
-                perhaps: false,
+                put: Some(spot),
+                ..lies.clone()
             }),
-            To::Stays if holds == As::Says => Use::Look(format!("kept at {at}")),
+            To::Stays if lies.holds == As::Says => Use::Look(format!("kept at {at}")),
             To::Stays | To::Untold => {
                 Use::Perhaps(format!("kept at {at}, in something that is not followed"))
             }
@@ -265,6 +260,9 @@ impl<'f> Walk<'_, 'f> {
         let is_answer = lies.holds == As::Answer;
         let keeps = Keeps::of(call);
         match (keeps, arg) {
+            (Keeps::Ended, 0) if !rest.is_empty() && self.program.ends_by_ours(call) => {
+                lies.open(format!("{name} ends what it lies in by code of ours, {at}"))
+            }
             (Keeps::Ended, 0) => {
                 Use::lost(is_answer, || format!("{name} drops its failure, {at}"))
             }
@@ -280,7 +278,7 @@ impl<'f> Walk<'_, 'f> {
                 Use::lost(is_answer, || format!("{name} drops its failure, {at}"))
             }
             (Keeps::All, 0) => self.passed(lies, spot, &call.result, Vec::new()),
-            (Keeps::Said, _) => self.put(spot, &call.result, As::Says, Vec::new()),
+            (Keeps::Said, _) => self.put(&lies.said(), spot, &call.result, Vec::new()),
             (Keeps::Handed, _) if code.is_closure() => {
                 lies.open(format!("a `?` hands it to whoever runs the closure, {at}"))
             }
@@ -349,6 +347,7 @@ impl<'f> Walk<'_, 'f> {
             local: arg + 1,
             within: rest,
             holds: lies.holds,
+            may_change: lies.may_change,
         };
         match lies.holds {
             As::Answer => Use::Goes(Goes::Into(given, spot)),
@@ -367,9 +366,18 @@ impl As {
     }
 }
 
-impl Lies<'_> {
+impl<'f> Lies<'f> {
+    /// What something says of it.
+    fn said(&self) -> Self {
+        Self {
+            holds: As::Says,
+            may_change: false,
+            ..self.clone()
+        }
+    }
+
     /// It is not known what becomes of it.
-    pub(crate) fn open<'f>(&self, why: String) -> Use<'f> {
+    pub(crate) fn open(&self, why: String) -> Use<'f> {
         match self.holds {
             As::Answer => Use::Goes(Goes::Open(why)),
             As::Borrow | As::Says => Use::Perhaps(why),
@@ -386,6 +394,18 @@ impl Use<'_> {
         }
     }
 }
+
+impl Program<'_> {
+    /// Whether a type of ours that a function of the language is given runs code of ours at its end.
+    fn ends_by_ours(&self, call: &Call<&str>) -> bool {
+        let ends = self.implementing(END).into_iter();
+        let mut types = ends.filter_map(|end| self.bodies[end].facts.of_type);
+        types.any(|of| !of.is_empty() && call.types.contains(&of))
+    }
+}
+
+/// The function that runs where a value ends.
+const END: &str = "core::ops::drop::Drop::drop";
 
 impl Code<'_> {
     /// Whether the branch at the end of a block, by the number of a variant that `write` takes, leads to one place on each

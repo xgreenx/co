@@ -655,7 +655,7 @@ const LOSING: [Named; 15] = [
 /// Those that run a closure on the failure, which may drop it or give it back.
 const DECIDED: [Named; 2] = [("Option", "or_else"), ("Result", "or_else")];
 /// Those whose answer still holds the failure of the first that they are given.
-const KEEPING_FAILURE: [Named; 18] = [
+const KEEPING_FAILURE: [Named; 17] = [
     ("Clone", "clone"),
     ("Future", "poll"),
     ("Option", "and"),
@@ -663,7 +663,6 @@ const KEEPING_FAILURE: [Named; 18] = [
     ("Option", "as_deref_mut"),
     ("Option", "filter"),
     ("Option", "flatten"),
-    ("Option", "take"),
     ("Option", "transpose"),
     ("Option", "zip"),
     ("Pin", "new"),
