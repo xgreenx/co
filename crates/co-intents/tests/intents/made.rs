@@ -438,7 +438,7 @@ fn a_program_is_told_apart_from_its_library() {
 
 /// Each function answers what the next one does, and the last one answers what is asked for.
 #[test]
-fn a_value_that_is_made_in_too_many_steps_is_not_known() {
+fn a_value_is_followed_through_many_functions() {
     let check = "check it\nfind make of Written\nmust arg 1 from call of path";
     let made_in = |steps: usize| {
         let mut draft = draft(false);
@@ -461,8 +461,7 @@ fn a_value_that_is_made_in_too_many_steps_is_not_known() {
         draft.function("writes", Vec::new(), ("step0", None, made), vec![write]);
         says(vec![draft], check).0
     };
-    assert_eq!(made_in(1_000), told([("writes", Holds)]));
-    assert_eq!(made_in(21_000), told([("writes", Open)]));
+    assert_eq!(made_in(21_000), told([("writes", Holds)]));
 }
 
 /// Functions that each run the next one, far more than a look at all of them for each could take.

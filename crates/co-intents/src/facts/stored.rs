@@ -19,6 +19,7 @@ use std::{
     collections::BTreeSet,
     fs,
     io,
+    ops::Range,
     panic,
     path::{
         Path,
@@ -112,8 +113,12 @@ impl Head {
 #[derive(Debug)]
 pub struct CrateFacts {
     head: Head,
-    texts: String,
-    insides: Vec<u8>,
+    /// The whole file.
+    bytes: Vec<u8>,
+    /// Where all texts stand in it.
+    texts: Range<usize>,
+    /// Where the code of the bodies begins.
+    insides: usize,
 }
 
 /// The part of `all` between the end before `at` and that of `at`.
@@ -180,10 +185,12 @@ impl CrateFacts {
         }
         let (head, rest) = postcard::take_from_bytes(rest).map_err(form)?;
         let (texts, insides) = postcard::take_from_bytes::<&str>(rest).map_err(form)?;
+        let insides = bytes.len() - insides.len();
         Ok(Self {
             head,
-            texts: texts.to_owned(),
-            insides: insides.to_owned(),
+            texts: insides - texts.len()..insides,
+            insides,
+            bytes,
         })
     }
 
@@ -204,7 +211,8 @@ impl CrateFacts {
     /// The text of a name; empty for one that the file has not, as a damaged one may say.
     pub(crate) fn text(&self, name: Name) -> &str {
         part(&self.head.text_ends, name.0 as usize)
-            .and_then(|(start, end)| self.texts.get(start..end))
+            .and_then(|(start, end)| self.bytes.get(self.texts.clone())?.get(start..end))
+            .and_then(|text| str::from_utf8(text).ok())
             .unwrap_or_default()
     }
 
@@ -235,7 +243,7 @@ impl CrateFacts {
     /// The code of the body with this number.
     pub(crate) fn inside(&self, body: usize) -> Inside<&str> {
         let bytes = part(&self.head.inside_ends, body)
-            .and_then(|(start, end)| self.insides.get(start..end))
+            .and_then(|(start, end)| self.bytes.get(self.insides..)?.get(start..end))
             .unwrap_or_default();
         // The file's digest was right, so these are the bytes that the driver wrote.
         let inside: Inside<Name> = postcard::from_bytes(bytes).unwrap_or(Inside {

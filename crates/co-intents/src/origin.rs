@@ -50,9 +50,6 @@ use std::{
 
 /// How many looks may be begun inside of one another; what comes deeper waits for its turn.
 const INSIDE: usize = 100;
-/// How many looks one place may take, so that one which leads through the whole program leaves the others theirs. What hangs
-/// on a look that is not taken by then is not known.
-const LOOKS: usize = 20_000;
 /// A function that a call is handed.
 enum Handed<'p, 'f> {
     /// One that was read, and what it gives back.
@@ -199,8 +196,6 @@ pub(crate) struct Origin<'p, 'f> {
     todo: Vec<usize>,
     /// How many looks are begun and not ended.
     begun: usize,
-    /// How many looks may still be taken for this place.
-    left: usize,
     /// What is left for all that the check asks.
     bound: Rc<Left>,
     /// Whether a look waits in `todo`.
@@ -226,7 +221,6 @@ impl<'p, 'f> Origin<'p, 'f> {
             now: None,
             todo: Vec::new(),
             begun: 0,
-            left: LOOKS,
             bound,
             waits: Vec::new(),
             hangs: Vec::new(),
@@ -249,7 +243,6 @@ impl<'p, 'f> Origin<'p, 'f> {
             body: spot.body,
             given: Given::Callers,
         };
-        self.left = LOOKS;
         // What an earlier place left undone waits below, and stays so.
         let waiting = self.todo.len();
         let asked = self.looks.len();
@@ -260,7 +253,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         self.hangs.push(false);
         self.now = Some(asked);
         self.value(frame, spot, value, &[]);
-        while !self.is_over() && self.todo.len() > waiting {
+        while !self.bound.is_over() && self.todo.len() > waiting {
             if let Some(number) = self.todo.pop() {
                 self.waits[number] = false;
                 self.work_out(number);
@@ -270,18 +263,9 @@ impl<'p, 'f> Origin<'p, 'f> {
         self.now = None;
         self.hang(self.todo[waiting..].to_vec());
         if self.hangs[asked] {
-            let why = match self.bound.is_over() {
-                true => Left::WHY,
-                false => "it is made in too many steps",
-            };
-            ways.add(Ways::open(|| why.to_owned()));
+            ways.add(Ways::open(|| Left::WHY.to_owned()));
         }
         ways
-    }
-
-    /// Whether no more looks may be taken for this place.
-    fn is_over(&self) -> bool {
-        self.left == 0 || self.bound.is_over()
     }
 
     /// Notes that these looks, and each that is made from one of them, also through others, hang on one that is never worked
@@ -298,7 +282,6 @@ impl<'p, 'f> Origin<'p, 'f> {
     fn work_out(&mut self, number: usize) {
         let before = self.now.replace(number);
         self.begun += 1;
-        self.left = self.left.saturating_sub(1);
         self.bound.take(1);
         let new = self.work(self.looks[number].clone());
         self.begun -= 1;
@@ -330,7 +313,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             self.looks.insert(look);
             self.ways.push(Ways::default());
             self.rests.push(BTreeSet::new());
-            let waits = self.begun >= INSIDE || self.is_over();
+            let waits = self.begun >= INSIDE || self.bound.is_over();
             self.waits.push(waits);
             self.hangs.push(false);
             if waits {
