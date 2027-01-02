@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use co_core::{
     At,
+    Build,
     MemberName,
     Orbit,
     Refusal,
@@ -111,6 +112,8 @@ pub struct TaskPlan {
     pub staff: Arc<KeptStaff>,
     /// The questions a row may wait for.
     pub questions: Arc<dyn TellsQuestions + Send + Sync>,
+    /// The company's settings.
+    pub build: Build,
     /// Where each ask gets the judge of what it answers.
     pub screens: Arc<dyn Screens>,
 }
@@ -154,7 +157,7 @@ impl Serves for TaskPlan {
             plan,
             log,
             plans: &plans,
-            now: RowsNow::of(&self.store, &self.staff, &*self.questions)?,
+            now: RowsNow::of(&self.store, &self.staff, &*self.questions, &self.build)?,
             places: &places,
         };
         let tasks = self.staff.read(|index, _| index.shared())?;

@@ -17,6 +17,7 @@ use co_core::{
     Stored,
     TaskId,
 };
+use co_ledger::decisions::OrderWords;
 use co_store::{
     OwnerCell,
     Row,
@@ -108,8 +109,10 @@ impl Company<'_> {
             if row.ended() || row.state.is_none() || !ends {
                 return Ok(None);
             }
-            let before =
-                Waits::of(&write.tasks()?.tasks, |id| write.plan(id), &questions)?;
+            let word =
+                OrderWords::read(self.config.routing.asks_word, write, write.now())?;
+            let tasks = write.tasks()?.tasks;
+            let before = Waits::of(&tasks, |id| write.plan(id), &questions, &word)?;
             let (_, by) = self.looker(&task, &*self.staff()?);
             let results = requests.iter().map(ToString::to_string).collect();
             let end = RowEnd {

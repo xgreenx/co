@@ -53,6 +53,7 @@ impl Common<'_> {
         let open = self.open_tasks();
         let rows = TaskPlan {
             questions: self.room.clone(),
+            build: self.daemon.build.clone(),
             store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
             screens: self.screens.clone(),

@@ -11,11 +11,14 @@ use std::{
 };
 
 use co_core::{
+    Build,
     MemberName,
     Refusal,
     Repo,
+    Routing,
     TaskId,
 };
+use co_ledger::decisions::OrderWords;
 use co_messages::members::KeptStaff;
 use co_shown::Line;
 use co_store::{
@@ -98,23 +101,26 @@ impl From<RowState<'_>> for Progress {
 pub(crate) struct RowsNow(Waits);
 
 impl RowsNow {
-    /// That of the tasks whose logs `staff` keeps, with their questions as `questions` tells them. An open plan that
-    /// cannot be read has no rows here.
+    /// That of the tasks whose logs `staff` keeps, with their questions as `questions` tells them and the settings of `build`.
+    /// An open plan that cannot be read has no rows here.
     pub(crate) fn of(
         store: &ReadStore,
         staff: &KeptStaff,
         questions: &dyn TellsQuestions,
+        build: &Build,
     ) -> Result<RowsNow, Refusal> {
         // The questions have a lock of their own, and the plans are files: both are read once the staff is free again.
         let (ids, tasks) = staff.read(|index, _| (index.ids(), index.shared()))?;
-        RowsNow::told(store, &tasks, &questions.of(&ids)?)
+        RowsNow::told(store, &tasks, &questions.of(&ids)?, build)
     }
 
-    /// That of `tasks`, with their questions as `told` tells them. An open plan that cannot be read has no rows here.
+    /// That of `tasks`, with their questions as `told` tells them and the settings of `build`. An open plan that
+    /// cannot be read has no rows here.
     pub(crate) fn told(
         store: &ReadStore,
         tasks: &[Arc<Task>],
         told: &TaskQuestions,
+        build: &Build,
     ) -> Result<RowsNow, Refusal> {
         let plan = |task: &str| {
             let plan = store.plan(task);
@@ -122,7 +128,13 @@ impl RowsNow {
                 .inspect_err(|error| tracing::warn!(%task, %error, "co-page: a task's plan is not read"))
                 .unwrap_or_default())
         };
-        Ok(RowsNow(Waits::of(tasks, plan, told)?))
+        let word = OrderWords::read(
+            Routing::load(build).map_err(Refusal::of)?.asks_word,
+            store,
+            store.now(),
+        )
+        .map_err(Refusal::of)?;
+        Ok(RowsNow(Waits::of(tasks, plan, told, &word)?))
     }
 
     /// How far `row` of `task` is. Nobody works on a row that a closed task left without an end.
@@ -145,9 +157,11 @@ impl RowsNow {
         needed
     }
 
-    /// Whether `row` of the open `task` rests until the owner is asked about a point of theirs.
+    /// Whether `row` of the open `task` rests until the owner is asked about a point of theirs, or until the word on their orders
+    /// behind it is whole.
     pub(crate) fn rests(&self, task: &TaskId, row: &Row) -> bool {
-        self.0.rests(task.as_str(), row).is_some()
+        let task = task.as_str();
+        self.0.rests(task, row).is_some() || self.0.lacks(task, row).is_some()
     }
 
     /// Where `row`, an open one of the open `task`, stands.

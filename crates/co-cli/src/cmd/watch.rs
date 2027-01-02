@@ -5,6 +5,7 @@ use clap::Subcommand;
 use co_command::ghapp::AppConfig;
 use co_core::{
     Refusal,
+    Routing,
     daemon,
     daemon::{
         HeldMemory,
@@ -250,15 +251,18 @@ impl Company<'_> {
         }
         let ledger =
             Ledger::of(&**self.reader()?).map_err(|error| refused(error.to_string()))?;
+        let routing =
+            Routing::load(self.build()).map_err(|error| refused(error.to_string()))?;
         let limits = self
             .build()
-            .limits()
+            .limits_by(&routing)
             .map_err(|error| refused(error.to_string()))?;
         let reads = Reads {
             ledger: Some(&ledger),
             store: self.reader()?,
             staff: None,
             limits: &limits,
+            asks_word: routing.asks_word,
             told: None,
             conflicts: Some(&ConflictsTold::default()),
             movers: None,

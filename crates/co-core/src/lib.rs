@@ -318,6 +318,8 @@ pub use point::{
     PointAnswerError,
     PointId,
     PointIdError,
+    PointSays,
+    SaidPoint,
 };
 pub use pr_state::{
     PrState,

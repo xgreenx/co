@@ -8,9 +8,11 @@ use std::{
 };
 
 use co_core::{
+    DifferenceId,
     Instead,
     PointAnswer,
     PointId,
+    PullRequestRef,
     QuestionId,
     Refusal,
     TEAM_LEAD,
@@ -53,9 +55,15 @@ use super::{
     PointJudge as _,
     Question,
 };
-use crate::company::{
-    Company,
-    CompanyError,
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    differs::{
+        Again,
+        Differences,
+    },
 };
 
 /// Puts a point that would be built otherwise to the owner.
@@ -82,12 +90,16 @@ pub struct ChangedPoint {
     pub(crate) changed: Instead,
     /// The question that asks him; none in an answer that named none.
     pub(crate) asked: Option<QuestionId>,
+    /// The difference from his order that it is, which asks him by itself; none for another.
+    pub(crate) difference: Option<DifferenceId>,
 }
 
 impl fmt::Display for ChangedPoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Instead { proposed, why } = &self.changed;
-        if let Some(asked) = &self.asked {
+        if let Some(difference) = self.difference {
+            write!(f, "{difference}: ")?;
+        } else if let Some(asked) = &self.asked {
             write!(f, "{asked}: ")?;
         }
         let [proposed, why] =
@@ -118,19 +130,36 @@ pub(crate) struct Put {
     pub(crate) changed: Vec<ChangedPoint>,
     /// The questions that no answer stands behind any more.
     pub(crate) left: BTreeSet<StillAsks>,
+    /// The word on the orders and the points to answer once more, for the author of a design who answered before it was shown;
+    /// empty for another.
+    pub(crate) again: String,
 }
 
 /// Why a change waits for what the owner says of its points, and who moves.
 pub(crate) struct PointsWait {
     /// Why, in words.
     pub(crate) why: String,
-    /// Its author; nobody while each open point has its question with the owner.
+    /// Its author, or the lead of the rows for a difference; nobody while each open point has its question with the owner.
     pub(crate) by: Mover,
 }
 
 impl ChangedPoint {
     /// Why its approve waits, by how the owner answered, and who moves; none once he said yes.
-    fn waits(&self, answer: Option<&Answer>) -> Option<PointsWait> {
+    fn waits(
+        &self,
+        answer: Option<&Answer>,
+        differences: &Differences,
+    ) -> Option<PointsWait> {
+        if let Some(difference) = self.difference {
+            // One that stands waits by itself.
+            return differences.is_dropped(difference).then(|| PointsWait {
+                why: format!(
+                    "{difference} about {} was dropped: answer the point again, as it is built now",
+                    self.point
+                ),
+                by: Mover::Author(Does::Clear),
+            });
+        }
         let why = self.unanswered(answer)?;
         let by = match (&self.asked, answer) {
             (Some(_), None) => Mover::Nobody(Comes::Answer),
@@ -163,6 +192,8 @@ impl ChangedPoint {
 pub(crate) struct OwnersAnswers<'c> {
     changed: &'c [ChangedPoint],
     told: TaskQuestions,
+    /// The differences on the rows of the change.
+    differences: Differences,
 }
 
 impl OwnersAnswers<'_> {
@@ -177,7 +208,7 @@ impl OwnersAnswers<'_> {
     pub(crate) fn waits(&self) -> Option<PointsWait> {
         let waits = self
             .each()
-            .filter_map(|(point, answer)| point.waits(answer));
+            .filter_map(|(point, answer)| point.waits(answer, &self.differences));
         let (whys, movers): (Vec<String>, Vec<Mover>) =
             waits.map(|PointsWait { why, by }| (why, by)).unzip();
         (!whys.is_empty()).then(|| PointsWait {
@@ -190,26 +221,41 @@ impl OwnersAnswers<'_> {
 /// His words on each point that he answered, a line each: what he adds to a yes counts as much.
 impl fmt::Display for OwnersAnswers<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.each()
-            .try_for_each(|(point, answer)| match answer.and_then(Answer::words) {
-                Some(words) => writeln!(f, "{point} The owner answered: “{words}”"),
-                None => Ok(()),
-            })
+        self.each().try_for_each(|(point, answer)| {
+            let stands = point.difference.and_then(|id| self.differences.state(id));
+            match (stands, answer.and_then(Answer::words)) {
+                (Some(state), _) => {
+                    writeln!(f, "{point} As for that difference, {state}.")
+                }
+                (None, Some(words)) => {
+                    writeln!(f, "{point} The owner answered: “{words}”")
+                }
+                (None, None) => Ok(()),
+            }
+        })
     }
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The owner's answers about the points `changed` of the task `task_id`.
+    /// The owner's answers about the points `changed` of the request `pr` of the task `task_id`.
     pub(crate) fn owners_answers<'c>(
         &self,
-        task_id: &str,
+        (task_id, pr): (&str, &PullRequestRef),
         changed: &'c [ChangedPoint],
     ) -> Result<OwnersAnswers<'c>, CompanyError> {
         let told = match changed {
             [] => TaskQuestions::default(),
             _ => self.told_in(task_id)?,
         };
-        Ok(OwnersAnswers { changed, told })
+        let differences = match changed.iter().any(|point| point.difference.is_some()) {
+            true => self.differences_at(pr)?,
+            false => Differences::default(),
+        };
+        Ok(OwnersAnswers {
+            changed,
+            told,
+            differences,
+        })
     }
 
     /// The questions of the task `task_id`, with how each was answered.
@@ -275,6 +321,7 @@ impl Company<'_, Store> {
                 number,
             });
         }
+        let answered = !points.is_empty();
         let told = match points.iter().all(|one| one.before.is_empty()) {
             true => TaskQuestions::default(),
             false => self.told_in(at.task_id)?,
@@ -287,6 +334,12 @@ impl Company<'_, Store> {
             .map(|role| Whom::Role(role.to_owned()))
             .into_iter()
             .collect();
+        let id: TaskId = at.task_id.parse().map_err(Refusal::of)?;
+        let of_rows = task.rows_of(at.pr, Of::Any);
+        let differences = match points.is_empty() {
+            true => Differences::default(),
+            false => self.differences_at(at.pr)?,
+        };
         let mut put = Put::default();
         let mut asks = Vec::new();
         for one in points {
@@ -298,15 +351,34 @@ impl Company<'_, Store> {
             } = one;
             let mut change = None;
             if let Some(PointAnswer::Changed(changed)) = &answer.point {
+                answer.difference = differences.same(number, changed)?;
+                let agreed = differences.agreed(number);
+                let is_blind = answer.difference.is_none()
+                    && !agreed.is_empty()
+                    && task.is_design(at.pr)
+                    && !log.has_answer(&answer.to);
+                if is_blind {
+                    put.again.push_str(&format!(
+                        "{}, in this request's answers: in the words of that difference, or in your own, which then go to the \
+                         owner.\n",
+                        Again {
+                            point: number,
+                            stand: agreed,
+                        }
+                    ));
+                    continue;
+                }
                 let proposed = [
                     task.asked_before_code(at.pr, number, &changed.proposed),
                     log.put_to_owner(&answer.to, &changed.proposed),
                 ];
+                // A difference asks the owner by itself, so an older question on it is left.
                 answer.asked = proposed
                     .into_iter()
                     .flatten()
+                    .filter(|_| answer.difference.is_none())
                     .find(|asked| told.answer(asked) != Some(&Answer::TakenBack));
-                if answer.asked.is_none() {
+                if answer.asked.is_none() && answer.difference.is_none() {
                     let asks = Change {
                         about: point.about(at, &task, &plan)?,
                         point: number,
@@ -337,7 +409,13 @@ impl Company<'_, Store> {
                 point,
                 changed,
                 asked,
+                difference: None,
             });
+        }
+        // The author answered by themself, so the word is shown now.
+        if task.is_design(at.pr) && answered {
+            put.again
+                .insert_str(0, &self.word_told(&id, of_rows.iter().map(String::as_str))?);
         }
         Ok(put)
     }

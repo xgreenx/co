@@ -22,6 +22,7 @@ use co_ledger::decisions::{
     Line as DecisionLine,
     Reach,
     Spoken,
+    WordGiven,
 };
 use co_page::decisions::{
     Ask,
@@ -65,6 +66,20 @@ pub(crate) fn cart() -> Draft {
     }
 }
 
+/// A word on P-0001 that says nothing yet.
+pub(crate) fn no_word() -> WordGiven {
+    WordGiven {
+        order: "P-0001".parse().expect("a decision"),
+        places: Vec::new(),
+        otherwise: Vec::new(),
+        again: Vec::new(),
+        dropped: Vec::new(),
+        rows: Vec::new(),
+        by: "dry-lead".to_owned(),
+        at: at(1),
+    }
+}
+
 /// For the whole company, until another decision replaces it.
 fn company() -> Reach {
     Reach::of(Level::Company, Ends::Replaced).expect("a reach")
@@ -75,6 +90,24 @@ impl Page {
     pub(crate) fn ledger(&self) -> Arc<KeptLedger> {
         let store = ReadStore::folder(self.home.path().join("tasks"));
         Arc::new(KeptLedger::of(Arc::new(store)))
+    }
+
+    /// Writes `word` down in the log of the decisions.
+    pub(crate) fn word(&self, word: WordGiven) {
+        let folder = self.home.path().join("tasks").join(DecisionLine::FOLDER);
+        let log = folder.join(CURRENT);
+        let text = fs::read_to_string(&log).expect("the log");
+        let line = word.line().line().expect("a line");
+        fs::write(log, format!("{text}{line}\n")).expect("the log");
+    }
+
+    /// The company's settings ask for a word on the owner's orders from now on.
+    pub(crate) fn asks_word(&self) {
+        let routing = self.home.path().join("build/routing.toml");
+        let text = fs::read_to_string(&routing).expect("the routing table");
+        let on = text.replacen("asks_word = false", "asks_word = true", 1);
+        assert_ne!(on, text);
+        fs::write(routing, on).expect("the routing table");
     }
 
     fn every_decision(&self) -> EveryDecision {
