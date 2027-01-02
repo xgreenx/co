@@ -853,6 +853,7 @@ impl<'c, 't> Laid<'c, 't> {
                 off: false,
                 tested,
                 callers: Vec::new(),
+                parts: None,
             });
         }
         let calls = reader.calls()?;
@@ -933,6 +934,7 @@ impl<'c, 't> Laid<'c, 't> {
                     off: false,
                     tested,
                     callers: Vec::new(),
+                    parts: None,
                 });
                 for item in reached.iter().filter_map(|id| numbers.get(id)) {
                     let call = Call {

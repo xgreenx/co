@@ -31,6 +31,7 @@ use co_callers::{
     Feature,
     Index,
     Limits,
+    Meant,
     NoPart,
     NoWorkspace,
     Opened,
@@ -3396,4 +3397,102 @@ fn a_feature_is_a_name_or_a_package_and_a_name() {
     for text in ["", "--all", "a,b", "a b", "/more", "a/", "a/b/c"] {
         assert!(text.parse::<Feature>().is_err(), "{text:?}");
     }
+}
+
+/// Code that names variants and fields in each way that there is.
+const PARTS: &str = "#[derive(Clone, PartialEq)]
+pub enum Kind {
+    Push,
+    Hook { lines: u8 },
+}
+
+pub enum Other {
+    Push,
+}
+
+pub struct Lamp {
+    pub lines: u8,
+    pub on: bool,
+}
+
+impl Kind {
+    pub fn own() -> Kind {
+        Self::Push
+    }
+}
+
+pub fn renamed() -> Kind {
+    use Kind::Push as P;
+    P
+}
+
+pub fn both() -> (Kind, Other) {
+    (Kind::Hook { lines: 1 }, Other::Push)
+}
+
+pub fn is_push(kind: &Kind) -> bool {
+    matches!(kind, Kind::Push)
+}
+
+pub fn taken(kind: &Kind, lamp: &Lamp) -> u8 {
+    let Lamp { lines, .. } = lamp;
+    match kind {
+        Kind::Hook { lines: held } => *held,
+        _ => *lines,
+    }
+}
+
+pub fn lit(lamp: &mut Lamp) {
+    lamp.on = true;
+}
+";
+
+/// Breaks: name who uses another variant or field of the type, or one of the same name of another type; miss one behind another
+/// name, behind `Self`, in a pattern or where it is set; take a derive for a user; or count a variant's user no more among those
+/// of its enum.
+#[test]
+fn who_names_a_variant_or_a_field_is_told_apart() -> Outcome {
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"kinds\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("src/lib.rs", PARTS),
+    ])?;
+    let index = program.indexed()?;
+    for (typed, expected) in [
+        (
+            "Kind::Push",
+            &[("Kind::own", 18), ("renamed", 24), ("is_push", 32)][..],
+        ),
+        ("Kind::Hook", &[("both", 28), ("taken", 38)]),
+        ("Kind::Hook {", &[("both", 28), ("taken", 38)]),
+        ("Other::Push", &[("both", 28)]),
+        ("Kind::Hook::lines", &[("both", 28), ("taken", 38)]),
+        ("Lamp::lines", &[("taken", 36)]),
+        (".on", &[("lit", 44)]),
+    ] {
+        let Meant::Parts(all) = index.meant(typed, None) else {
+            return Err(format!("{typed} is no variant and no field").into());
+        };
+        let users = all.iter().flat_map(|(of, part)| {
+            index.around_part(index.around(of), part).reaches.users
+        });
+        let users: Vec<(String, u32)> = users
+            .map(|user| (user.step.name, user.step.at.line))
+            .collect();
+        let expected: Vec<(String, u32)> = expected
+            .iter()
+            .map(|(name, line)| ((*name).to_owned(), *line))
+            .collect();
+        assert_eq!(users, expected, "{typed}");
+    }
+    let Meant::One(kind, _) = index.meant("Kind", None) else {
+        return Err("Kind is no type".into());
+    };
+    let users = index.around(&kind).reaches.users;
+    for name in ["Kind::own", "renamed", "both", "is_push", "taken"] {
+        assert!(users.iter().any(|user| user.step.name == name), "{name}");
+    }
+    Ok(())
 }

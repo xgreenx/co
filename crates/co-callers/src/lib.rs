@@ -94,8 +94,10 @@ pub use index::{
     Index,
     Kind,
     MAKER,
+    PartKind,
     Place,
     Source,
+    TypePart,
     What,
 };
 pub use last_build::LastBuild;
