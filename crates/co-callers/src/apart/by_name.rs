@@ -93,11 +93,11 @@ impl Meant {
 
 /// What stands nearest to a path that names nothing, where the index knows the type or the trait before its last name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Nearest {
-    /// What has the last name, under another owner.
-    Named(Meant),
-    /// That type or trait itself: the name may be a variant or a field, of which the index does not tell.
-    Owner(Meant),
+pub struct Nearest {
+    /// That type or trait: the name may be a variant or a field, of which the index does not tell.
+    pub owner: Meant,
+    /// What else has the last name.
+    pub named: Meant,
 }
 
 /// The lines of a commit whose names the compiler told, as that commit has them. Of a script or a contract some calls are missing.
@@ -369,10 +369,7 @@ impl Index {
             }
             (None, _) => {}
         }
-        // A function of a contract has what it takes in its name, which looks like a call.
-        let is_whole = |item: &Item| item.name == word && item.is_within(files);
-        let is_whole = word.contains('(') && self.items.iter().any(is_whole);
-        let written = Written::of(word).filter(|_| !is_whole);
+        let written = self.read_as(word, files);
         let word = written.map_or(word, |written| written.name);
         let is_meant = |item: &Item| {
             item.is_within(files) && written.is_none_or(|written| written.may_be(item))
@@ -415,6 +412,18 @@ impl Index {
         }
     }
 
+    /// `word` as code around one name, where it is that in `files` and no name by itself: a function of a contract has what it
+    /// takes in its name, which looks like a call.
+    pub fn read_as<'w>(
+        &self,
+        word: &'w str,
+        files: Option<&BTreeSet<String>>,
+    ) -> Option<Written<'w>> {
+        let is_whole = |item: &Item| item.name == word && item.is_within(files);
+        let is_whole = word.contains('(') && self.items.iter().any(is_whole);
+        Written::of(word).filter(|_| !is_whole)
+    }
+
     /// What stands nearest to the path `word` in `files`; none for a name alone, and for the path of a module or of another
     /// repository.
     pub fn nearest(
@@ -434,10 +443,11 @@ impl Index {
         let is_code = |item: &Item| {
             item.is_there() && item.is_within(files) && item.what != What::Type
         };
-        Some(match self.named(name, is_code).is_empty() {
-            true => Nearest::Owner(owner),
-            false => Nearest::Named(self.meant(name, files)),
-        })
+        let named = match self.named(name, is_code).is_empty() {
+            true => Meant::Nothing,
+            false => self.meant(name, files),
+        };
+        Some(Nearest { owner, named })
     }
 
     /// The lines on which the compiler told it of each name.
