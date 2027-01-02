@@ -1,8 +1,5 @@
-//! Checks as they are written and run, over the compiler's facts of `cases.rs`.
-//!
-//! `cases.hex` is what the program that writes the facts says of `cases.rs`, compiled as a library called `cases` in
-//! edition 2024, and `program.hex` the same of it as a program; `small.hex` is that of `small.rs`. Whoever changes one of them has
-//! its facts written anew, as `driver/README.md` says.
+//! Checks as they are written and run, over the facts that our clippy writes of `cases.rs`, compiled as a library called
+//! `cases`, and once as a program, and of `small.rs`.
 
 mod language;
 mod library;
@@ -17,8 +14,11 @@ mod words;
 use std::{
     fs,
     path::Path,
+    process::Command,
+    sync::LazyLock,
 };
 
+use co_facts::flow::ASKED;
 use co_intents::{
     Answer,
     Bound,
@@ -30,26 +30,58 @@ use co_intents::{
 };
 use tempfile::TempDir;
 
+/// The facts of `cases.rs` as a library.
+static CASES: LazyLock<Vec<u8>> = LazyLock::new(|| written("cases", "lib"));
+
+/// Those of `small.rs`.
+static SMALL: LazyLock<Vec<u8>> = LazyLock::new(|| written("small", "lib"));
+
+/// The facts that our clippy writes of a file beside this one as a crate of its name and of this type.
+fn written(name: &str, crate_type: &str) -> Vec<u8> {
+    let made = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../clippy/1.101.0/target/release/co-clippy"
+    );
+    let clippy = option_env!("TESTED_CLIPPY").unwrap_or(made);
+    let sysroot = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .env("RUSTUP_TOOLCHAIN", "1.101.0")
+        .output()
+        .expect("the compiler");
+    let sysroot = String::from_utf8(sysroot.stdout).expect("a path");
+    let sysroot = Path::new(sysroot.trim_end());
+    let folder = TempDir::new().expect("a folder");
+    let done = Command::new(clippy)
+        .args(["rustc", "--crate-name", name, "--crate-type", crate_type])
+        .args(["--edition", "2024", "--emit", "metadata", "--out-dir"])
+        .arg(folder.path())
+        .arg(format!("{name}.rs"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/intents"))
+        .env_remove("CARGO_MANIFEST_DIR")
+        .env(ASKED, "1")
+        .env("SYSROOT", sysroot)
+        .env("DYLD_LIBRARY_PATH", sysroot.join("lib"))
+        .env("LD_LIBRARY_PATH", sysroot.join("lib"))
+        .output()
+        .expect("our clippy, which `clippy/build.sh` builds");
+    assert!(
+        done.status.success(),
+        "{}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+    fs::read(folder.path().join(format!("{name}.flow"))).expect("the facts")
+}
+
 /// A folder that holds the facts of `cases.rs`.
 fn facts() -> TempDir {
     let folder = TempDir::new().expect("a folder");
-    lay(folder.path(), "cases.facts");
+    lay(folder.path(), "cases.flow");
     folder
 }
 
 /// Writes the facts of `cases.rs` into a file of `folder`.
 fn lay(folder: &Path, file: &str) {
-    lay_all(folder, file, include_str!("cases.hex"));
-}
-
-/// Writes these facts there.
-fn lay_all(folder: &Path, file: &str, digits: &str) {
-    let digits = digits.lines().flat_map(str::bytes);
-    let digits: Vec<u8> = digits
-        .map(|digit| char::from(digit).to_digit(16).expect("a digit") as u8)
-        .collect();
-    let bytes: Vec<u8> = digits.chunks(2).map(|two| two[0] * 16 + two[1]).collect();
-    fs::write(folder.join(file), bytes).expect("the facts");
+    fs::write(folder.join(file), &*CASES).expect("the facts");
 }
 
 /// What the one check of `text` finds.

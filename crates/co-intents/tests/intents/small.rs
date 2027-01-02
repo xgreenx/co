@@ -1,4 +1,4 @@
-//! What the tests of the language's words ask about. Nothing here runs: the facts of it stand in `small.hex`.
+//! What the tests of the language's words ask about. Nothing here runs.
 
 use std::time::Duration;
 
@@ -670,6 +670,9 @@ pub trait Later {
 }
 pub async fn drops_a_later_one(one: &dyn Later) {
     let _ = one.sends().await;
+}
+pub async fn asks_a_later_one(one: &dyn Later) -> bool {
+    one.sends().await.is_ok()
 }
 pub const MOST: u32 = 100;
 pub const AS_MANY: u32 = 100;

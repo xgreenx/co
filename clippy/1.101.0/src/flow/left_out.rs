@@ -10,7 +10,7 @@ use std::{
     },
 };
 
-use co_intents::facts::LeftOut;
+use co_facts::flow::LeftOut;
 use rustc_ast::{
     Arm,
     AssocItem,
@@ -65,7 +65,7 @@ use rustc_span::{
     sym,
 };
 
-use crate::bodies::Reader;
+use super::bodies::Reader;
 
 impl Reader<'_> {
     /// The names in a file that the compiler did not read for the crate; none where it is no whole file of Rust.

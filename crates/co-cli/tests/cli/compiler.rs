@@ -44,6 +44,7 @@ use co_callers::{
     Limits,
     MAKER,
     ReadBy,
+    Shelf,
     Started,
     USUAL,
 };
@@ -712,6 +713,70 @@ fn a_repository_that_a_task_alone_names_is_read_as_other_people_s() -> Outcome {
         main: "main".to_owned(),
     });
     assert_eq!(says(&compiler, "nobody/station", Place::Main)?, "");
+    Ok(())
+}
+
+/// Breaks: lose the code of an index's functions as the folder of its build gets its own name again, goes, or is built in once
+/// more before a shelf keeps the index; or leave files that no index has.
+#[test]
+fn the_code_of_functions_comes_to_the_shelf() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let clone = world.path().join("station");
+    fs::create_dir_all(clone.join("src"))?;
+    clone.init("main");
+    let package = "name = \"station\"\nversion = \"0.1.0\"\n";
+    let manifest = format!("[package]\n{package}edition = \"2024\"\n");
+    fs::write(clone.join("Cargo.toml"), manifest)?;
+    let lock = format!("version = 4\n\n[[package]]\n{package}");
+    fs::write(clone.join("Cargo.lock"), lock)?;
+    fs::write(clone.join("src/lib.rs"), "pub fn depart() {}\n")?;
+    let commit: Sha = clone.commit_all("a train").parse()?;
+    // The system has no sandbox of its own everywhere. Cargo starts the same program for each crate.
+    let program = world.path().join("co");
+    let does = format!(
+        "#!/bin/sh\n[ \"$1\" = callers ] && set -- \"$@\" --in-a-fence\nexec '{}' \"$@\"\n",
+        env!("CARGO_BIN_EXE_co")
+    );
+    fs::write(&program, does)?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let mut env = Env::current();
+    env.0.insert("CO_CLIPPY".into(), TESTED.into());
+    let compiler = OwnCompiler {
+        program,
+        env,
+        ..compiler(world.path(), &[])?
+    };
+    let repo: Repo = "acme/station".parse()?;
+    let by = ReadBy {
+        functions: true,
+        ..ReadBy::default()
+    };
+    let made = || {
+        let read = ToRead::of(&commit, &by);
+        compiler.index(&repo, Place::Main, &clone, read)
+    };
+    let (first, second) = (made()?, made()?);
+    let station = compiler.folder.join("acme/station");
+    fs::remove_dir_all(station.join("main"))?;
+    let left = station.join("taken-1-one.flows");
+    fs::create_dir(&left)?;
+    compiler.keep_only(&[(repo.clone(), Some([Place::Main].into()))].into());
+    assert!(!left.exists(), "a daemon that ended left it");
+    for (state, index) in [("first", first), ("second", second)] {
+        let state = world.path().join(state);
+        Shelf::of(&state, &repo).keep(&index, None)?;
+        let written = String::from_utf8(index.written()?)?;
+        let room = fs::read_dir(state.join("indexes/acme/station/flows"))?;
+        let mut kept = 0;
+        for one in room {
+            let name = one?.file_name().to_string_lossy().into_owned();
+            kept += usize::from(written.contains(&format!("{{\"file\":\"{name}\"}}")));
+        }
+        assert!(kept > 0, "{written}");
+    }
+    let code = fs::read_dir(&station)?.filter_map(Result::ok);
+    let code = code.filter(|one| one.file_name().to_string_lossy().contains("flows"));
+    assert_eq!(code.count(), 0, "it goes with its index");
     Ok(())
 }
 
@@ -1805,7 +1870,7 @@ fn the_table_says_how_each_repository_is_read() -> Outcome {
     };
     assert_eq!(compiler.settings(&repos)[&one], USUAL);
     let told = says(
-        "[features]\n\"acme/one\" = [\"more\", \"a/rest\"]\n[limits]\npart = \"1h\"\nfacts_mb = 512\n",
+        "functions = [\"acme/one\"]\n[features]\n\"acme/one\" = [\"more\", \"a/rest\"]\n[limits]\npart = \"1h\"\nfacts_mb = 512\n",
     )?;
     let limits = Limits {
         part: Duration::from_secs(60 * 60),
@@ -1817,6 +1882,7 @@ fn the_table_says_how_each_repository_is_read() -> Outcome {
         ReadBy {
             features,
             limits,
+            functions: true,
             target: None
         }
     );
@@ -1826,6 +1892,7 @@ fn the_table_says_how_each_repository_is_read() -> Outcome {
         ReadBy {
             features,
             limits,
+            functions: false,
             target: None
         }
     );
@@ -1842,6 +1909,7 @@ fn the_table_says_how_each_repository_is_read() -> Outcome {
         "[limits]\npart = \"25h\"\n",
         "[limits]\nfacts_mb = 0\n",
         "[features]\n\"acme/one\" = [\"--all\"]\n",
+        "functions = [\"acme\"]\n",
         "[features]\nacme = [\"more\"]\n",
     ] {
         assert!(says(wrong)?.is_empty(), "{wrong}");
@@ -1870,11 +1938,13 @@ fn a_build_is_told_its_features_and_its_limits() -> Outcome {
             part: Duration::from_secs(90 * 60),
             facts_mb: 512,
         },
+        functions: true,
         target: None,
     };
     let at = Place::Request(7);
     let made = compiler.index(&repo, at, world.path(), ToRead::of(&commit, &read_by));
-    let words = "--feature=more --feature=a/rest --part=1h 30m --facts-mb=512";
+    let words =
+        "--feature=more --feature=a/rest --functions --part=1h 30m --facts-mb=512";
     let told = made.expect_err("no commit").to_string();
     assert_eq!(told, words);
     Ok(())

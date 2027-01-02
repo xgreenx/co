@@ -1,6 +1,10 @@
 //! What the facts do not tell of.
 
-use super::CrateFacts;
+use super::{
+    Beside,
+    CrateFacts,
+};
+use co_facts::flow::stands_apart;
 use std::{
     collections::{
         BTreeMap,
@@ -9,9 +13,6 @@ use std::{
     fmt,
     path::Path,
 };
-
-/// The folders of a package that cargo builds for tests, measurements and examples alone.
-const APART: [&str; 3] = ["benches", "examples", "tests"];
 
 /// Why code was not seen.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -90,16 +91,15 @@ impl Unseen {
             }
         }
         for one in facts {
-            for (file, words) in one.around().filter(|(file, _)| !read.contains(file)) {
+            for Beside { file, words } in
+                one.around().filter(|one| !read.contains(one.file))
+            {
                 all.insert(Self {
                     file: file.to_owned(),
                     lines: None,
                     name: None,
                     why: one.why(file, &modules),
-                    words: words
-                        .iter()
-                        .map(|word| one.text(*word).to_owned())
-                        .collect(),
+                    words: words.into_iter().map(str::to_owned).collect(),
                 });
             }
         }
@@ -107,14 +107,12 @@ impl Unseen {
     }
 }
 
-/// Whether a file, as its package names it, is there for tests, measurements or examples alone.
-pub fn stands_apart(below: &Path) -> bool {
-    let first = below.components().next();
-    first.is_some_and(|first| APART.iter().any(|name| first.as_os_str() == *name))
+trait Misses {
+    /// Why no crate read this file of the package.
+    fn why(&self, file: &str, modules: &BTreeMap<&str, Why>) -> Why;
 }
 
-impl CrateFacts {
-    /// Why no crate read this file of the package.
+impl Misses for CrateFacts {
     fn why(&self, file: &str, modules: &BTreeMap<&str, Why>) -> Why {
         let below = Path::new(file).strip_prefix(self.package()).ok();
         if below.is_some_and(stands_apart) {

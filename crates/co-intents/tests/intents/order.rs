@@ -133,3 +133,14 @@ fn what_may_run_it_unseen_is_named() {
         ]
     );
 }
+
+/// Break: count the call of an async function as its run, where nobody waits for it or somebody does later.
+#[test]
+fn an_async_function_that_is_called_has_not_run_for_sure() {
+    let open = told(["never", "behind", "before", "dropped"].map(|name| (name, Open)));
+    for must in ["after", "not after"] {
+        let asked =
+            format!("find call of futures::seen\nmust {must} call of futures::save");
+        assert_eq!(says(&asked), open, "{must}");
+    }
+}

@@ -6,6 +6,7 @@
 use crate::{
     Index,
     Limits,
+    flows::FlowName,
     reader::Taken as _,
 };
 use co_core::Sha;
@@ -130,6 +131,9 @@ pub struct Note {
     /// How much the last build of it might take.
     #[serde(default, skip_serializing_if = "Limits::is_usual")]
     pub limits: Limits,
+    /// The files that hold the code of its crates: as long as this names one, it stays.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) flows: BTreeSet<FlowName>,
     /// What the commit gave.
     pub reading: Reading,
 }

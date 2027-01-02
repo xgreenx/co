@@ -47,11 +47,14 @@
 //! Once a function is handed on, whatever runs one that the code does not name there may run it: a function out of a
 //! field or a list, behind `dyn`, in a `Drop`, an operator, an iterator, a future or a value made at its first use. Behind
 //! such a call a question about `after` or `then` is a [`Truth::DoesNotHoldUnless`] where one way lacks the step but for
-//! it, and a [`Truth::HoldsUnless`] where all else is known to hold. Three ways are not seen, and an answer does not count them:
+//! it, and a [`Truth::HoldsUnless`] where all else is known to hold. Behind a call of an async function of ours it is not
+//! known: that makes a future, and the facts do not tell whether somebody waited for it. Four ways are not seen, and an answer
+//! does not count them:
 //!
 //! - what a panic hook, a signal handler or `atexit` runs
 //! - what a thread that was started elsewhere runs meanwhile
 //! - a function in a private field of another crate's type, where the type does not show it
+//! - that an async function of another crate runs only where somebody waits for it: its call counts as its run
 
 #![deny(dead_code)]
 #![deny(missing_docs)]

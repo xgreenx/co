@@ -22,6 +22,7 @@ use co_intents::{
     Program,
     Truth,
     facts::{
+        Beside,
         Block,
         Body,
         Call,
@@ -131,7 +132,7 @@ fn answer(drafts: Vec<Draft>, check: &str, bound: Bound) -> Answer {
     let folder = TempDir::new().expect("a folder");
     for (at, draft) in drafts.into_iter().enumerate() {
         let bytes = draft.written().expect("facts");
-        fs::write(folder.path().join(format!("{at}.facts")), bytes).expect("a file");
+        fs::write(folder.path().join(format!("{at}.flow")), bytes).expect("a file");
     }
     let facts = CrateFacts::read(folder.path()).expect("facts");
     let program = Program::new(&facts);
@@ -606,7 +607,9 @@ fn a_file_that_no_crate_read_is_found_by_its_words() {
     let unread = draft.name("src/windows.rs".to_owned());
     let word = draft.name("act".to_owned());
     draft.files = vec![read];
-    draft.around = vec![(read, Vec::new()), (unread, vec![word])];
+    draft.around = [(read, Vec::new()), (unread, vec![word])]
+        .map(|(file, words)| Beside { file, words })
+        .into();
     let check = "check it\nfind call of act\nmust in calls";
     let answer = answer(vec![draft], check, Bound::default());
     assert_eq!(

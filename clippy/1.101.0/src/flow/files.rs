@@ -11,13 +11,16 @@ use std::{
     },
 };
 
-use co_intents::facts::stands_apart;
+use co_facts::flow::{
+    Beside,
+    stands_apart,
+};
 use rustc_span::{
     SourceFile,
     def_id::LOCAL_CRATE,
 };
 
-use crate::bodies::Reader;
+use super::bodies::Reader;
 
 impl Reader<'_> {
     /// Takes in the crate's files, what it leaves out of them, and the other files of its package.
@@ -58,7 +61,7 @@ impl Reader<'_> {
             };
             let words = words.into_iter().map(|word| self.draft.name(word));
             let words = words.collect();
-            self.draft.around.push((name, words));
+            self.draft.around.push(Beside { file: name, words });
         }
         self.draft.package = package.display().to_string();
         Ok(())

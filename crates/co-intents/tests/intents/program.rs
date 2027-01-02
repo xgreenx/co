@@ -1,10 +1,12 @@
 //! `co-intents` as it is called, and the folder that it reads.
 
 use super::{
+    CASES,
     facts,
     lay,
-    lay_all,
+    written,
 };
+use co_intents::CrateFacts;
 use std::{
     fs,
     path::Path,
@@ -85,7 +87,7 @@ fn the_same_check_has_the_same_answer() {
 #[test]
 fn two_bodies_with_one_path_both_count() {
     let folder = facts();
-    lay(folder.path(), "twin.facts");
+    lay(folder.path(), "twin.flow");
     let check = "check it\nfind call of Store::write\nwhere in from_path\n\
                  must arg path from call of Home::path";
     let (code, out, _) = called(folder.path(), check);
@@ -108,11 +110,11 @@ fn a_folder_without_facts_is_refused() {
     );
     assert_eq!(called(folder.path(), check), empty);
 
-    fs::write(folder.path().join("a.facts"), "").expect("a file");
+    fs::write(folder.path().join("a.flow"), "").expect("a file");
     let (code, _, err) = called(folder.path(), check);
     assert_eq!(code, Some(2));
     assert!(
-        err.starts_with(&format!("{shown}/a.facts holds no facts: ")),
+        err.starts_with(&format!("{shown}/a.flow: it holds no facts: ")),
         "{err}"
     );
 }
@@ -120,7 +122,7 @@ fn a_folder_without_facts_is_refused() {
 /// What `co-intents` says of facts whose bytes `change` has changed.
 fn refused(change: impl FnOnce(&mut Vec<u8>)) -> String {
     let folder = facts();
-    let file = folder.path().join("cases.facts");
+    let file = folder.path().join("cases.flow");
     let mut bytes = fs::read(&file).expect("the facts");
     change(&mut bytes);
     fs::write(&file, bytes).expect("the facts");
@@ -136,7 +138,7 @@ fn damaged_facts_are_refused() {
         let last = bytes.last_mut().expect("a byte");
         *last = !*last;
     });
-    assert_eq!(err, "/cases.facts is damaged: have it made anew\n");
+    assert_eq!(err, "/cases.flow: it is damaged: have it made anew\n");
 }
 
 #[test]
@@ -144,7 +146,7 @@ fn facts_of_another_form_are_refused() {
     let err = refused(|bytes| bytes[0] = 99);
     assert_eq!(
         err,
-        "/cases.facts holds facts of form 99, and this program reads form 7: have them made anew\n"
+        "/cases.flow: it holds facts of form 99, and this program reads form 7: have them made anew\n"
     );
 }
 
@@ -169,7 +171,8 @@ fn what_was_not_read_is_listed_with_the_reason() {
 #[test]
 fn the_same_code_as_a_program_has_the_same_answers() {
     let program = TempDir::new().expect("a folder");
-    lay_all(program.path(), "cases.facts", include_str!("program.hex"));
+    fs::write(program.path().join("cases.flow"), written("cases", "bin"))
+        .expect("the facts");
     for check in [
         "find call of Store::write\nmust arg path from call of Home::path",
         "find call of act\nmust not after call of checked",
@@ -184,4 +187,13 @@ fn the_same_code_as_a_program_has_the_same_answers() {
         };
         assert_eq!(places(program.path()), places(facts().path()));
     }
+}
+
+/// Only async functions of the cases branch by it, which are read before all others.
+#[test]
+fn another_crates_enum_that_async_code_branches_by_is_known() {
+    let facts = CrateFacts::of(CASES.clone()).expect("the facts");
+    let poll = facts.types().find(|of| of.path == "core::task::poll::Poll");
+    let names = poll.map(|of| of.variants.iter().map(|one| one.name).collect());
+    assert_eq!(names, Some(vec!["Ready", "Pending"]));
 }

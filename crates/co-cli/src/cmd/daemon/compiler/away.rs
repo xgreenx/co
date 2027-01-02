@@ -104,8 +104,11 @@ impl AwayCompiler {
     /// Whether the other machine reads the commits of `repo`.
     fn goes(&self, repo: &Repo) -> Result<bool, Refusal> {
         let lanes = Lanes::if_there(&self.own.build)?;
+        // The files of its functions' code come back from no other machine.
+        let here = Machine::of(&self.own.build).map_err(Refusal::of)?;
         // Of a repository that stands on this computer alone GitHub tells nobody whether strangers read it.
         Ok(self.co.is_some()
+            && !here.keeps_functions(repo)
             && lanes.is_some_and(|lanes| lanes.reads(repo).is_some())
             && self.own.here.place(repo).is_none()
             && self.own.ours()?.holds(repo))

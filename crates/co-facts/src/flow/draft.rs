@@ -1,12 +1,13 @@
 //! A crate's facts as they are put together.
 
 use super::{
+    Beside,
     Body,
-    Index,
     Inside,
     LeftOut,
     Name,
     Type,
+    index::Found,
     stored::Head,
 };
 use std::{
@@ -27,9 +28,8 @@ pub struct Draft {
     pub tests: bool,
     /// The files that the compiler read for it.
     pub files: Vec<Name>,
-    /// The files of code in its package's folder, each with the names in one that the crate does not read and that is
-    /// not there for tests, measurements or examples alone.
-    pub around: Vec<(Name, Vec<Name>)>,
+    /// The files of code in its package's folder.
+    pub around: Vec<Beside<Name>>,
     /// What those that it read hold beside the crate.
     pub left_out: Vec<LeftOut<Name>>,
     /// Its structs and enums, and the enums of others that its code branches by.
@@ -72,7 +72,10 @@ impl Draft {
             .iter()
             .map(|(body, inside)| (body.map(&mut to), inside.map(&mut to)))
             .collect();
-        let index = Index::new(&bodies);
+        let mut found = Found::default();
+        for (body, inside) in &bodies {
+            found.add(body, inside);
+        }
         let mut insides = Vec::new();
         let mut inside_ends = Vec::new();
         for (_, inside) in &bodies {
@@ -93,15 +96,11 @@ impl Draft {
             text_ends,
             inside_ends,
             files: self.files.iter().map(&mut to).collect(),
-            around: self
-                .around
-                .iter()
-                .map(|(file, words)| (to(file), words.iter().map(&mut to).collect()))
-                .collect(),
+            around: self.around.iter().map(|one| one.map(&mut to)).collect(),
             left_out: self.left_out.iter().map(|one| one.map(&mut to)).collect(),
             types: self.types.iter().map(|one| one.map(&mut to)).collect(),
             bodies: bodies.into_iter().map(|(body, _)| body).collect(),
-            index,
+            index: found.into(),
         };
         head.written(&all, &insides)
     }

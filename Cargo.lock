@@ -622,9 +622,12 @@ dependencies = [
 name = "co-facts"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
+ "postcard",
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -687,10 +690,8 @@ dependencies = [
 name = "co-intents"
 version = "0.1.0"
 dependencies = [
- "crc32fast",
+ "co-facts",
  "indexmap",
- "postcard",
- "serde",
  "strsim",
  "tempfile",
  "thiserror 2.0.21",

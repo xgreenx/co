@@ -1,6 +1,7 @@
 //! The words of the language, over the facts of `small.rs`.
 
 use super::{
+    SMALL,
     Says::{
         Holds,
         HoldsUnless,
@@ -8,7 +9,6 @@ use super::{
         NotUnless,
         Open,
     },
-    lay_all,
     says_of,
     told,
 };
@@ -19,12 +19,13 @@ use co_intents::{
     Outcome,
     Program,
 };
+use std::fs;
 use tempfile::TempDir;
 
 /// What the check of these lines finds in `small.rs`.
 fn run(lines: &str) -> Answer {
     let folder = TempDir::new().expect("a folder");
-    lay_all(folder.path(), "small.facts", include_str!("small.hex"));
+    fs::write(folder.path().join("small.flow"), &*SMALL).expect("the facts");
     let facts = CrateFacts::read(folder.path()).expect("facts");
     let checks = Check::read(&format!("check it\n{lines}")).expect("a check");
     let program = Program::new(&facts);
@@ -503,10 +504,10 @@ fn a_failure_is_lost_only_where_nobody_looks_at_it() {
         lost("asked_for_nothing"),
         told([("asked_for_nothing", Not)])
     );
-    // A future tells of a failure too, also where its code is not known.
+    // A future tells of a failure too, also where its code is not known: what an `.await` gives is followed.
     assert_eq!(
         says("find call of Later::sends\nmust not result lost"),
-        told([("drops_a_later_one", Open)])
+        told([("drops_a_later_one", Not), ("asks_a_later_one", Holds)])
     );
 }
 

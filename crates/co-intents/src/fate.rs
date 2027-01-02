@@ -127,10 +127,6 @@ impl<'f> Program<'f> {
                         Ends::On(spot.body, write.to.local)
                     }
                     Makes::VariantOf(of) if fits("Poll", of) => Ends::Passed,
-                    // What is needed behind an `.await` lies in the future itself.
-                    _ if code.facts.kind == Kind::Async => {
-                        Ends::Open(format!("an async function keeps it, {at}"))
-                    }
                     _ => Ends::Used(format!("looked at, {at}")),
                 }
             }

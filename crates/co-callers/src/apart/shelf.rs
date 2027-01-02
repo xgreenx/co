@@ -97,8 +97,13 @@ use std::{
 };
 
 mod older;
+mod room;
 
 use older::Needed;
+use room::{
+    ROOM,
+    ROOMS_OF_STRANGERS,
+};
 
 /// How long a reading stays that no open request needs: the base of a branch may be as old.
 const KEPT: Duration = Duration::from_secs(4 * 24 * 60 * 60);
@@ -232,6 +237,8 @@ impl Kept {
 #[derive(Clone, Debug)]
 pub struct Shelf {
     folder: PathBuf,
+    /// The room of the code of its functions.
+    code: PathBuf,
     /// The folder of the commits that its heads are compared with, where they are not in this one.
     bases: Option<PathBuf>,
     /// Who made what it holds.
@@ -293,6 +300,7 @@ impl Shelf {
             USUAL.clone()
         });
         Shelf {
+            code: folder.join(ROOM),
             folder,
             bases: None,
             source: Source::Run,
@@ -332,6 +340,10 @@ impl Shelf {
     pub fn stranger_s(&self, number: u64) -> Shelf {
         Shelf {
             folder: self.folder.join(STRANGERS).join(number.to_string()),
+            code: self
+                .folder
+                .join(ROOMS_OF_STRANGERS)
+                .join(number.to_string()),
             bases: Some(self.folder.clone()),
             source: self.source,
             read_by: self.read_by.clone(),
@@ -349,6 +361,7 @@ impl Shelf {
         };
         Shelf {
             folder: self.folder.join(POINTED),
+            code: self.folder.join(POINTED).join(ROOM),
             bases: None,
             source: self.source,
             maker: read_by.maker(),
@@ -365,8 +378,10 @@ impl Shelf {
 
     /// The one of the commits that its heads are compared with.
     fn bases(&self) -> Shelf {
+        let folder = self.bases.clone().unwrap_or_else(|| self.folder.clone());
         Shelf {
-            folder: self.bases.clone().unwrap_or_else(|| self.folder.clone()),
+            code: folder.join(ROOM),
+            folder,
             bases: None,
             source: self.source,
             read_by: self.read_by.clone(),
@@ -537,7 +552,30 @@ impl Shelf {
             let path = self.path_of_remarks(index.commit());
             path.pack(&serde_json::to_vec(remarks).map_err(garbled(&path))?)?;
         }
-        self.write((index.commit(), base), reading, Some(index))
+        // Nobody lets a file go between its coming and the index that names it.
+        let names = index.flow_names();
+        let (room, lost) = match self.room_for(&names) {
+            Ok(room) => {
+                let lost = room.as_ref().map(|room| room.take_laid(index));
+                (room, lost.unwrap_or_default())
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the code of a commit is not kept");
+                let why = format!("its file is not kept: {error}");
+                let lost = names.into_iter().map(|name| (name, why.clone()));
+                (None, lost.collect())
+            }
+        };
+        // Who calls whom and what the lints find is worth keeping without the code.
+        let without = (!lost.is_empty()).then(|| {
+            let mut index = index.clone();
+            index.lose(&lost);
+            index
+        });
+        let index = without.as_ref().unwrap_or(index);
+        let written = self.write((index.commit(), base), reading, Some(index));
+        drop(room);
+        written
     }
 
     /// Keeps for the head of `asked` what is kept of its base, where it changes nothing that a build of that reads; false where
@@ -574,8 +612,8 @@ impl Shelf {
         Ok(true)
     }
 
-    /// Keeps what `own` holds of `commit`; false where a build at `now` tells more of it, its list of tests too, and where `own`
-    /// was read with other features.
+    /// Keeps what `own` holds of `commit`; false where a build at `now` tells more of it, its list of tests and the code of its
+    /// functions too, and where `own` was read with other features.
     pub fn takes(
         &self,
         own: &Shelf,
@@ -589,6 +627,13 @@ impl Shelf {
             return Ok(false);
         }
         self.folder.make_own().map_err(failed(&self.folder))?;
+        let names = own.note(commit)?.map(|note| note.flows).unwrap_or_default();
+        let room = self.room_for(&names)?;
+        if let Some(room) = &room
+            && !room.take_from(own, &names).is_empty()
+        {
+            return Ok(false);
+        }
         // Whoever finds the index looks for the list beside it.
         for place in [Shelf::path_of_tests, Shelf::path] {
             let from = place(own, commit);
@@ -597,6 +642,7 @@ impl Shelf {
                 path.replace_with(&kept).map_err(failed(&path))?;
             }
         }
+        drop(room);
         self.holds(commit)
     }
 
@@ -660,6 +706,7 @@ impl Shelf {
             also_into,
             tries: 0,
             limits: self.read_by.limits,
+            flows: BTreeSet::new(),
             reading: Reading::None(NoIndex::Never(Why::Untouched)),
         };
         self.write_note(head, note, None)
@@ -681,6 +728,7 @@ impl Shelf {
             also_into: BTreeSet::new(),
             tries,
             limits: self.read_by.limits,
+            flows: index.map(Index::flow_names).unwrap_or_default(),
             reading,
         };
         self.write_note(commit, note, index)
@@ -827,7 +875,8 @@ impl Shelf {
         self.kept(TESTS)?.make_room(&needed, MOST_OF_TESTS)?;
         self.kept(&Shelf::remarked())?
             .make_room(&needed, MOST_OF_REMARKS)?;
-        self.kept(RAN)?.make_room(&needed, MOST_OF_TESTS)
+        self.kept(RAN)?.make_room(&needed, MOST_OF_TESTS)?;
+        self.sweep(&needed)
     }
 
     /// Lets go of what the strangers' requests gave, but for the head of each that is open and the `reviewed` ones, and adds the
@@ -838,6 +887,15 @@ impl Shelf {
         reviewed: &ReviewedHeads,
         needed: &mut Needed,
     ) -> Result<(), ShelfError> {
+        let is_judged =
+            |number: &u64| open.contains_key(number) || reviewed.contains_key(number);
+        for (name, room) in self.folder.join(ROOMS_OF_STRANGERS).files()? {
+            if !name.parse().is_ok_and(|number| is_judged(&number)) {
+                fs::remove_dir_all(&room)
+                    .if_there()
+                    .map_err(failed(&room))?;
+            }
+        }
         for (name, folder) in self.folder.join(STRANGERS).files()? {
             let number = name.parse::<u64>().ok();
             let head = number.and_then(|number| open.get(&number));
@@ -863,6 +921,7 @@ impl Shelf {
                     fs::remove_file(&path).if_there().map_err(failed(&path))?;
                 }
             }
+            shelf.sweep(&needed.all)?;
         }
         Ok(())
     }

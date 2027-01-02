@@ -182,7 +182,9 @@ impl<'p, 'f> Order<'p, 'f> {
     fn find_some(&mut self) {
         for body in self.deed.bodies() {
             let program = self.program;
-            if program.bodies[body].facts.kind == Kind::Closure {
+            if program.bodies[body].facts.kind == Kind::Closure
+                && !self.sure(body).is_empty()
+            {
                 self.some_at.extend(&program.ran(body).places);
             }
         }
@@ -329,7 +331,16 @@ impl<'p, 'f> Order<'p, 'f> {
             one.last = at;
         };
         for spot in self.deed.within(body) {
-            done(spot.block, spot.at);
+            let block = &code.blocks()[spot.block];
+            let late = match &block.end {
+                End::Call(call) if spot.at == block.writes.len() => {
+                    self.is_late(body, call)
+                }
+                _ => false,
+            };
+            if !late {
+                done(spot.block, spot.at);
+            }
         }
         for (block, call) in code.calls() {
             let known = || self.program.body(body, call.real);
@@ -340,9 +351,20 @@ impl<'p, 'f> Order<'p, 'f> {
         sure
     }
 
-    /// Whether the call is the step itself.
+    /// Whether the call is of the function that the step is a call of.
     fn is_one(&self, call: &Call<&str>) -> bool {
         self.deed.is_called(call)
+    }
+
+    /// Whether the call is the step and only makes a future of one of ours, whose code runs where somebody waits for it.
+    fn is_late(&self, body: usize, call: &Call<&str>) -> bool {
+        let program = self.program;
+        let known = || program.body(body, call.real);
+        let by_trait = || program.implementing(call.to).into_iter();
+        let mut runs = known()
+            .into_iter()
+            .chain(call.dynamic.then(by_trait).into_iter().flatten());
+        self.is_one(call) && runs.any(|one| program.is_async(one))
     }
 
     /// Whether the code that a call runs was read.
@@ -377,6 +399,13 @@ impl<'p, 'f> Order<'p, 'f> {
         if !by_name && program.is_unnamed(call) {
             let how = || "a function that was handed on runs there".to_owned();
             return self.handed.then(|| (how(), false));
+        }
+        if self.is_late(body, call) {
+            let how = format!(
+                "{} is async, and the facts do not tell whether somebody waited for it",
+                name()
+            );
+            return Some((how, false));
         }
         if may(call.real) {
             return Some((format!("{} does it in some cases", name()), false));
