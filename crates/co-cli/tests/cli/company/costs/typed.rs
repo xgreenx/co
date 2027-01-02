@@ -314,6 +314,14 @@ pub(super) const TYPED: &[Typed] = &[
         0,
         "git names the last commit, whose index is looked for",
     )]),
+    // It ends with 2: no build left facts of a commit of the clone.
+    typed("developer", "check || [ $? = 2 ]")
+        .given("check it stops\nfind  call of stop\nmust  in start\n")
+        .may(&[grows(
+            What::Programs,
+            0,
+            "git names the last commit, whose facts are looked for",
+        )]),
     typed("developer", "commands"),
     typed("developer", "unreleased"),
     typed("developer", "free-functions")
@@ -358,6 +366,7 @@ pub(super) const ASKS: &[Asks] = &[
         "msg shortened c-1 --after 40000",
         &["member.shortened"],
     ),
+    asks("developer", "msg relaid c-1", &["member.relaid"]),
     asks("developer", "msg taken M-0001", &["msg.taken"]),
     asks(
         "developer",

@@ -1953,7 +1953,7 @@ fn a_build_is_told_its_features_and_its_limits() -> Outcome {
 /// Whoever starts a build names the fence that stands around it already, as a run on a machine without macOS does. Breaks: put
 /// a second one inside; pass over a folder that the build is to find; take a word for the compiler from the caller or the
 /// project; where the system has no fence, compile without that word; or answer another machine by the commit that this one
-/// knows, without the tree that was read, or where the build failed.
+/// knows, without the tree that was read or the code of functions that it asks for, or where the build failed.
 #[test]
 fn a_build_in_its_caller_s_fence_gets_no_other() -> Outcome {
     let world = tempfile::tempdir()?;
@@ -2018,7 +2018,7 @@ fn a_build_in_its_caller_s_fence_gets_no_other() -> Outcome {
     let index = fs::read_to_string(made.with_extension("index"))?;
     assert!(index.contains("depart"), "{index}");
     assert!(!index.contains("was not read"), "{index}");
-    let made_it = make(&["--in-a-fence", &answers])?;
+    let made_it = make(&["--in-a-fence", "--functions", &answers])?;
     assert!(made_it.success(), "{made_it}");
     let mut answer = String::new();
     GzDecoder::new(File::open(&came)?).read_to_string(&mut answer)?;
@@ -2027,6 +2027,14 @@ fn a_build_in_its_caller_s_fence_gets_no_other() -> Outcome {
         "{answer}"
     );
     assert!(!answer.contains(&commit), "{answer}");
+    let laid = fs::read_dir(came.with_extension("flows"))?;
+    let laid = laid.map(|one| Ok(one?.file_name().to_string_lossy().into_owned()));
+    let laid: Vec<String> = laid.collect::<io::Result<_>>()?;
+    let is_named = |name: &String| answer.contains(&format!("{{\"file\":\"{name}\"}}"));
+    assert!(
+        !laid.is_empty() && laid.iter().all(is_named),
+        "{laid:?}: {answer}"
+    );
     let tree = clone.run(&["rev-parse", "HEAD^{tree}"]);
     assert!(answer.contains(&format!("\"tree\":\"{tree}\"")), "{answer}");
     Ok(())

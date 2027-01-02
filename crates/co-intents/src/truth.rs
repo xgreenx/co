@@ -37,52 +37,12 @@ pub enum Truth {
     Holds,
     /// It does not; why, where there is more to say than that.
     DoesNotHold(String),
+    /// It does not, unless a call that names no function runs the step there: which call, and why not.
+    DoesNotHoldUnless(String),
+    /// It does, unless such a call runs the step there: which call.
+    HoldsUnless(String),
     /// The facts do not tell, and why.
     NotKnown(String),
-}
-
-impl Truth {
-    pub(crate) const NO: Self = Self::DoesNotHold(String::new());
-
-    pub(crate) fn of(holds: bool) -> Self {
-        if holds { Self::Holds } else { Self::NO }
-    }
-
-    /// Whether both hold: one that does not settles it.
-    pub(crate) fn and(self, other: Self) -> Self {
-        match (self, other) {
-            (no @ Self::DoesNotHold(_), _) | (_, no @ Self::DoesNotHold(_)) => no,
-            (open @ Self::NotKnown(_), _) | (_, open @ Self::NotKnown(_)) => open,
-            _ => Self::Holds,
-        }
-    }
-
-    /// Whether one of them holds: one that does settles it.
-    pub(crate) fn or(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Holds, _) | (_, Self::Holds) => Self::Holds,
-            (open @ Self::NotKnown(_), _) | (_, open @ Self::NotKnown(_)) => open,
-            (Self::DoesNotHold(one), Self::DoesNotHold(two)) => {
-                Self::DoesNotHold(if one.is_empty() { two } else { one })
-            }
-        }
-    }
-
-    pub(crate) fn not(self) -> Self {
-        match self {
-            Self::Holds => Self::NO,
-            Self::DoesNotHold(_) => Self::Holds,
-            open => open,
-        }
-    }
-
-    /// The same, but not known for this reason where it would be a no.
-    pub(crate) fn or_unknown(self, why: impl FnOnce() -> String) -> Self {
-        match self {
-            Self::DoesNotHold(_) => Self::NotKnown(why()),
-            told => told,
-        }
-    }
 }
 
 /// On which ways something has to be so.
@@ -91,6 +51,90 @@ pub(crate) enum Asked {
     Every,
     Some,
     No,
+}
+
+/// How the ways to a place fit one line of a check: whether one fits, why one does not, and why one is not known.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Fit {
+    pub(crate) yes: bool,
+    pub(crate) no: Option<String>,
+    pub(crate) open: Option<String>,
+    /// Where it hangs on a call alone that names no function.
+    pub(crate) unless: Option<Unless>,
+}
+
+/// What a way says that ends well or badly unless a call which names no function does the step.
+#[derive(Clone, Debug)]
+pub(crate) struct Unless {
+    /// Whether it fits unless that call does it.
+    pub(crate) fits: bool,
+    pub(crate) why: String,
+}
+
+impl Fit {
+    pub(crate) fn yes() -> Self {
+        Self {
+            yes: true,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn open(why: String) -> Self {
+        Self {
+            open: Some(why),
+            ..Self::default()
+        }
+    }
+
+    /// Whether every way fits.
+    pub(crate) fn fits(&self) -> bool {
+        self.yes && self.no.is_none() && self.open.is_none() && self.unless.is_none()
+    }
+
+    /// Whether no way does.
+    pub(crate) fn fails(&self) -> bool {
+        self.no.is_some() && !self.yes && self.open.is_none() && self.unless.is_none()
+    }
+
+    /// Whether no way does, unless a call that names no function does the step.
+    fn fails_unless(&self) -> bool {
+        let hangs = self.unless.as_ref().is_some_and(|unless| !unless.fits);
+        hangs && !self.yes && self.open.is_none()
+    }
+
+    /// The fit of several conditions of which one has to hold, where they are read apart: one that holds settles it.
+    pub(crate) fn either(all: Vec<Self>) -> Self {
+        let mut left = Vec::new();
+        let (mut first, mut hangs) = (None, None);
+        for one in all {
+            if one.fits() {
+                return one;
+            }
+            if one.fails() {
+                first.get_or_insert(one);
+            } else if one.fails_unless() {
+                hangs.get_or_insert(one);
+            } else {
+                left.push(one);
+            }
+        }
+        match (left.pop(), left.is_empty()) {
+            (Some(mut one), true) => {
+                // Where that one lacks, the other may have held.
+                if let Some(hangs) = hangs
+                    && one.no.take().is_some()
+                {
+                    one.unless = hangs.unless;
+                }
+                one
+            }
+            (Some(_), false) => Self::open(
+                "some ways do the one and some the other, which is not followed together"
+                    .to_owned(),
+            ),
+            (None, _) => hangs.or(first).unwrap_or_default(),
+        }
+    }
 }
 
 /// Why a way says what it says, written only where an answer shows it; none where there is no more to say.
@@ -107,19 +151,23 @@ impl<'w> Why<'w> {
     }
 }
 
-/// What the ways to one place say together: for each of yes, no and not known, what the first way said that says it.
+/// What the ways to one place say together: for each of yes, in part, no and not known, what the first way said that says it.
 /// Ways are only ever added.
 #[derive(Clone, Default)]
 pub(crate) struct Ways<'w, 'f> {
     yes: Option<Why<'w>>,
+    /// What is from there, and what lies beside that is not.
+    part: Option<(Why<'w>, Why<'w>)>,
     no: Option<Why<'w>>,
     open: Option<Why<'w>>,
+    /// The no of a way on which a call that names no function may have done it, and that call.
+    unless: Option<(Why<'w>, Rc<str>)>,
     /// What the ways hang on that take it from what their function is given.
     given: BTreeSet<Place<&'f str>>,
     /// Whether a no is of something that is there, and not of a list or a text in which nothing lies yet.
     solid: bool,
-    /// Whether something lies beside what says yes, such as another element of a list.
-    partly: bool,
+    /// What lies beside that of what the function is given and is not from there.
+    beside: Option<Why<'w>>,
     /// Whether only one piece is read of what the function is given.
     picked: bool,
 }
@@ -140,6 +188,14 @@ impl<'w, 'f> Ways<'w, 'f> {
         }
     }
 
+    /// A yes or a no, with what there is to say of it.
+    pub(crate) fn told(holds: bool, why: impl Fn() -> String + 'w) -> Self {
+        match holds {
+            true => Self::yes(why),
+            false => Self::no(why),
+        }
+    }
+
     /// A no with no more to say.
     pub(crate) fn nothing() -> Self {
         Self {
@@ -156,15 +212,9 @@ impl<'w, 'f> Ways<'w, 'f> {
         }
     }
 
-    /// The same, where something lies beside that nobody looked at.
-    pub(crate) fn in_part(mut self) -> Self {
-        self.partly = true;
-        self
-    }
-
     /// The ways of one piece of it: where something else lies beside what says yes, that piece may be it.
     pub(crate) fn one_piece(mut self, why: impl Fn() -> String + 'w) -> Self {
-        if self.partly {
+        if self.part.is_some() || self.beside.is_some() {
             return self.unsure(why);
         }
         self.picked |= self.hangs();
@@ -209,23 +259,36 @@ impl<'w, 'f> Ways<'w, 'f> {
         self
     }
 
-    /// Adds the ways of another, and tells whether one says what none said yet.
-    pub(crate) fn add(&mut self, other: Self) -> bool {
-        let pairs = [
-            (&mut self.yes, other.yes),
-            (&mut self.no, other.no),
-            (&mut self.open, other.open),
-        ];
-        let mut new = false;
-        for (mine, theirs) in pairs {
-            if mine.is_none() && theirs.is_some() {
-                *mine = theirs;
-                new = true;
+    /// Adds what the function is given, in the place of that which the ways hung on.
+    pub(crate) fn fill(&mut self, mut given: Self) {
+        if let Some(beside) = self.beside.take() {
+            if let Some(yes) = given.yes.take() {
+                given.part.get_or_insert((yes, beside.clone()));
+            }
+            if given.hangs() {
+                given.beside.get_or_insert(beside);
             }
         }
+        self.add(given);
+    }
+
+    /// Adds the ways of another, and tells whether one says what none said yet.
+    pub(crate) fn add(&mut self, other: Self) -> bool {
+        fn take<T>(mine: &mut Option<T>, theirs: Option<T>) -> bool {
+            let new = mine.is_none() && theirs.is_some();
+            if new {
+                *mine = theirs;
+            }
+            new
+        }
+        let mut new = take(&mut self.yes, other.yes);
+        new |= take(&mut self.part, other.part);
+        new |= take(&mut self.no, other.no);
+        new |= take(&mut self.open, other.open);
+        new |= take(&mut self.unless, other.unless);
+        new |= take(&mut self.beside, other.beside);
         for (mine, theirs) in [
             (&mut self.solid, other.solid),
-            (&mut self.partly, other.partly),
             (&mut self.picked, other.picked),
         ] {
             new |= theirs && !*mine;
@@ -236,31 +299,48 @@ impl<'w, 'f> Ways<'w, 'f> {
         new || self.given.len() > given
     }
 
-    /// Whether every way so far says yes: what is made of this and more is from there, whatever the rest is.
-    pub(crate) fn settled(&self) -> bool {
-        self.yes.is_some()
-            && self.no.is_none()
-            && self.open.is_none()
-            && self.given.is_empty()
+    /// Whether some way says anything.
+    pub(crate) fn says(&self) -> bool {
+        self.may_hold() || self.lacks() || self.unless.is_some()
     }
 
-    /// The ways of what is made of both: one part that is from there is enough, and it is not where neither is.
+    /// Why a part of what is made of it may be from elsewhere.
+    fn elsewhere(&self) -> Option<Why<'w>> {
+        let no = self.no.clone().filter(|_| self.solid);
+        let part = self.part.as_ref().map(|(_, beside)| beside.clone());
+        let given = || {
+            self.hangs()
+                .then(|| Why::new(|| "what its function is given".to_owned()))
+                .flatten()
+        };
+        no.or_else(|| self.open.clone()).or(part).or_else(given)
+    }
+
+    /// The ways of what is made of both.
     pub(crate) fn beside(self, other: Self) -> Self {
-        let rest =
-            |one: &Self| one.no.is_some() || one.open.is_some() || !one.given.is_empty();
+        let (mine, theirs) = (self.elsewhere(), other.elsewhere());
+        let empty = |one: &Self| one.no.is_some() && !one.solid;
+        let part = |one: &Self, rest: &Option<Why<'w>>, other: &Self| {
+            let part = one.part.clone().filter(|_| other.says());
+            part.or_else(|| Some((one.yes.clone()?, rest.clone()?)))
+        };
+        let parts = part(&self, &theirs, &other).or_else(|| part(&other, &mine, &self));
+        let yes = self
+            .yes
+            .clone()
+            .filter(|_| other.yes.is_some() || empty(&other));
+        let yes = yes.or_else(|| other.yes.clone().filter(|_| empty(&self)));
+        let rest = |one: &Self| one.no.is_some() || one.open.is_some() || one.hangs();
         let (my_rest, their_rest) = (rest(&self), rest(&other));
-        let there = |one: &Self| one.solid || one.open.is_some() || !one.given.is_empty();
-        let may = |one: &Self| one.yes.is_some() || !one.given.is_empty();
-        let partly = self.partly
-            || other.partly
-            || (may(&self) && there(&other))
-            || (may(&other) && there(&self));
-        let solid = self.solid || other.solid;
-        let picked = self.picked || other.picked;
-        let (mine, theirs) = (
-            my_rest || self.yes.is_some(),
-            their_rest || other.yes.is_some(),
-        );
+        // What is from there on both sides is so together: only what is not there stands beside it.
+        let fixed = |one: &Self| {
+            let no = one.no.clone().filter(|_| one.solid);
+            no.or_else(|| one.open.clone())
+        };
+        let beside = (self.beside.clone())
+            .or(other.beside.clone())
+            .or_else(|| fixed(&other).filter(|_| self.hangs()))
+            .or_else(|| fixed(&self).filter(|_| other.hangs()));
         let no = self.no.zip(other.no);
         let mut given = BTreeSet::new();
         if their_rest {
@@ -270,38 +350,68 @@ impl<'w, 'f> Ways<'w, 'f> {
             given.extend(other.given);
         }
         Self {
-            yes: self.yes.filter(|_| theirs).or(other.yes.filter(|_| mine)),
+            yes,
+            part: parts,
             no: no.map(|(one, other)| if one.0.is_some() { one } else { other }),
             open: self
                 .open
                 .filter(|_| their_rest)
                 .or(other.open.filter(|_| my_rest)),
+            unless: self.unless.or(other.unless),
+            beside,
             given,
-            solid,
-            partly,
-            picked,
+            solid: self.solid || other.solid,
+            picked: self.picked || other.picked,
         }
     }
 
     /// The ways of what is either of both or made of both: known only where the two agree.
     pub(crate) fn either(self, other: Self, why: impl Fn() -> String + 'w) -> Self {
-        let apart = (self.yes.is_some() && other.no.is_some())
-            || (self.no.is_some() && other.yes.is_some());
+        let holds = |one: &Self| one.yes.is_some() || one.part.is_some();
+        let apart =
+            (holds(&self) && other.no.is_some()) || (self.no.is_some() && holds(&other));
+        let agree = holds(&self) && holds(&other);
         let open = self.open.or(other.open);
         Self {
             yes: self.yes.zip(other.yes).map(|(one, _)| one),
+            part: self.part.or(other.part).filter(|_| agree),
             no: self.no.zip(other.no).map(|(one, _)| one),
             open: open.or_else(|| apart.then(|| Why::new(why)).flatten()),
+            unless: self.unless.or(other.unless),
+            beside: self.beside.or(other.beside),
             given: self.given.into_iter().chain(other.given).collect(),
             solid: self.solid || other.solid,
-            partly: self.partly || other.partly,
             picked: self.picked || other.picked,
         }
     }
 
+    /// The same ways, where a no has one more reason.
+    pub(crate) fn because(mut self, why: String) -> Self {
+        let why: Rc<str> = why.into();
+        let more = |no: Why<'w>| {
+            let why = Rc::clone(&why);
+            Why(Some(Rc::new(move || match no.written() {
+                no if no.is_empty() => why.to_string(),
+                no => format!("{no}; {why}"),
+            })))
+        };
+        self.no = self.no.map(more);
+        self.unless = self.unless.map(|(no, call)| (more(no), call));
+        self
+    }
+
+    /// The same ways behind a call that names no function and may have done it: a yes is one all the same.
+    pub(crate) fn unless(mut self, call: &Rc<str>) -> Self {
+        if let Some(no) = self.no.take() {
+            self.unless.get_or_insert_with(|| (no, Rc::clone(call)));
+        }
+        self
+    }
+
     /// The same ways, each no not known for this reason.
     pub(crate) fn doubted(mut self, why: impl Fn() -> String + 'w) -> Self {
-        if self.no.take().is_some() && self.open.is_none() {
+        let (no, unless) = (self.no.take(), self.unless.take());
+        if (no.is_some() || unless.is_some()) && self.open.is_none() {
             self.open = Why::new(why);
         }
         self
@@ -314,12 +424,12 @@ impl<'w, 'f> Ways<'w, 'f> {
 
     /// Whether some way says yes, or may once it is known what the function is given.
     pub(crate) fn may_hold(&self) -> bool {
-        self.yes.is_some() || self.hangs()
+        self.says_yes() || self.hangs()
     }
 
-    /// Whether some way says yes by itself.
+    /// Whether some way says yes by itself, of all or of a part.
     pub(crate) fn says_yes(&self) -> bool {
-        self.yes.is_some()
+        self.yes.is_some() || self.part.is_some()
     }
 
     /// Whether some way is not known.
@@ -334,8 +444,11 @@ impl<'w, 'f> Ways<'w, 'f> {
 
     /// The same ways, each yes not known for this reason, and each that hangs on what the function is given.
     pub(crate) fn unsure(mut self, why: impl Fn() -> String + 'w) -> Self {
-        let given = !self.take_given().is_empty();
-        if (self.yes.take().is_some() || given) && self.open.is_none() {
+        let mut held = !self.take_given().is_empty();
+        held |= self.yes.take().is_some();
+        held |= self.part.take().is_some();
+        self.beside = None;
+        if held && self.open.is_none() {
             self.open = Why::new(why);
         }
         self
@@ -358,24 +471,81 @@ impl<'w, 'f> Ways<'w, 'f> {
         };
         Self {
             yes: self.yes.map(tell),
+            part: self.part.map(|(yes, rest)| (tell(yes), tell(rest))),
             no: self.no.map(tell),
             open: self.open.map(tell),
+            unless: self.unless,
+            beside: self.beside.map(tell),
             given: self.given,
             solid: self.solid,
-            partly: self.partly,
             picked: self.picked,
         }
     }
 
-    pub(crate) fn read(self, asked: Asked) -> Truth {
-        let Self { yes, no, open, .. } = self;
-        let not = |why: Why<'_>| Truth::DoesNotHold(why.written());
-        let open = open.map(|why| Truth::NotKnown(why.written()));
-        match asked {
-            Asked::Every => no.map(not).or(open).or(yes.map(|_| Truth::Holds)),
-            Asked::Some => yes.map(|_| Truth::Holds).or(open).or(no.map(not)),
-            Asked::No => yes.map(not).or(open).or(no.map(|_| Truth::Holds)),
+    /// How the ways fit what is asked of them.
+    pub(crate) fn read(self, asked: Asked) -> Fit {
+        let Self {
+            yes,
+            part,
+            no,
+            open,
+            unless,
+            ..
+        } = self;
+        let told = |why: Option<Why<'_>>| why.map(|why| why.written());
+        let none = |no: Option<Why<'_>>| {
+            told(no).map(|why| match why.is_empty() {
+                true => "nothing that is asked for lies in it".to_owned(),
+                false => why,
+            })
+        };
+        let in_part = |part: Option<(Why<'_>, Why<'_>)>| {
+            part.map(|(_, beside)| match beside.written() {
+                beside if beside.is_empty() => {
+                    "it is made of several things, and not all are".to_owned()
+                }
+                beside => format!("it is made of several things, and of one {beside}"),
+            })
+        };
+        let unless = unless.map(|(no, call)| Unless {
+            fits: asked == Asked::No,
+            why: match no.written() {
+                no if asked != Asked::No && !no.is_empty() => format!("{call}; {no}"),
+                _ => call.to_string(),
+            },
+        });
+        let fit = match asked {
+            Asked::Every => Fit {
+                yes: yes.is_some(),
+                no: none(no),
+                open: told(open).or_else(|| in_part(part)),
+                unless,
+            },
+            Asked::Some if yes.is_some() => Fit::yes(),
+            Asked::Some => match told(open).or_else(|| in_part(part)) {
+                Some(why) => Fit::open(why),
+                None => Fit {
+                    // One way that hangs on a call may do it.
+                    no: none(no).filter(|_| unless.is_none()),
+                    unless,
+                    ..Fit::default()
+                },
+            },
+            Asked::No => Fit {
+                yes: no.is_some(),
+                no: told(yes).or_else(|| told(part.map(|(yes, _)| yes))),
+                open: told(open),
+                unless,
+            },
+        };
+        match &fit {
+            Fit {
+                yes: false,
+                no: None,
+                open: None,
+                unless: None,
+            } => Fit::open("no way to it is seen".to_owned()),
+            _ => fit,
         }
-        .unwrap_or_else(|| Truth::NotKnown("no way to it is seen".to_owned()))
     }
 }

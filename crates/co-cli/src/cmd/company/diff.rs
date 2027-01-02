@@ -209,6 +209,8 @@ pub(crate) struct ToRead {
     pub(crate) look: Look,
     /// Whether it rests on the look that it was given.
     pub(crate) rests: bool,
+    /// Whether something of it stands there by its name alone.
+    pub(crate) by_names: bool,
 }
 
 /// A change as it was read, with what its reader is told beside it.
@@ -281,7 +283,11 @@ impl Asked {
         let plain = &told.shown.diff;
         let whole = told.whole.as_ref().unwrap_or(plain);
         let beside = at.beside(
-            Patches { plain, whole },
+            Patches {
+                plain,
+                whole,
+                from: Some(&base),
+            },
             answer.as_ref(),
             room,
             held.as_ref(),
@@ -291,6 +297,7 @@ impl Asked {
             None => Scope::Whole,
         };
         Ok(ToRead {
+            by_names: !beside.left.is_empty(),
             reading: Reading::of(&about, whole, &beside, printed),
             scope,
             look: Look {
@@ -299,6 +306,7 @@ impl Asked {
                 known: beside.known,
                 parts: Vec::new(),
                 words,
+                given: None,
             },
             rests: held.is_some(),
         })

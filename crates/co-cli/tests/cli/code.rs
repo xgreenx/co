@@ -55,6 +55,7 @@ use crate::{
     settings::settings,
 };
 
+mod check;
 mod followed;
 mod looks;
 mod typed;

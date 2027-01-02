@@ -10,8 +10,9 @@
 //! cargo check --workspace --target-dir <a new folder>
 //! ```
 //!
-//! The files end with `.flow` and lie in `debug/deps` of that folder. It has to be a new one: cargo leaves there what it built
-//! of a crate that has another name or other features by now, and that would be read beside the rest.
+//! The files end with `.flow` and lie below `debug` of that folder, each beside what cargo built of the crate. It has to be
+//! a new one: cargo leaves there what it built of a crate that has another name or other features by now, and that would be
+//! read beside the rest.
 
 mod draft;
 mod index;
@@ -39,6 +40,7 @@ use std::{
         DefaultHasher,
         Hasher as _,
     },
+    path::Path,
     slice,
 };
 
@@ -47,7 +49,9 @@ pub const ASKED: &str = "CO_FLOW";
 /// The ending of their file, which stands beside that of the other facts.
 pub const ENDING: &str = "flow";
 /// The number of the form: a file of another one is not read.
-pub const FORM: u32 = 6;
+pub const FORM: u32 = 7;
+/// What stands behind a constant of which only the beginning is kept. The compiler prints a whole one without it.
+pub const CUT: &str = "…";
 /// How many bytes those of one crate may take.
 pub const MOST: u64 = 64 * 1024 * 1024;
 
@@ -197,7 +201,10 @@ impl<T> Inside<T> {
         let reads = |values: &[Value<T>]| {
             values.iter().all(|value| match value {
                 Value::Place(place) => holds(place),
-                Value::Fixed(_) | Value::Function(_) | Value::Untold(_) => true,
+                Value::Fixed(_)
+                | Value::Named(_)
+                | Value::Function(_)
+                | Value::Untold(_) => true,
             })
         };
         blocks > 0
@@ -228,6 +235,7 @@ impl<T> Inside<T> {
             name: one.name.as_ref().map(&mut *to),
             may_change: one.may_change,
             holds: one.holds,
+            tells: one.tells,
         });
         Inside {
             locals: locals.collect(),
@@ -245,6 +253,8 @@ pub struct Local<T> {
     pub may_change: bool,
     /// Whether its type may hold a borrow.
     pub holds: bool,
+    /// Whether it tells how something ended: a `Result`, an `Option` or a `bool`, or a future that gives one.
+    pub tells: bool,
 }
 
 /// Writes that follow one another, and where the code goes then.
@@ -455,6 +465,8 @@ pub enum Value<T> {
     Place(Place<T>),
     /// A constant, as the compiler prints it.
     Fixed(T),
+    /// A constant or a static with a name, by its path.
+    Named(T),
     /// A function as a value.
     Function(T),
     /// What the compiler's facts do not tell, with the functions, constants and statics that it is made of, as far as they
@@ -467,6 +479,7 @@ impl<T> Value<T> {
         match self {
             Self::Place(place) => Value::Place(place.map(to)),
             Self::Fixed(text) => Value::Fixed(to(text)),
+            Self::Named(path) => Value::Named(to(path)),
             Self::Function(path) => Value::Function(to(path)),
             Self::Untold(of) => Value::Untold(of.iter().map(to).collect()),
         }
@@ -533,8 +546,38 @@ pub enum Step<T> {
     Element,
 }
 
+/// A file of code in a package's folder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
+pub struct Beside<T> {
+    /// It, as the compiler is given those of the package.
+    pub file: T,
+    /// The names in one that the crate does not read and that is not there for tests, measurements or examples alone.
+    #[serde(deserialize_with = "purse::list")]
+    pub words: Vec<T>,
+}
+
+impl<T> Beside<T> {
+    pub(crate) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Beside<U> {
+        Beside {
+            file: to(&self.file),
+            words: self.words.iter().map(to).collect(),
+        }
+    }
+}
+
+/// The folders of a package that cargo builds for tests, measurements and examples alone.
+const APART: [&str; 3] = ["benches", "examples", "tests"];
+
+/// Whether a file, as its package names it, is there for tests, measurements or examples alone.
+pub fn stands_apart(below: &Path) -> bool {
+    let first = below.components().next();
+    first.is_some_and(|first| APART.iter().any(|name| first.as_os_str() == *name))
+}
+
 /// What stands in a file and the compiler left out of the crate.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub struct LeftOut<T> {
     /// The file, as the compiler was given it.
     pub file: T,
@@ -548,6 +591,9 @@ pub struct LeftOut<T> {
     pub needs: Option<T>,
     /// Whether it is there for tests alone.
     pub test: bool,
+    /// The words of the paths, the fields, the method calls and the macros' calls in it.
+    #[serde(deserialize_with = "purse::list")]
+    pub words: Vec<T>,
     /// For a module in files of its own their path, without the `.rs` or the `/` behind it.
     pub module: Option<T>,
 }
@@ -561,6 +607,7 @@ impl<T> LeftOut<T> {
             name: self.name.as_ref().map(&mut *to),
             needs: self.needs.as_ref().map(&mut *to),
             test: self.test,
+            words: self.words.iter().map(&mut *to).collect(),
             module: self.module.as_ref().map(to),
         }
     }

@@ -65,6 +65,7 @@ pub use sent::{
 };
 pub use shelf::{
     Brought,
+    CodeShelves,
     LastRecord,
     Look,
     NO_BASE,
@@ -75,6 +76,7 @@ pub use shelf::{
     TRIES,
     TraceShelf,
     Unseen,
+    WithCode,
 };
 pub use suites::{
     Laid,

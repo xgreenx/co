@@ -73,6 +73,7 @@ use co_fixtures::{
         verdict_of,
     },
 };
+use co_github::Note;
 use co_ledger::decisions::{
     Ends,
     Level,
@@ -85,11 +86,14 @@ use co_messages::{
         MessageId,
     },
 };
-use co_review::state::{
-    Brief,
-    Head,
-    Remembered,
-    StateRoute,
+use co_review::{
+    kept::mark,
+    state::{
+        Brief,
+        Head,
+        Remembered,
+        StateRoute,
+    },
 };
 use co_store::{
     action::Action,
@@ -1019,7 +1023,7 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
             action: Some(action.clone()),
             moves: false,
         };
-        let Opened { calls, marks, .. } = reader.takes(came, taken, &[])?;
+        let Opened { calls, marks, .. } = reader.takes(came, taken, (&[], None))?.0;
         assert_eq!(marks.head.is_some(), is_indexed);
         let printed: String = calls.iter().map(|call| call.printed.as_str()).collect();
         let left_out =
@@ -1376,7 +1380,7 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
         moves: false,
     };
     let folder = folder.to_str().ok_or("a path")?;
-    let opened = reader.takes(came(folder), taken.clone(), &[])?;
+    let opened = reader.takes(came(folder), taken.clone(), (&[], None))?.0;
     let calls = opened.calls;
     let [first, .., last] = &calls[..] else {
         return Err(format!("{} calls", calls.len()).into());
@@ -1405,7 +1409,7 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
         action: &leads,
         ..came(folder)
     };
-    let led = reader.takes(came_to_lead, led, &[])?.calls;
+    let led = reader.takes(came_to_lead, led, (&[], None))?.0.calls;
     let led: String = led.iter().map(|call| call.printed.as_str()).collect();
     let alone = "The change stands here without the code around it: `co code --at ";
     assert!(led.contains(alone) && led.contains("+line 8999 of it\n"));
@@ -1417,7 +1421,7 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     assert!(own.contains("+line 0 of it\n"), "{own}");
     let Opened {
         calls: more, marks, ..
-    } = reader.takes(came(folder), taken.clone(), &[])?;
+    } = reader.takes(came(folder), taken.clone(), (&[], None))?.0;
     let again: String = more.iter().map(|call| call.printed.as_str()).collect();
     assert!(again.contains("+line 0 of it\n") && again.contains("+line 8999 of it\n"));
 
@@ -1451,7 +1455,88 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     );
 
     fs::write(case.tools.path().join("gh"), "#!/bin/sh\nexit 1\n")?;
-    assert_eq!(reader.takes(came(folder), taken, &[])?.calls, []);
+    assert_eq!(reader.takes(came(folder), taken, (&[], None))?.0.calls, []);
+    Ok(())
+}
+
+/// A chat is compacted in the middle of its review: while Claude Code does that, nothing in the transcript says so yet. Breaks: say of
+/// a change that the summary takes away that it was printed before, or tell only what is new since it; or lay the whole again
+/// beside a look that the chat keeps.
+#[test]
+fn a_review_is_laid_again_by_what_its_chat_keeps() -> Result<(), Box<dyn Error>> {
+    let case = Case::new();
+    case.hires_developers()?;
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    case.gh(&checkout.commit("a.txt", "one\ntwo\n"), &base);
+    case.linked(NEW);
+    let origin = format!("https://github.com/{REPO}.git");
+    git(&checkout.path(), &["remote", "add", "origin", &origin]);
+    let heard = Heard::peer(&case);
+    heard.goes_on("{}")?;
+    let reader = case.reader(&checkout);
+    let action = Action::review("developer", pull(NEW).into());
+    let (session, path) = (heard.session(), checkout.path());
+    let came = Came {
+        session: &session,
+        conversation: heard.conversation,
+        folder: path.to_str().ok_or("a path")?,
+        action: &action,
+    };
+    let lays = |stays: Option<&BTreeSet<String>>| -> Result<_, Box<dyn Error>> {
+        let taken = Taken {
+            change: pull(NEW).into(),
+            said: TAKEN.to_owned(),
+            reads: Scope::Whole,
+            action: Some(action.clone()),
+            moves: false,
+        };
+        let (opened, rests) = reader.takes(came, taken, (&[], stays))?;
+        let calls = opened.calls.iter();
+        let text: String = calls.map(|call| call.printed.as_str()).collect();
+        Ok((text, rests, opened.marks))
+    };
+    let lands = |marks| -> Result<(), Box<dyn Error>> {
+        heard.goes_on("{}")?;
+        let laid = LaidCalls {
+            marks,
+            length: fs::metadata(heard.transcript())?.len(),
+            commands: Vec::new(),
+            left: Vec::new(),
+            crowded: None,
+        };
+        Ok(reader.lands(came, &laid)?)
+    };
+    let (_, _, marks) = lays(None)?;
+    let start: BTreeSet<String> = marks.parts.iter().cloned().collect();
+    lands(marks)?;
+    let nothing = BTreeSet::new();
+    for push in [None, Some("one\ntwo\nthree\n")] {
+        if let Some(text) = push {
+            case.gh(&checkout.commit("a.txt", text), &base);
+            // It had this commit too, which the summary takes away.
+            let (_, rests, marks) = lays(None)?;
+            assert!(rests);
+            lands(marks)?;
+        }
+        let (kept, rests, _) = lays(Some(&start))?;
+        assert!(rests, "{kept}");
+        assert!(!kept.contains("+two"), "{kept}");
+        assert_eq!(kept.contains("+three"), push.is_some(), "{kept}");
+        let (whole, rests, _) = lays(Some(&nothing))?;
+        assert!(!rests, "{whole}");
+        assert!(whole.contains("+two"), "{whole}");
+        assert_eq!(whole.contains("three"), push.is_some(), "{whole}");
+        assert!(!whole.contains("printed to you before"), "{whole}");
+        assert!(whole.contains("Your review's form: "), "{whole}");
+    }
+    // The chat was compacted, and what was laid for it never got there: its own take tells the whole.
+    let mut transcript = fs::read_to_string(heard.transcript())?;
+    transcript.push_str("{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n");
+    fs::write(heard.transcript(), transcript)?;
+    let (whole, rests, _) = lays(None)?;
+    assert!(!rests, "{whole}");
+    assert!(whole.contains("+two"), "{whole}");
     Ok(())
 }
 
@@ -1515,7 +1600,7 @@ fn a_coworkers_new_words_stand_before_the_change_once_it_is_read_again()
         };
         Ok(reader.lands(came, &calls)?)
     };
-    let first = reader.takes(came, taken(), &[])?;
+    let first = reader.takes(came, taken(), (&[], None))?.0;
     let text = laid(&first);
     assert!(text.contains("1+two"), "{text}{:?}", case.gh_calls());
     assert!(!text.contains("Shall we reuse the lock?"), "{text}");
@@ -1529,7 +1614,7 @@ fn a_coworkers_new_words_stand_before_the_change_once_it_is_read_again()
 
     case.gh(&checkout.commit("a.txt", "two\nthree\n"), &base);
     case.tells_words(&["Shall we reuse the lock?", "It is mended now."])?;
-    let again = reader.takes(came, taken(), &[])?;
+    let again = reader.takes(came, taken(), (&[], None))?.0;
     let text = laid(&again);
     let new = text.find("## What is new on the request");
     let [asked, mended, change] =
@@ -1538,9 +1623,26 @@ fn a_coworkers_new_words_stand_before_the_change_once_it_is_read_again()
     assert!(new.is_some() && new < asked, "{text}");
     assert!(asked < mended && mended < change, "{text}");
 
-    let unlaid = laid(&reader.takes(came, taken(), &[])?);
+    let unlaid = laid(&reader.takes(came, taken(), (&[], None))?.0);
     assert!(unlaid.contains("It is mended now."), "{unlaid}");
     lands(again)?;
+    // The chat is compacted, whose transcript shows all that was laid: what it keeps of them is not laid again, and all else is.
+    let line = format!(
+        r#"{{"type":"user","message":{{"content":[{{"type":"tool_result","tool_use_id":"toolu_1","content":{}}}]}}}}"#,
+        serde_json::to_string(&text)?
+    );
+    let mut transcript = fs::read_to_string(heard.transcript())?;
+    transcript.push_str(&line);
+    transcript.push('\n');
+    fs::write(heard.transcript(), &transcript)?;
+    let kept: BTreeSet<String> = Note::headings(&text).map(mark).collect();
+    for (stays, stands) in [(BTreeSet::new(), false), (kept, true)] {
+        let (relaid, _) = reader.takes(came, taken(), (&[], Some(&stays)))?;
+        let relaid = laid(&relaid);
+        for words in ["Shall we reuse the lock?", "It is mended now."] {
+            assert_eq!(relaid.contains(words), !stands, "{relaid}");
+        }
+    }
     let own = heard.takes(&checkout.path());
     assert!(!own.contains("It is mended now."), "{own}");
     assert!(!own.contains("## What is new on the request"), "{own}");

@@ -2,6 +2,7 @@
 //! back as one file, whose bytes nobody here has looked at yet.
 
 use std::{
+    collections::BTreeMap,
     path::Path,
     time::{
         Duration,
@@ -22,6 +23,7 @@ use tempfile::TempDir;
 use super::{
     Asks,
     Away,
+    CodeName,
     Ended,
     Install,
     Job,
@@ -34,6 +36,7 @@ use super::{
     Readers,
     Reading,
     Stays,
+    code,
     files::Files,
     git::Git,
     machine::Unrun,
@@ -142,6 +145,27 @@ impl Reads<'_> {
             .code
         {
             Some(0) => Ok(()),
+            code => Err(Reads::silent(code)),
+        }
+    }
+
+    /// Those of the files `names` that the reading of `wanted` laid beside its answer and the machine still has, by their names,
+    /// in no more than `most` bytes together. Nobody has looked at them yet.
+    pub fn code(
+        &self,
+        wanted: &Wanted<'_>,
+        names: &[String],
+        most: u64,
+    ) -> Result<BTreeMap<String, Vec<u8>>, Stays> {
+        let asked = names.iter().map(|name| name.parse::<CodeName>());
+        let asked = asked.collect::<Result<Vec<_>, _>>();
+        let asked = asked.map_err(|error| Stays::here(error.to_string()))?;
+        // What does not pack takes a little more as it comes.
+        let packed = most.saturating_add(most >> 10).saturating_add(NOTHING);
+        let done = self.asked(Asks::Code(wanted.reading(), asked), wanted, packed)?;
+        match done.code {
+            Some(0) => code::unpacked(&done.stdout, most)
+                .map_err(|error| Stays::here(error.to_string())),
             code => Err(Reads::silent(code)),
         }
     }

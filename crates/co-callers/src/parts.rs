@@ -46,6 +46,24 @@ pub(crate) struct Parts {
     pub(crate) imports: BTreeSet<Import>,
 }
 
+/// The lines of each function, type, constant and macro of a Rust file, in its order, with the comment and the attributes above.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RustItems(pub Vec<RangeInclusive<u32>>);
+
+impl RustItems {
+    /// Those of `text`; none where it does not read.
+    pub fn of(text: &str) -> RustItems {
+        let parts = Parts::of(text).unwrap_or_default();
+        let items = parts.parts.into_iter();
+        let items = items.filter(|(key, _)| key.kind == Kind::Item);
+        let mut lines: Vec<RangeInclusive<u32>> = items
+            .flat_map(|(_, parts)| parts.into_iter().map(|part| part.lines))
+            .collect();
+        lines.sort_by_key(|lines| (*lines.start(), *lines.end()));
+        RustItems(lines)
+    }
+}
+
 /// A name that a file uses for something that stands elsewhere.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Import {
