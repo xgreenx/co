@@ -335,7 +335,7 @@ fn a_failure_is_followed_on_each_way() {
         ("handed_on_behind_ours", Holds, Holds),
         ("lost_on_a_way", Not, Not),
         ("lost_on_no_way", Holds, Holds),
-        ("stands_in", Holds, Holds),
+        ("stands_in", Open, Open),
     ] {
         for (must, truth) in [("not result lost", lost), ("result handed on", on)] {
             assert_eq!(
@@ -895,6 +895,86 @@ fn what_is_done_with_a_borrow_leaves_the_answer_where_it_is() {
                 "{must}"
             );
         }
+    }
+}
+
+/// Each kind of use of an answer, of a borrow of it and of what is said of it is asked on each way.
+#[test]
+fn an_answer_is_looked_at_on_each_way() {
+    for (function, lost, on) in [
+        ("way_by_itself", Not, Not),
+        ("way_by_a_borrow", Not, Not),
+        ("way_by_its_failure", Not, Not),
+        ("way_by_ours", Not, Not),
+        ("way_by_ours_and_then_all", Holds, Not),
+        ("way_by_what_ours_says", Not, Not),
+        ("way_by_what_ours_gives", Not, Not),
+        ("all_by_what_ours_gives", Holds, Not),
+        ("way_by_a_part", Not, Not),
+        ("way_by_a_match", Not, Not),
+        ("all_by_a_match", Holds, Not),
+        ("way_by_a_bool", Not, Not),
+        ("way_by_a_turned_bool", Not, Not),
+        ("all_by_a_turned_bool", Holds, Not),
+        ("way_by_equal", Not, Not),
+        ("all_by_equal", Holds, Not),
+        ("all_by_print", Holds, Not),
+        ("by_a_copy", Holds, Holds),
+    ] {
+        answer_of_commit(function, lost, on);
+    }
+    assert_eq!(
+        says("find call of asked_of\nmust not result lost"),
+        told([
+            ("asked_last", Holds),
+            ("copied_and_asked", Holds),
+            ("copied_and_left", Not),
+        ])
+    );
+}
+
+/// An answer that is put into something is followed there; what is not followed is not known.
+#[test]
+fn an_answer_that_lies_in_something_is_followed() {
+    for (function, lost, on) in [
+        ("in_a_pair", Not, Not),
+        ("in_a_pair_beside", Not, Not),
+        ("in_a_pair_looked_at", Holds, Not),
+        ("in_a_struct", Not, Not),
+        ("in_a_struct_beside", Not, Not),
+        ("in_a_struct_looked_at", Holds, Not),
+        ("in_a_struct_handed_on", Holds, Holds),
+        ("in_a_struct_of_ours", Not, Not),
+        ("in_a_struct_that_looks", Open, Open),
+        ("in_a_some", Not, Not),
+        ("in_a_some_asked_for", Not, Not),
+        ("in_a_field_of_its_own", Not, Not),
+        ("in_a_field_that_stays", Holds, Not),
+        ("in_a_list_of_its_own", Open, Open),
+        ("in_a_list_it_owns", Open, Open),
+        ("in_a_cell_that_stays", Holds, Not),
+        ("in_a_closure", Open, Open),
+        ("by_a_conversion", Not, Not),
+        ("by_an_into", Open, Open),
+        ("stands_in_for_another", Open, Open),
+        ("behind_another", Open, Open),
+        ("kept_by_then", Open, Open),
+        ("by_a_drop", Not, Not),
+    ] {
+        answer_of_commit(function, lost, on);
+    }
+}
+
+/// What becomes of the answer of `Db::commit` in this function.
+fn answer_of_commit(function: &str, lost: super::Says, on: super::Says) {
+    for (must, truth) in [("not result lost", lost), ("result handed on", on)] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::commit\nwhere in {function}\nmust {must}"
+            )),
+            told([(function, truth)]),
+            "{must}"
+        );
     }
 }
 
