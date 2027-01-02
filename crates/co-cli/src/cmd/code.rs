@@ -403,13 +403,13 @@ impl Reader {
                         tracing::warn!(path = %path.display(), %error, "an earlier look at code does not read");
                     }
                 }
-            } else if let Some(Kept { before, last }) = Kept::read(&path) {
-                for look in [Some(last), before].into_iter().flatten() {
+            } else if let Some(Kept { looks: kept }) = Kept::read(&path) {
+                for look in kept.into_iter().rev() {
                     looks.push((look.parts.clone(), (since, Had::Request(look))));
                 }
             }
         }
-        let mut looks = self.seen.still(looks).map_err(Refusal::of)?;
+        let mut looks = self.seen.in_sight(looks).map_err(Refusal::of)?;
         looks.sort_by_key(|(since, _)| Reverse(*since));
         let commits: Vec<(&Sha, &str)> = looks
             .iter()

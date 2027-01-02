@@ -1449,7 +1449,7 @@ impl<C: Chats> Exchange<C> {
         let member = roster.by_session(session);
         let text = format!(
             "{}: the review of {change} as {} does not fit into the chat of {}. {crowded} Nothing was left out of it. Where the chat \
-             is shortened before the verdict, the verdict says so.",
+             is shortened before the verdict, `co` lays the review into it again where it has room by then, else it says that the review is too huge.",
             task.id,
             one.action.role,
             member.map_or(session, |member| &member.name),
@@ -1708,8 +1708,8 @@ impl<C: Chats> Exchange<C> {
         let crowded = opened.and_then(|laid| laid.crowded);
         let crowded = crowded.map(|crowded| {
             format!(
-                " **Claude Code may shorten this chat before you have judged the review.** {crowded} Nothing was left out. What a \
-                 summary took from you, read again with `co code` before you judge it."
+                " **Claude Code may shorten this chat before you have judged the review.** {crowded} Nothing was left out. `co` lays it \
+                 into the chat again behind the summary where it has room by then, else it says that the review is too huge."
             )
         });
         let crowded = crowded.unwrap_or_default();

@@ -306,6 +306,7 @@ impl Asked {
                 known: beside.known,
                 parts: Vec::new(),
                 words,
+                given: None,
             },
             rests: held.is_some(),
         })

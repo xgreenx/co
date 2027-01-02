@@ -173,6 +173,16 @@ impl From<String> for Text<'_> {
     }
 }
 
+/// How a look came to its reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Given {
+    /// By its own take, when the transcript had so many bytes. Its text may have gone into a file.
+    At(u64),
+    /// For a compaction under way, which may put it into the conversation or not: the transcript alone tells.
+    Relaid,
+}
+
 /// A look at a change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Look {
@@ -188,6 +198,9 @@ pub struct Look {
     /// The marks of the owner's messages that stand in it and in the looks that its reader had before.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub words: BTreeSet<String>,
+    /// How it was given; none for one that the daemon laid at the start, whose parts are noted, or of an older version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given: Option<Given>,
 }
 
 impl Look {
@@ -210,30 +223,55 @@ impl Look {
 
 /// The looks of one conversation at one request, in a file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Written")]
 pub struct Kept {
-    /// The last one of which all was read when `last` was printed.
-    pub before: Option<Look>,
-    /// The last one that was printed. Some of its parts may not be read.
-    pub last: Look,
+    /// Each in the order in which it was printed. Some parts of one may not be read, or be compacted away.
+    pub looks: Vec<Look>,
+}
+
+/// The file, also as it was written before it held more than two looks.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Written {
+    All {
+        looks: Vec<Look>,
+    },
+    Two {
+        before: Option<Box<Look>>,
+        last: Box<Look>,
+    },
+}
+
+impl From<Written> for Kept {
+    fn from(written: Written) -> Kept {
+        Kept {
+            looks: match written {
+                Written::All { looks } => looks,
+                Written::Two { before, last } => {
+                    let both = before.into_iter().chain([last]);
+                    both.map(|look| *look).collect()
+                }
+            },
+        }
+    }
 }
 
 impl Kept {
     /// What the file at `path` holds; none where there is none, or where it does not read, which is logged.
     pub fn read(path: &Path) -> Option<Kept> {
-        let unread = |error: &dyn fmt::Display| {
+        Kept::known(path).unwrap_or_else(|error| {
             tracing::warn!(path = %path.display(), %error, "an earlier look does not read");
-        };
-        let text = match fs::read(path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
-            Err(error) => {
-                unread(&error);
-                return None;
-            }
-        };
-        serde_json::from_slice(&text)
-            .inspect_err(|error| unread(error))
-            .ok()
+            None
+        })
+    }
+
+    /// The same, for who has to know that it does not read.
+    pub fn known(path: &Path) -> io::Result<Option<Kept>> {
+        match fs::read(path) {
+            Ok(text) => Ok(Some(serde_json::from_slice(&text)?)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// Writes it to the file at `path`, whole or not at all.
