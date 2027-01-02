@@ -65,33 +65,55 @@ pub(crate) enum Asked {
     No,
 }
 
-/// What the ways to one place say together: for each of yes, no and not known, what the first way said that says it.
-/// Ways are only ever added.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Ways {
-    yes: Option<Rc<str>>,
-    no: Option<Rc<str>>,
-    open: Option<Rc<str>>,
+/// Why a way says what it says, written only where an answer shows it; none where there is no more to say.
+#[derive(Clone)]
+struct Why<'w>(Option<Rc<dyn Fn() -> String + 'w>>);
+
+impl<'w> Why<'w> {
+    fn new(why: impl Fn() -> String + 'w) -> Option<Self> {
+        Some(Self(Some(Rc::new(why))))
+    }
+
+    fn written(&self) -> String {
+        self.0.as_ref().map_or_else(String::new, |why| why())
+    }
 }
 
-impl Ways {
-    pub(crate) fn yes(why: impl Into<Rc<str>>) -> Self {
+/// What the ways to one place say together: for each of yes, no and not known, what the first way said that says it.
+/// Ways are only ever added.
+#[derive(Clone, Default)]
+pub(crate) struct Ways<'w> {
+    yes: Option<Why<'w>>,
+    no: Option<Why<'w>>,
+    open: Option<Why<'w>>,
+}
+
+impl<'w> Ways<'w> {
+    pub(crate) fn yes(why: impl Fn() -> String + 'w) -> Self {
         Self {
-            yes: Some(why.into()),
+            yes: Why::new(why),
             ..Self::default()
         }
     }
 
-    pub(crate) fn no(why: impl Into<Rc<str>>) -> Self {
+    pub(crate) fn no(why: impl Fn() -> String + 'w) -> Self {
         Self {
-            no: Some(why.into()),
+            no: Why::new(why),
             ..Self::default()
         }
     }
 
-    pub(crate) fn open(why: impl Into<Rc<str>>) -> Self {
+    /// A no with no more to say.
+    pub(crate) fn nothing() -> Self {
         Self {
-            open: Some(why.into()),
+            no: Some(Why(None)),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn open(why: impl Fn() -> String + 'w) -> Self {
+        Self {
+            open: Why::new(why),
             ..Self::default()
         }
     }
@@ -119,33 +141,41 @@ impl Ways {
     }
 
     /// The ways of what is made of both: one part that is from there is enough, and it is not where neither is.
-    pub(crate) fn beside(&self, other: &Self) -> Self {
+    pub(crate) fn beside(self, other: Self) -> Self {
         let any =
             |one: &Self| one.yes.is_some() || one.no.is_some() || one.open.is_some();
-        let yes = self.yes.as_ref().filter(|_| any(other));
-        let yes = yes.or_else(|| other.yes.as_ref().filter(|_| any(self)));
-        let no = self.no.as_ref().zip(other.no.as_ref());
         let not_yes = |one: &Self| one.no.is_some() || one.open.is_some();
-        let open = self.open.as_ref().filter(|_| not_yes(other));
-        let open = open.or_else(|| other.open.as_ref().filter(|_| not_yes(self)));
+        let (mine, theirs) = (any(&self), any(&other));
+        let (my_rest, their_rest) = (not_yes(&self), not_yes(&other));
+        let no = self.no.zip(other.no);
         Self {
-            yes: yes.cloned(),
-            no: no.map(|(one, other)| if one.is_empty() { other } else { one }.clone()),
-            open: open.cloned(),
+            yes: self.yes.filter(|_| theirs).or(other.yes.filter(|_| mine)),
+            no: no.map(|(one, other)| if one.0.is_some() { one } else { other }),
+            open: self
+                .open
+                .filter(|_| their_rest)
+                .or(other.open.filter(|_| my_rest)),
         }
     }
 
     /// The same ways, each no not known for this reason.
-    pub(crate) fn doubted(mut self, why: impl FnOnce() -> String) -> Self {
+    pub(crate) fn doubted(mut self, why: impl Fn() -> String + 'w) -> Self {
         if self.no.take().is_some() && self.open.is_none() {
-            self.open = Some(why().into());
+            self.open = Why::new(why);
         }
         self
     }
 
-    /// The same ways, each told further.
-    pub(crate) fn told(self, tell: impl Fn(&str) -> String) -> Self {
-        let tell = |why: Rc<str>| Rc::from(tell(&why));
+    /// The same ways, each behind what happens before it.
+    pub(crate) fn behind(self, here: impl Fn() -> String + 'w) -> Self {
+        let here: Rc<dyn Fn() -> String + 'w> = Rc::new(here);
+        let tell = |why: Why<'w>| {
+            let here = Rc::clone(&here);
+            Why(Some(Rc::new(move || match &why.0 {
+                Some(next) => format!("{}, {}", here(), next()),
+                None => here(),
+            })))
+        };
         Self {
             yes: self.yes.map(tell),
             no: self.no.map(tell),
@@ -155,14 +185,13 @@ impl Ways {
 
     pub(crate) fn read(self, asked: Asked) -> Truth {
         let Self { yes, no, open } = self;
-        let none = || Truth::NotKnown("no way to it is seen".to_owned());
-        let not = |why: Rc<str>| Truth::DoesNotHold(why.to_string());
-        let open = open.map(|why| Truth::NotKnown(why.to_string()));
+        let not = |why: Why<'_>| Truth::DoesNotHold(why.written());
+        let open = open.map(|why| Truth::NotKnown(why.written()));
         match asked {
             Asked::Every => no.map(not).or(open).or(yes.map(|_| Truth::Holds)),
             Asked::Some => yes.map(|_| Truth::Holds).or(open).or(no.map(not)),
             Asked::No => yes.map(not).or(open).or(no.map(|_| Truth::Holds)),
         }
-        .unwrap_or_else(none)
+        .unwrap_or_else(|| Truth::NotKnown("no way to it is seen".to_owned()))
     }
 }

@@ -73,16 +73,15 @@ pub(crate) fn short(path: &str) -> String {
 /// Whether a path is of the language itself, whose functions work with what they are given alone.
 pub(crate) fn is_language(path: &str) -> bool {
     let first = |path: &str| {
-        names(path)
-            .first()
-            .is_some_and(|name| LANGUAGE.contains(name))
+        let path = path.trim_start_matches('&').trim_start_matches("mut ");
+        LANGUAGE.contains(&path.split("::").next().unwrap_or(path))
     };
     let Some((inner, _)) = path.strip_prefix('<').and_then(|front| cut(front, ">"))
     else {
         return first(path);
     };
     // A type without a path is the language's own, such as `[T]`, or stands for any.
-    let bare = |of: &str| names(of).len() < 2;
+    let bare = |of: &str| cut(of, "::").is_none();
     match cut(inner, " as ") {
         Some((of, by)) => (bare(of) || first(of)) && first(by),
         None => bare(inner) || first(inner),

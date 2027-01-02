@@ -445,7 +445,7 @@ impl<'p, 'f> Run<'p, 'f> {
             },
             Question::After(order, asked) => {
                 let ways = if self.fails_by(place, order) {
-                    Ways::no("it is that step itself which failed")
+                    Ways::no(|| "it is that step itself which failed".to_owned())
                 } else {
                     order.before(place.spot)
                 };

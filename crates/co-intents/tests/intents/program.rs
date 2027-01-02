@@ -128,12 +128,13 @@ fn what_was_not_seen_is_named_with_the_reason() {
     let folder = facts();
     let check = "check it\nfind make of Record\nmust not in act";
     let (_, out, _) = called(folder.path(), check);
-    let (_, unseen) = out.split_once("not seen: ").expect("what was not seen");
+    let (_, unseen) = out.split_once("not seen:\n").expect("what was not seen");
     assert_eq!(
         unseen,
-        "3 places\n\
-         \x20 cases.rs:459-459 elsewhere, needs #[cfg(windows)]\n\
-         \x20 cases.rs:463-463, needs #[cfg(windows)]\n\
-         \x20 cases.rs:469-472 tests, for tests, measurements or examples\n"
+        "\x20 for tests, measurements or examples: 1 places\n\
+         \x20   cases.rs:469-472 tests\n\
+         \x20 needs #[cfg(windows)]: 2 places\n\
+         \x20   cases.rs:459-459 elsewhere\n\
+         \x20   cases.rs:463-463\n"
     );
 }

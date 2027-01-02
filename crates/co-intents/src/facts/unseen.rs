@@ -113,10 +113,16 @@ impl fmt::Display for Unseen {
         if let Some(name) = &self.name {
             write!(f, " {name}")?;
         }
-        match &self.why {
-            Why::Test => f.write_str(", for tests, measurements or examples"),
-            Why::Needs(needs) => write!(f, ", needs {needs}"),
-            Why::Unnamed => f.write_str(", in no crate that was built"),
+        Ok(())
+    }
+}
+
+impl fmt::Display for Why {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Test => f.write_str("for tests, measurements or examples"),
+            Self::Needs(needs) => write!(f, "needs {needs}"),
+            Self::Unnamed => f.write_str("in no crate that was built"),
         }
     }
 }

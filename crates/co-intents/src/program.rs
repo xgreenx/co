@@ -40,6 +40,16 @@ pub(crate) struct Code<'f> {
     number: usize,
     inside: OnceCell<Inside<&'f str>>,
     before: OnceCell<Vec<Vec<usize>>>,
+    lent: OnceCell<Vec<Lent<'f>>>,
+}
+
+/// What a call is lent and may change.
+pub(crate) struct Lent<'f> {
+    /// The block that ends with the call.
+    pub(crate) block: usize,
+    /// The number of the argument, from 0.
+    pub(crate) arg: usize,
+    pub(crate) place: Place<&'f str>,
 }
 
 impl<'f> Code<'f> {
@@ -148,45 +158,57 @@ impl<'f> Code<'f> {
             .map_or_else(|| format!("its argument {local}"), str::to_owned)
     }
 
-    /// What `place` is a part of, where it is a borrow that may change it.
-    pub(crate) fn lent(&self, value: &Value<&'f str>) -> Option<Place<&'f str>> {
-        let Value::Place(place) = value else {
-            return None;
-        };
-        let mut place = place.clone();
+    /// What its calls are lent to change.
+    pub(crate) fn lent(&self) -> &[Lent<'f>] {
+        self.lent.get_or_init(|| self.all_lent())
+    }
+
+    fn all_lent(&self) -> Vec<Lent<'f>> {
         let changes = |place: &Place<&'f str>| {
             place.steps.is_empty() && self.locals()[place.local].may_change
         };
-        if !changes(&place) {
-            return None;
-        }
-        // Each borrow is written once, so a second look at one ends the way.
-        for _ in 0..self.locals().len() {
-            let Some(from) = self.writes().find_map(|(_, _, write)| {
-                let whole = write.to == place;
-                match (&write.makes, write.of.as_slice()) {
-                    (Makes::Borrow | Makes::Same, [Value::Place(from)]) if whole => {
-                        Some(from)
-                    }
-                    _ => None,
-                }
-            }) else {
-                return (place.local <= self.facts.args).then_some(place);
-            };
-            // A borrow of what a borrow points to lends the same.
-            let from = match from.steps.as_slice() {
-                [Step::Behind] => Place {
-                    local: from.local,
-                    steps: Vec::new(),
-                },
-                _ => from.clone(),
-            };
-            if !changes(&from) {
-                return Some(from);
+        let mut borrowed = HashMap::new();
+        for (_, _, write) in self.writes() {
+            if let (Makes::Borrow | Makes::Same, [Value::Place(from)]) =
+                (&write.makes, write.of.as_slice())
+                && changes(&write.to)
+            {
+                // A borrow of what a borrow points to lends the same.
+                let from = match from.steps.as_slice() {
+                    [Step::Behind] => Place {
+                        local: from.local,
+                        steps: Vec::new(),
+                    },
+                    _ => from.clone(),
+                };
+                borrowed.entry(write.to.local).or_insert(from);
             }
-            place = from;
         }
-        None
+        let of = |mut place: Place<&'f str>| {
+            // Each borrow is written once, so a second look at one ends the way.
+            for _ in 0..=borrowed.len() {
+                if !changes(&place) {
+                    return Some(place);
+                }
+                match borrowed.get(&place.local) {
+                    Some(from) => place = from.clone(),
+                    None => return (place.local <= self.facts.args).then_some(place),
+                }
+            }
+            None
+        };
+        let mut all = Vec::new();
+        for (block, call) in self.calls() {
+            for (arg, value) in call.args.iter().enumerate() {
+                if let Value::Place(place) = value
+                    && changes(place)
+                    && let Some(place) = of(place.clone())
+                {
+                    all.push(Lent { block, arg, place });
+                }
+            }
+        }
+        all
     }
 }
 
@@ -224,6 +246,7 @@ impl<'f> Program<'f> {
                 number,
                 inside: OnceCell::new(),
                 before: OnceCell::new(),
+                lent: OnceCell::new(),
             });
             program.bodies.extend(codes);
             let types = of.types().map(|one| (one.path, one));
