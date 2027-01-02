@@ -20,10 +20,11 @@ use crate::{
         begins,
         chooses,
         fits,
+        hands_on,
         is_language,
         is_outside,
         keeps,
-        reads_one,
+        points,
         short,
         takes_out,
     },
@@ -652,28 +653,46 @@ impl<'p, 'f> Origin<'p, 'f> {
         spot: Spot,
         call: &'p Call<&'f str>,
     ) -> Ways<'p, 'f> {
-        if chooses(call.real) {
+        // `max` of one list answers a piece of it, and of two values one of them.
+        if chooses(call.real) && call.args.len() > 1 {
             return self.one_of(frame, spot, call);
         }
         if call.args.is_empty() && begins(call.real) {
             return Ways::empty();
         }
-        if let [of, ..] = call.args.as_slice()
-            && reads_one(call.real)
-        {
-            let given = self.value(frame, spot, of, &[]);
-            return match given.is_partly() || given.hangs() {
-                true => given.unsure(move || {
-                    format!("{} may answer something else in it", short(call.real))
-                }),
-                false => given,
-            };
-        }
-        let given = self.all(frame, spot, &call.args, &[]);
+        let args = match points(call.real) {
+            true => call.args.get(..1).unwrap_or_default(),
+            false => &call.args,
+        };
+        let given = match hands_on(call.real) {
+            true => self.all(frame, spot, args, &[]),
+            false => self.pieces(frame, spot, call, args),
+        };
         match fits("unwrap_or_default", call.real) {
             true => given.unsure(|| "it may be the empty value".to_owned()),
             false => given,
         }
+    }
+
+    /// What is made of these, of each of which one piece alone may be read.
+    fn pieces(
+        &mut self,
+        frame: Frame,
+        spot: Spot,
+        call: &'p Call<&'f str>,
+        args: &'p [Value<&'f str>],
+    ) -> Ways<'p, 'f> {
+        let mut all: Option<Ways<'p, 'f>> = None;
+        for arg in args {
+            let one = self.value(frame, spot, arg, &[]).one_piece(move || {
+                format!("{} may answer something else in it", short(call.real))
+            });
+            all = Some(match all {
+                Some(all) => all.beside(one),
+                None => one,
+            });
+        }
+        all.unwrap_or_else(Ways::nothing)
     }
 
     /// What a call answers that gives back one of the things that it is given.
@@ -720,6 +739,13 @@ impl<'p, 'f> Origin<'p, 'f> {
             true => self.language_answers(frame, spot, call),
             false => self.all(frame, spot, &call.args, &[]),
         };
+        // Which piece of it is read behind the call is told, but not which of them came from where.
+        let piece = |step: &Step<&str>| matches!(step, Step::Part(_) | Step::Element);
+        if rest.iter().any(piece) {
+            given = given.one_piece(move || {
+                format!("one piece of what {} answers is read", short(call.real))
+            });
+        }
         // Whether the answer is what is handed in or what the closure makes of it is the callee's to say.
         if call.args.iter().any(|arg| self.makes_otherwise(spot, arg)) {
             given = given.unsure(move || {
@@ -841,6 +867,12 @@ impl<'p, 'f> Origin<'p, 'f> {
                 None => {
                     Ways::open(|| "the facts do not tell what it is given".to_owned())
                 }
+            };
+            let one = match back.is_picked() {
+                true => one.one_piece(move || {
+                    format!("{} may answer something else in it", short(call.real))
+                }),
+                false => one,
             };
             filled = Some(match filled {
                 Some(filled) => filled.either(one, move || {

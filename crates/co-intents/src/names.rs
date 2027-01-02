@@ -134,41 +134,110 @@ const KEEPING: [&str; 20] = [
 ];
 
 /// The functions of the language that answer one or another of the things that they are given.
-const CHOOSING: [&str; 8] = [
+const CHOOSING: [&str; 9] = [
     "and",
     "clamp",
     "map_or",
     "max",
     "min",
     "or",
+    "or_insert",
     "unwrap_or",
     "xor",
 ];
-/// Those that answer one of the things that lie in what they are given first: a list, a map or what goes through one.
-const READING: [&str; 24] = [
-    "find",
-    "first",
+/// Those that answer all that lies in each thing that they are given. Of any other it is not told whether it answers one piece
+/// alone, such as one element of a list.
+const HANDING_ON: [&str; 81] = [
+    "as_bytes",
+    "as_deref",
+    "as_mut",
+    "as_mut_slice",
+    "as_os_str",
+    "as_path",
+    "as_ref",
+    "as_slice",
+    "as_str",
+    "borrow",
+    "borrow_mut",
+    "box_assume_init_into_vec_unsafe",
+    "branch",
+    "chain",
+    "clone",
+    "cloned",
+    "collect",
+    "concat",
+    "copied",
+    "deref",
+    "deref_mut",
+    "display",
+    "err",
+    "expect",
+    "extend",
+    "filter",
+    "flatten",
+    "format",
+    "from",
+    "from_iter",
+    "from_output",
+    "from_residual",
+    "insert_str",
+    "into",
+    "into_boxed_path",
+    "into_boxed_str",
+    "into_inner",
+    "into_iter",
+    "into_os_string",
+    "into_owned",
+    "into_path_buf",
+    "into_string",
+    "into_vec",
+    "iter",
+    "iter_mut",
+    "join",
+    "leak",
+    "map",
+    "map_err",
+    "must_use",
+    "new",
+    "new_debug",
+    "new_display",
+    "ok",
+    "ok_or",
+    "ok_or_else",
+    "or_else",
+    "push",
+    "push_str",
+    "rev",
+    "to_ascii_lowercase",
+    "to_lowercase",
+    "to_os_string",
+    "to_owned",
+    "to_path_buf",
+    "to_str",
+    "to_string",
+    "to_string_lossy",
+    "to_uppercase",
+    "to_vec",
+    "trim",
+    "trim_end",
+    "trim_start",
+    "unwrap",
+    "unwrap_or",
+    "unwrap_or_default",
+    "unwrap_or_else",
+    "with_extension",
+    "write_fmt",
+    "write_str",
+    "zip",
+];
+/// Those that are told beside what they read which piece of it is meant.
+const POINTING: [&str; 7] = [
     "get",
     "get_mut",
     "index",
     "index_mut",
-    "last",
-    "last_mut",
-    "max_by",
-    "max_by_key",
-    "min_by",
-    "min_by_key",
-    "next",
-    "next_back",
     "nth",
-    "peek",
-    "pop",
-    "pop_back",
-    "pop_first",
-    "pop_front",
-    "pop_last",
     "remove",
-    "first_mut",
     "swap_remove",
 ];
 /// Those that make a list, a map or a text in which nothing lies yet.
@@ -189,9 +258,14 @@ fn last(path: &str) -> String {
     name.rsplit("::").next().unwrap_or_default().to_owned()
 }
 
-/// Whether this function of the language answers one of the things that lie in what it is given first.
-pub(crate) fn reads_one(path: &str) -> bool {
-    READING.contains(&last(path).as_str())
+/// Whether this function of the language answers all that lies in each thing that it is given.
+pub(crate) fn hands_on(path: &str) -> bool {
+    HANDING_ON.contains(&last(path).as_str())
+}
+
+/// Whether this function of the language reads the first thing that it is given, and the others say where.
+pub(crate) fn points(path: &str) -> bool {
+    POINTING.contains(&last(path).as_str())
 }
 
 /// Whether this function of the language makes something in which nothing lies yet.

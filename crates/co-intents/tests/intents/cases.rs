@@ -763,6 +763,67 @@ pub mod parts {
         }
     }
 
+    pub fn front(store: &Store, home: &Home) {
+        let paths = std::collections::VecDeque::from(["/tmp".to_owned(), home.path()]);
+        store.write(paths.front().unwrap()).ok();
+    }
+
+    pub fn greatest(store: &Store, home: &Home) {
+        let paths = vec!["/tmp".to_owned(), home.path()];
+        store.write(paths.iter().max().unwrap()).ok();
+    }
+
+    pub fn by_a_pattern(store: &Store, home: &Home) {
+        let paths = vec!["/tmp".to_owned(), home.path()];
+        if let [first, ..] = paths.as_slice() {
+            store.write(first).ok();
+        }
+    }
+
+    pub fn of_an_entry(store: &Store, home: &Home) {
+        let mut paths = std::collections::HashMap::new();
+        paths.insert(1, "/tmp".to_owned());
+        store.write(paths.entry(1).or_insert(home.path())).ok();
+    }
+
+    fn second_of(paths: &[String]) -> &String {
+        &paths[1]
+    }
+
+    fn front_of(paths: &std::collections::VecDeque<String>) -> &String {
+        paths.front().unwrap()
+    }
+
+    pub fn by_a_function(store: &Store, home: &Home) {
+        let paths = vec![home.path(), "/tmp".to_owned()];
+        store.write(second_of(&paths)).ok();
+    }
+
+    pub fn by_another_function(store: &Store, home: &Home) {
+        let paths = std::collections::VecDeque::from(["/tmp".to_owned(), home.path()]);
+        store.write(front_of(&paths)).ok();
+    }
+
+    pub fn by_a_function_of_one(store: &Store, home: &Home) {
+        let paths = vec![home.path()];
+        store.write(second_of(&paths)).ok();
+    }
+
+    fn both(home: &Home) -> Result<(String, String), String> {
+        Ok(("/tmp".to_owned(), home.path()))
+    }
+
+    pub fn of_a_pair(store: &Store, home: &Home) -> Result<(), String> {
+        let (path, _) = both(home)?;
+        store.write(&path)?;
+        Ok(())
+    }
+
+    pub fn of_an_unwrapped_pair(store: &Store, home: &Home) {
+        let (path, _) = Some(("/tmp".to_owned(), home.path())).unwrap();
+        store.write(&path).ok();
+    }
+
     pub fn from_a_list(store: &Store, home: &Home) {
         let paths = vec![home.path()];
         store.write(&paths[0]).ok();

@@ -272,12 +272,7 @@ fn a_long_way_through_functions_is_followed() {
     }
     let answer = draft.place(0, false);
     let last = format!("runs_{}", LENGTH - 1);
-    draft.function(
-        "behind",
-        Vec::new(),
-        (&last, None, answer.clone()),
-        Vec::new(),
-    );
+    draft.function("behind", Vec::new(), (&last, None, answer), Vec::new());
     let (_, behind) = draft.bodies.last_mut().expect("a function");
     let mut act = behind.blocks[0].clone();
     if let End::Call(call) = &mut act.end {
