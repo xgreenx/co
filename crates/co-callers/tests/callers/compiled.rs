@@ -1380,18 +1380,11 @@ fn of_a_package_by_its_commit_the_named_ones_alone_stay() -> Outcome {
         // Its removal is cut short at a file that the system lets nobody remove.
         let checkouts = program.kept.path().join("store/git/checkouts");
         let repository = fs::read_dir(checkouts)?.next().ok_or("a repository")??;
-        let one = fs::read_dir(repository.path())?;
-        let one = one
-            .into_iter()
-            .next()
-            .ok_or("the second's checkout")??
-            .path();
+        let mut each = fs::read_dir(repository.path())?;
+        let one = each.next().ok_or("the second's checkout")??.path();
         let locks = |flag: &str| {
             let file = one.join("src/lib.rs");
-            std::process::Command::new("chflags")
-                .arg(flag)
-                .arg(file)
-                .status()
+            Command::new("chflags").arg(flag).arg(file).status()
         };
         assert!(one.join(".cargo-ok").exists() && locks("uchg")?.success());
         builds()?;
