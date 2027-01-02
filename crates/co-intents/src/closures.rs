@@ -185,14 +185,12 @@ impl<'p, 'f> Runners<'p, 'f> {
         {
             return Rc::new(Up {
                 open: Some(why),
-                ends: true,
                 ..Up::default()
             });
         }
         Rc::new(Up {
             places: ran.places.clone(),
             open: ran.open.clone(),
-            ends: false,
             each: ran.many,
         })
     }

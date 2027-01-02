@@ -3,7 +3,10 @@
 mod helped;
 
 use crate::{
-    above::GoesOn,
+    above::{
+        Along,
+        GoesOn,
+    },
     bound::Left,
     cases::{
         Case,
@@ -843,65 +846,6 @@ impl<'p, 'f> Behind<'p, 'f> {
         }
     }
 
-    /// What the ways from the start of its function to `spot` say, and how those go on that say nothing.
-    pub(crate) fn here(&self, spot: Spot) -> (Ways<'p, 'f>, GoesOn) {
-        let program = self.program;
-        let item = program.bodies[spot.body].facts.item;
-        if self.within.contains(item) {
-            return (
-                Ways::yes(move || format!("it runs in {}", short(item))),
-                GoesOn::default(),
-            );
-        }
-        let untold = self
-            .steps
-            .iter()
-            .find_map(|one| one.order.untold(spot.body));
-        if let Some(why) = untold {
-            return (Ways::open(move || why.clone()), GoesOn::default());
-        }
-        let entered = self.entered(spot.body);
-        let sites = self.sites(spot.body);
-        let mut came = CameTo::default();
-        for one in entered[spot.block].all() {
-            for one in self.go(spot, one, &sites) {
-                came.add(one);
-            }
-        }
-        let mut ways = Ways::default();
-        if let Some(at) = came.done {
-            ways.add(Ways::yes(move || {
-                format!("it is done at {}", program.told(at))
-            }));
-        }
-        if let Some(why) = came.open {
-            ways.add(Ways::open(move || why.to_string()));
-        }
-        if came.free.iter().any(|free| free.asked != 0) {
-            ways.add(Ways::open(|| {
-                "the case of its answer is not asked for on a way to it".to_owned()
-            }));
-        }
-        let free = came.free.iter().filter(|free| free.asked == 0);
-        let goes_on =
-            free.fold(GoesOn::default(), |goes_on, free| match &free.behind.0 {
-                Some(call) => GoesOn {
-                    behind: Some(Rc::clone(call)),
-                    ..goes_on
-                },
-                None => GoesOn {
-                    free: true,
-                    ..goes_on
-                },
-            });
-        (ways, goes_on)
-    }
-
-    /// How a run before this one of what the call at `spot` runs may have done one of the steps.
-    pub(crate) fn again(&self, spot: Spot) -> Option<Rc<str>> {
-        self.steps.iter().find_map(|one| one.order.does_at(spot))
-    }
-
     /// The step before `spot` that a function does on some of its ways alone.
     pub(crate) fn passed(&self, spot: Spot) -> Option<String> {
         let program = self.program;
@@ -1177,6 +1121,67 @@ impl<'p, 'f> Behind<'p, 'f> {
     }
 }
 
+impl<'p, 'f> Along<'p, 'f> for Behind<'p, 'f> {
+    /// What the ways from the start of its function to `spot` say, and how those go on that say nothing.
+    fn here(&self, spot: Spot) -> (Ways<'p, 'f>, GoesOn) {
+        let program = self.program;
+        let item = program.bodies[spot.body].facts.item;
+        if self.within.contains(item) {
+            return (
+                Ways::yes(move || format!("it runs in {}", short(item))),
+                GoesOn::default(),
+            );
+        }
+        let untold = self
+            .steps
+            .iter()
+            .find_map(|one| one.order.untold(spot.body));
+        if let Some(why) = untold {
+            return (Ways::open(move || why.clone()), GoesOn::default());
+        }
+        let entered = self.entered(spot.body);
+        let sites = self.sites(spot.body);
+        let mut came = CameTo::default();
+        for one in entered[spot.block].all() {
+            for one in self.go(spot, one, &sites) {
+                came.add(one);
+            }
+        }
+        let mut ways = Ways::default();
+        if let Some(at) = came.done {
+            ways.add(Ways::yes(move || {
+                format!("it is done at {}", program.told(at))
+            }));
+        }
+        if let Some(why) = came.open {
+            ways.add(Ways::open(move || why.to_string()));
+        }
+        if came.free.iter().any(|free| free.asked != 0) {
+            ways.add(Ways::open(|| {
+                "the case of its answer is not asked for on a way to it".to_owned()
+            }));
+        }
+        let free = came.free.iter().filter(|free| free.asked == 0);
+        let goes_on =
+            free.fold(GoesOn::default(), |goes_on, free| match &free.behind.0 {
+                Some(call) => GoesOn {
+                    behind: Some(Rc::clone(call)),
+                    ..goes_on
+                },
+                None => GoesOn {
+                    free: true,
+                    ..goes_on
+                },
+            });
+        (ways, goes_on)
+    }
+
+    /// How a run before this one of what the call at `spot` runs may have done one of the steps.
+    fn again(&self, spot: Spot) -> Option<Rc<str>> {
+        self.steps.iter().find_map(|one| one.order.does_at(spot))
+    }
+}
+
 /// What the ways from a place to the end of its function come to.
 #[derive(Clone, Default, PartialEq, Eq)]
 struct Comes {
@@ -1264,12 +1269,7 @@ impl<'p, 'f> Onward<'p, 'f> {
         }
     }
 
-    /// What the ways behind `spot` say, and how those go on that say nothing.
-    pub(crate) fn behind(&self, spot: Spot) -> (Ways<'p, 'f>, GoesOn) {
-        self.from(spot, spot.at + 1)
-    }
-
-    /// The same of a function from its start on.
+    /// What the ways of a function say from its start on, and how those go on that say nothing.
     pub(crate) fn through(&self, body: usize) -> (Ways<'p, 'f>, GoesOn) {
         let start = Spot {
             body,
@@ -1277,11 +1277,6 @@ impl<'p, 'f> Onward<'p, 'f> {
             at: 0,
         };
         self.from(start, 0)
-    }
-
-    /// How a run behind this one of what the call at `spot` runs may do one of the steps.
-    pub(crate) fn again(&self, spot: Spot) -> Option<Rc<str>> {
-        self.steps.iter().find_map(|one| one.does_at(spot))
     }
 
     fn from(&self, spot: Spot, at: usize) -> (Ways<'p, 'f>, GoesOn) {
@@ -1384,5 +1379,17 @@ impl<'p, 'f> Onward<'p, 'f> {
             let before = code.before(block).iter().copied();
             todo.extend(before.filter(|one| !mem::replace(&mut waits[*one], true)));
         }
+    }
+}
+
+impl<'p, 'f> Along<'p, 'f> for Onward<'p, 'f> {
+    /// What the ways behind `spot` say, and how those go on that say nothing.
+    fn here(&self, spot: Spot) -> (Ways<'p, 'f>, GoesOn) {
+        self.from(spot, spot.at + 1)
+    }
+
+    /// How a run behind this one of what the call at `spot` runs may do one of the steps.
+    fn again(&self, spot: Spot) -> Option<Rc<str>> {
+        self.steps.iter().find_map(|one| one.does_at(spot))
     }
 }

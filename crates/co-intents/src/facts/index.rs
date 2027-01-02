@@ -109,20 +109,28 @@ impl Index {
 
     /// The names that a list of places has, each once. What `dynamic` names is in `callers` too.
     pub(crate) fn names(&self) -> BTreeSet<Name> {
+        // A list that is left out here is found by no name, so a new one has to say whether it is.
+        let Self {
+            bodies: _,
+            implementing,
+            callers,
+            dynamic: _,
+            ends,
+            taken,
+            handed,
+            makers,
+            setters,
+            lenders,
+            closures,
+            asked,
+            read,
+            constants: _,
+        } = self;
         let spots = [
-            &self.callers,
-            &self.ends,
-            &self.taken,
-            &self.handed,
-            &self.makers,
-            &self.setters,
-            &self.lenders,
-            &self.closures,
-            &self.asked,
-            &self.read,
+            callers, ends, taken, handed, makers, setters, lenders, closures, asked, read,
         ];
         let spots = spots.into_iter().flat_map(Lists::names);
-        spots.chain(self.implementing.names()).collect()
+        spots.chain(implementing.names()).collect()
     }
 }
 
