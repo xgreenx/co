@@ -2,9 +2,11 @@
 //! record meanwhile.
 
 use std::{
+    collections::BTreeMap,
     error::Error,
     ffi::OsStr,
     fs,
+    os::unix::fs::symlink,
     path::{
         Path,
         PathBuf,
@@ -17,6 +19,7 @@ use std::{
 use co_adapters::{
     Adapter,
     AdapterError,
+    Ask,
     Card,
     Guarding,
     Install,
@@ -60,17 +63,21 @@ impl Locks for Words {
     }
 }
 
-/// The program at `executable` of the launcher in `folder`, where it starts too, and which no lock holds.
-pub(crate) fn free(executable: PathBuf, folder: &Path) -> Program {
-    led(executable, folder, Words::Lead(Vec::new()))
+/// The program at `executable` of the launcher in `folder`, each start of it in `work`, and which no lock holds.
+pub(crate) fn free(executable: PathBuf, (folder, work): (&Path, &Path)) -> Program {
+    led(executable, (folder, work), Words::Lead(Vec::new()))
 }
 
 /// The same, its starts led by `words`.
-pub(crate) fn led(executable: PathBuf, folder: &Path, words: Words) -> Program {
+pub(crate) fn led(
+    executable: PathBuf,
+    (folder, work): (&Path, &Path),
+    words: Words,
+) -> Program {
     let record = SharedRecord::at(folder.to_owned());
     Program::new(
         executable,
-        folder.to_owned(),
+        work.to_owned(),
         Arc::new(words),
         Arc::new(record),
     )
@@ -117,25 +124,31 @@ impl Installed {
 
     fn adapter(&self, vendor: Vendor, words: Words) -> Box<dyn Adapter> {
         let folder = self.at("launchers/ruby-1");
-        // Only a vendor that serves on this machine reads these; the others ignore them.
-        let guard = matches!(vendor, Vendor::Antigravity).then(|| Guarding {
-            clear: "unset -m 'SAMPLE_*'".to_owned(),
-            ports: 2,
-            ask: "/probe/read".to_owned(),
-            body: "{}".to_owned(),
-            headers: Vec::new(),
-        });
         let install = Install {
-            program: led(self.at("cli"), &folder, words),
+            program: led(self.at("cli"), (&folder, &folder), words),
             model: "one".to_owned(),
             folder,
-            guard,
+            // Each other vendor refuses one.
+            guard: vendor.serves().then(guarding),
         };
         vendor.adapter(install).expect("an adapter")
     }
 
     fn said(&self, file: &str) -> String {
         fs::read_to_string(self.at(file)).unwrap_or_default()
+    }
+}
+
+/// The service settings of a vendor that serves on this machine.
+fn guarding() -> Guarding {
+    Guarding {
+        clear: "unset -m 'SAMPLE_*'".to_owned(),
+        ports: 2,
+        ask: Ask {
+            path: "/probe/read".to_owned(),
+            body: "{}".to_owned(),
+            headers: BTreeMap::new(),
+        },
     }
 }
 
@@ -155,16 +168,10 @@ fn a_non_serving_cli_refuses_a_service_table() {
         let installed = Installed::new();
         let folder = installed.at("launchers/ruby-1");
         let install = Install {
-            program: led(installed.at("cli"), &folder, Words::Lead(Vec::new())),
+            program: free(installed.at("cli"), (&folder, &folder)),
             model: "one".to_owned(),
             folder,
-            guard: Some(Guarding {
-                clear: "unset -m 'SAMPLE_*'".to_owned(),
-                ports: 2,
-                ask: "/probe/read".to_owned(),
-                body: "{}".to_owned(),
-                headers: Vec::new(),
-            }),
+            guard: Some(guarding()),
         };
 
         let refused = vendor
@@ -179,7 +186,8 @@ fn a_non_serving_cli_refuses_a_service_table() {
 }
 
 /// Breaks, each in turn: leave the lock's words, or its variables, out of a turn, a status, a look at the release or a read of the usage; start one
-/// of them where co stands; or leave Codex's switches to each start.
+/// of them where co stands; leave Codex's switches to each start; or leave `ZDOTDIR` out, and the shell of a person's start reads
+/// its startup file elsewhere than in the CLI's home.
 #[test]
 fn each_start_of_each_vendor_begins_with_the_lock() {
     for vendor in Vendor::ALL {
@@ -189,15 +197,12 @@ fn each_start_of_each_vendor_begins_with_the_lock() {
         let home = installed.home();
 
         adapter.signed_in(&card(), &home).expect_err("no answer");
-        adapter.tried(&home).expect("the release");
-        adapter
-            .usage()
-            .read(&home, &adapter.env())
-            .expect_err("no answer");
+        adapter.tried().expect("the release");
+        adapter.usage().read(&adapter.env()).expect_err("no answer");
 
         let turn = adapter
             .program()
-            .start(vendor, &["go".to_owned()], &home, &adapter.env())
+            .start(vendor, &["go".to_owned()], &adapter.env())
             .expect("a start");
         let cli = installed.at("cli").display().to_string();
         let led = installed.said("lead.led");
@@ -237,6 +242,62 @@ fn each_start_of_each_vendor_begins_with_the_lock() {
         let by_hand = words.contains(&OsStr::new("project_root_markers=[]"));
         assert_eq!(by_hand, stands, "{vendor}: {words:?}");
         assert_eq!(turn.get_current_dir(), Some(work.as_path()), "{vendor}");
+        for name in ["HOME", "ZDOTDIR"] {
+            let mut vars = turn.get_envs();
+            let value = vars
+                .find(|(var, _)| *var == name)
+                .and_then(|(_, value)| value);
+            assert_eq!(value, Some(home.as_os_str()), "{vendor}: {name}");
+        }
+    }
+}
+
+/// Break: leave the file that clears the CLI's variables to each caller, and the first read of the usage in a new home runs
+/// without it.
+#[test]
+fn a_read_of_the_usage_in_a_new_home_runs_with_the_clearing_file() {
+    let installed = Installed::new();
+    let adapter = installed.adapter(Vendor::Antigravity, Words::Lead(Vec::new()));
+    let file = installed.home().join(".zshenv");
+    let script = format!(
+        "#!/bin/sh\ncat '{}' > '{}'\n",
+        file.display(),
+        installed.at("seen").display()
+    );
+    installed.at("cli").script(&script).expect("the CLI");
+
+    adapter.usage().read(&adapter.env()).expect_err("no answer");
+
+    assert_eq!(installed.said("seen"), "unset -m 'SAMPLE_*'\n");
+}
+
+/// Breaks: write through a link in the place of the clearing file, or of the home; or start the CLI without that file.
+#[test]
+fn nothing_starts_where_a_link_stands_in_the_place_of_the_clearing_file() {
+    for linked in ["launchers/ruby-1/state/.zshenv", "launchers/ruby-1/state"] {
+        let installed = Installed::new();
+        let adapter = installed.adapter(Vendor::Antigravity, Words::Lead(Vec::new()));
+        let outside = installed.at("outside");
+        let link = installed.at(linked);
+        if linked.ends_with("state") {
+            fs::remove_dir_all(&link).expect("no home");
+            fs::create_dir(&outside).expect("a folder");
+        } else {
+            fs::write(&outside, "kept").expect("a file");
+        }
+        symlink(&outside, &link).expect("a link");
+
+        let refused = adapter
+            .usage()
+            .read(&adapter.env())
+            .expect_err("a link is refused");
+
+        assert!(matches!(refused, AdapterError::Io { .. }), "{refused:?}");
+        assert_eq!(installed.said("cli.ran"), "", "{linked}");
+        match linked.ends_with("state") {
+            true => assert!(!outside.join(".zshenv").exists(), "{linked}"),
+            false => assert_eq!(installed.said("outside"), "kept", "{linked}"),
+        }
     }
 }
 
@@ -248,17 +309,17 @@ fn nothing_starts_where_the_lock_is_not_laid() {
         let adapter = installed.adapter(vendor, Words::Unlaid);
         let home = installed.home();
         let mut refused = vec![
-            adapter.usage().read(&home, &adapter.env()).map(drop),
+            adapter.usage().read(&adapter.env()).map(drop),
             adapter
                 .program()
-                .start(vendor, &[], &home, &adapter.env())
+                .start(vendor, &[], &adapter.env())
                 .map(drop),
         ];
         if vendor != Vendor::Kimi {
             refused.push(adapter.signed_in(&card(), &home));
         }
         if vendor == Vendor::Codex {
-            refused.push(adapter.tried(&home));
+            refused.push(adapter.tried());
         }
         for refused in refused {
             assert!(
@@ -286,10 +347,7 @@ fn a_read_of_the_usage_stands_in_the_record_while_it_runs() {
     );
     installed.at("cli").script(&script).expect("the CLI");
 
-    adapter
-        .usage()
-        .read(&installed.home(), &adapter.env())
-        .expect_err("no answer");
+    adapter.usage().read(&adapter.env()).expect_err("no answer");
 
     let text = fs::read_to_string(seen).expect("the record meanwhile");
     let record: LauncherRecord = serde_json::from_str(&text).expect("a record");
@@ -315,10 +373,7 @@ fn a_read_of_the_usage_leaves_nothing_of_the_cli_behind() {
     installed.at("cli").script(&script).expect("the CLI");
     let said = thread::spawn(move || fs::read_to_string(pipe));
 
-    adapter
-        .usage()
-        .read(&installed.home(), &adapter.env())
-        .expect_err("no answer");
+    adapter.usage().read(&adapter.env()).expect_err("no answer");
 
     let said = said.join().expect("the reader").expect("the pipe");
     assert_eq!(said, "");

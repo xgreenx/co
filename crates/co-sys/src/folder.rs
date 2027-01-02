@@ -265,6 +265,16 @@ impl PlainFolder {
         self.replace_as(name, spare, data, 0o644)
     }
 
+    /// Writes `data` as its file `name`, whole and with `mode`. A link in the file's place is refused, and nothing is written
+    /// through one. The file beside it that takes its place is named from `name`, so a rule that closes the one closes both.
+    pub fn write_plain(&self, name: &OsStr, data: &[u8], mode: u32) -> io::Result<()> {
+        match self.open_plain(name) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
+            Ok(_) | Err(_) => {}
+        }
+        self.replace_as(name, &format!("{}-", name.to_string_lossy()), data, mode)
+    }
+
     /// [`PlainFolder::replace`], the file of `mode` whatever the umask.
     pub fn replace_as(
         &self,

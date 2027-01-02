@@ -26,11 +26,13 @@ use std::{
     },
 };
 
+use co_adapters::Ask;
 use co_core::{
     Command,
     CommandRunner as _,
     Env,
     Pid,
+    RunError,
     System,
 };
 use co_sys::LSOF;
@@ -60,12 +62,24 @@ use rustls::{
 };
 
 /// How long one probe waits to connect, write and read in all: the service is on this machine, so a reply is
-/// immediate, and a slow trickle past this ends the probe rather than holding the launcher's loop.
+/// immediate, and a slow trickle past this ends the probe rather than holding the check.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// How long the finder waits for `lsof` of one pid, which answers at once; past it the finder is given up on and has
-/// failed.
+/// How much of [`PROBE_TIMEOUT`] the attempt over TLS may take. The rest is the plain request's: a port that speaks no TLS may
+/// stay silent on its greeting.
+const TLS_TIMEOUT: Duration = Duration::from_millis(1500);
+
+/// How long the finder waits for `lsof` of one pid, which answers at once; past it that look is given up on.
 const FINDER_DEADLINE: Duration = Duration::from_secs(5);
+
+/// How long a check goes on at the most once its process ended: the look in hand, the probe in hand, and the last look.
+pub(crate) const CHECK_REST: Duration = FINDER_DEADLINE
+    .saturating_add(PROBE_TIMEOUT)
+    .saturating_add(EXIT_GRACE)
+    .saturating_add(FINDER_DEADLINE);
+
+/// How long the check waits between two looks at the ports.
+const LOOK_AGAIN: Duration = Duration::from_millis(50);
 
 /// How long the check waits for a process that is closing its ports to finish exiting before a refused probe or a
 /// lost address counts as a fault: a short usage read exits a moment after its last port closes.
@@ -81,7 +95,8 @@ const REFUSES: u16 = 401;
 /// behind this one method so it can change later.
 pub trait ListeningPorts {
     /// The listening addresses, by `lsof` of this pid. An `lsof` that cannot be started, is given up on, or exits
-    /// with something on its error stream is an error; the caller treats it as the fault, never as a pass. A pid with
+    /// with something on its error stream is an error, [`io::ErrorKind::TimedOut`] where it was given up on; the caller never
+    /// takes one for a pass. A pid with
     /// no such socket yields an empty list.
     fn listening_ports(&self) -> io::Result<Vec<SocketAddr>>;
 }
@@ -90,6 +105,8 @@ impl ListeningPorts for Pid {
     fn listening_ports(&self) -> io::Result<Vec<SocketAddr>> {
         let argv = [
             LSOF,
+            // No warning of something else, such as a mount it can't read, stands on its error stream.
+            "-w",
             "-nP",
             "-a",
             "-p",
@@ -101,7 +118,12 @@ impl ListeningPorts for Pid {
         .map(str::to_owned);
         let done = System::default()
             .run(&Command::new(argv, FINDER_DEADLINE).env(Env::current()))
-            .map_err(io::Error::other)?;
+            .map_err(|error| match error {
+                RunError::Timeout { .. } => {
+                    io::Error::new(io::ErrorKind::TimedOut, error)
+                }
+                other => io::Error::other(other),
+            })?;
         // lsof exits non-zero and says nothing where the pid has no listening socket: an empty list, not a failure.
         // Anything on its error stream, or an end by a signal, is the failure itself, which the caller faults.
         let quiet_nothing =
@@ -146,24 +168,13 @@ pub enum Answer {
     Blind(String),
 }
 
-/// The tokenless request a probe sends, every part from the settings: the path, the body, and the extra headers. The
-/// code adds only the framing a bare HTTP request needs, so it names nothing of the service.
-pub struct Ask<'a> {
-    /// The path asked.
-    pub path: &'a str,
-    /// The request body.
-    pub body: &'a str,
-    /// The headers the settings add, each a name and a value.
-    pub headers: &'a [(String, String)],
-}
-
 /// Finds a running CLI's service ports and asks one without a token. Behind this so the launcher's check can be
 /// driven in a test; on this machine it is [`Lsof`].
 pub trait ServiceCheck: Send + Sync {
     /// The socket addresses `pid` listens on.
     fn ports(&self, pid: Pid) -> io::Result<Vec<SocketAddr>>;
     /// Asks one of them for `ask` with no token.
-    fn probe(&self, address: SocketAddr, ask: &Ask<'_>) -> Answer;
+    fn probe(&self, address: SocketAddr, ask: &Ask) -> Answer;
 }
 
 /// The check as it runs on this machine: the addresses by `lsof`, each asked over the loopback.
@@ -175,7 +186,7 @@ impl ServiceCheck for Lsof {
         pid.listening_ports()
     }
 
-    fn probe(&self, address: SocketAddr, ask: &Ask<'_>) -> Answer {
+    fn probe(&self, address: SocketAddr, ask: &Ask) -> Answer {
         probe(address, ask)
     }
 }
@@ -201,7 +212,8 @@ impl Guard {
     /// once more, and is sound only if the addresses it sees are exactly those it asked: a finder that fails, or a new
     /// address a later release adds, is a fault. A short read closes its ports a moment before it exits, so a refused
     /// probe or a lost address during a bounded wait for the process's end is its end, not a fault; an address that
-    /// answered stays a fault. `ports` lists the process's addresses, `alive` says whether it still runs, and `probe`
+    /// answered stays a fault. A finder that only ran out of time is asked again while `window` lasts, and for as long at the
+    /// last look. `ports` lists the process's addresses, `alive` says whether it still runs, and `probe`
     /// asks one address.
     pub fn of(
         expected: usize,
@@ -212,7 +224,7 @@ impl Guard {
     ) -> Guard {
         let deadline = Instant::now() + window;
         let open = loop {
-            let open = match ports() {
+            let open = match look(&ports, &alive, deadline) {
                 Ok(open) => open,
                 Err(error) => {
                     return Guard::Open(format!("the port finder failed: {error}"))
@@ -234,7 +246,7 @@ impl Guard {
                 clippy::disallowed_methods,
                 reason = "nothing announces a port opening: an outside CLI opens it, and the finder is the only window onto it, so the look is a bounded poll"
             )]
-            thread::sleep(Duration::from_millis(50));
+            thread::sleep(LOOK_AGAIN);
         };
         if let Some(beyond) = open.iter().find(|address| !address.ip().is_loopback()) {
             return Guard::Open(format!("a port listens beyond loopback: {beyond}"));
@@ -260,7 +272,7 @@ impl Guard {
         }
         // Sound only if the addresses now are exactly those just asked; a finder that fails is a fault, never a pass.
         // A set that only lost addresses while the process is on its way out is its end, not a fault.
-        match ports() {
+        match look(&ports, &alive, Instant::now() + window) {
             Err(error) => {
                 Guard::Open(format!("the port finder failed on the last look: {error}"))
             }
@@ -278,6 +290,33 @@ impl Guard {
                 }
             }
         }
+    }
+}
+
+/// What `ports` finds. One that runs out of time says nothing of the service: it is asked again until `deadline`, and a process
+/// that has ended meanwhile listens nowhere.
+fn look(
+    ports: &impl Fn() -> io::Result<Vec<SocketAddr>>,
+    alive: &impl Fn() -> bool,
+    deadline: Instant,
+) -> io::Result<Vec<SocketAddr>> {
+    loop {
+        match ports() {
+            Err(error)
+                if error.kind() == io::ErrorKind::TimedOut
+                    && Instant::now() < deadline =>
+            {
+                if !alive() {
+                    return Ok(Vec::new());
+                }
+            }
+            found => return found,
+        }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "nothing announces that the machine is less busy; the look is a bounded poll"
+        )]
+        thread::sleep(LOOK_AGAIN);
     }
 }
 
@@ -308,11 +347,13 @@ fn same_addrs(a: &[SocketAddr], b: &[SocketAddr]) -> bool {
 
 /// Asks one loopback address for `ask` with no token. An address that completes a TLS handshake is asked over TLS;
 /// one that does not is asked over plain HTTP. The whole probe — connect, write and every read — is bounded by one
-/// [`PROBE_TIMEOUT`], so a service that answers a byte at a time cannot hold the caller. Only [`REFUSES`] is
+/// [`PROBE_TIMEOUT`], the part over TLS by [`TLS_TIMEOUT`], so a service that answers a byte at a time cannot hold the caller.
+/// Only [`REFUSES`] is
 /// [`Answer::Refused`].
-pub fn probe(address: SocketAddr, ask: &Ask<'_>) -> Answer {
-    let deadline = Instant::now() + PROBE_TIMEOUT;
-    match tls_status(address, ask, deadline) {
+pub fn probe(address: SocketAddr, ask: &Ask) -> Answer {
+    let begun = Instant::now();
+    let deadline = begun + PROBE_TIMEOUT;
+    match tls_status(address, ask, begun + TLS_TIMEOUT) {
         Ok(status) => answer(status),
         // The address does not speak TLS: ask it over plain HTTP.
         Err(_) => match plain_status(address, ask, deadline) {
@@ -343,33 +384,34 @@ fn answer(status: u16) -> Answer {
     }
 }
 
-impl Ask<'_> {
-    /// The HTTP request bytes a probe sends: the framing a bare request needs, then the headers the settings add,
-    /// then the body.
+/// The bytes of a tokenless request.
+trait Request {
+    /// The HTTP request a probe sends: the framing a bare request needs, then the headers the settings add, then the body. The
+    /// framing names nothing of the service.
+    fn request(&self) -> Vec<u8>;
+}
+
+impl Request for Ask {
     fn request(&self) -> Vec<u8> {
         let mut head = format!(
             "POST {} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\nConnection: close\r\n",
             self.path,
             self.body.len(),
         );
-        for (name, value) in self.headers {
+        for (name, value) in &self.headers {
             head.push_str(name);
             head.push_str(": ");
             head.push_str(value);
             head.push_str("\r\n");
         }
         head.push_str("\r\n");
-        head.push_str(self.body);
+        head.push_str(&self.body);
         head.into_bytes()
     }
 }
 
 /// The status code of a plain-HTTP request to `address`, bounded by `deadline`.
-fn plain_status(
-    address: SocketAddr,
-    ask: &Ask<'_>,
-    deadline: Instant,
-) -> io::Result<u16> {
+fn plain_status(address: SocketAddr, ask: &Ask, deadline: Instant) -> io::Result<u16> {
     let mut stream = TcpStream::connect_timeout(&address, left(deadline)?)?;
     stream.set_write_timeout(Some(left(deadline)?))?;
     stream.write_all(&ask.request())?;
@@ -381,7 +423,7 @@ fn plain_status(
 
 /// The status code of a request to `address` over TLS, the certificate unchecked, bounded by `deadline`. An error
 /// where the address does not complete a TLS handshake, so the caller falls back to plain HTTP.
-fn tls_status(address: SocketAddr, ask: &Ask<'_>, deadline: Instant) -> io::Result<u16> {
+fn tls_status(address: SocketAddr, ask: &Ask, deadline: Instant) -> io::Result<u16> {
     let stream = TcpStream::connect_timeout(&address, left(deadline)?)?;
     stream.set_read_timeout(Some(left(deadline)?))?;
     stream.set_write_timeout(Some(left(deadline)?))?;
