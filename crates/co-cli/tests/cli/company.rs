@@ -232,9 +232,9 @@ use co_review::{
         ReviewForm,
     },
     fresh::{
-        Due,
         FreshAsk,
         FreshRoute,
+        Over,
     },
     merge::FilesRoute,
     news::{
@@ -395,7 +395,7 @@ struct Queue {
     /// The asks that were read at the action which the caller runs, and not answered.
     owed: Vec<Owed>,
     /// What leaves the caller's conversation to nobody.
-    due: Option<Due>,
+    due: Option<Over>,
     /// What runs in the background of the caller's chat.
     behind: KeepsChat,
     /// What each member has in hand.

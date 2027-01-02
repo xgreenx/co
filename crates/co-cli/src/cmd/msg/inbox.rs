@@ -39,6 +39,9 @@ use co_messages::{
 use co_review::fresh::{
     FreshAsk,
     FreshRoute,
+    Shortened,
+    ShortenedRoute,
+    ShortensRoute,
 };
 use co_session::summon::Summon;
 use std::{
@@ -147,16 +150,16 @@ pub struct Prompt {
     /// Print the messages themselves, for a session that runs this in the background.
     #[arg(long, conflicts_with = "clears")]
     pub text: bool,
-    /// The caller's conversation, for a program that can clear it: once its memory is needed no more, the line says so
-    /// and names no message.
+    /// The caller's conversation, for a program that can shorten it: once it is longer than its role's may be, the line says what
+    /// its summary keeps.
     #[arg(long, value_name = "CONVERSATION")]
     pub clears: Option<String>,
 }
 
 impl Prompt {
-    /// What the empty conversation of a team lead reads first, where nothing needs `conversation` any more;
-    /// none while the owner's hold or a person's stop does.
-    fn begins(
+    /// What the summary of `conversation` keeps, where that is too long; none while the owner's hold or a person's stop
+    /// stands.
+    fn shortens(
         conversation: String,
         daemon: &dyn Daemon,
     ) -> Result<Option<String>, Unanswered> {
@@ -164,11 +167,11 @@ impl Prompt {
             return Ok(None);
         }
         let asked = FreshAsk {
-            conversation,
+            conversation: conversation.clone(),
             clears: true,
         };
-        let due = ask::<FreshRoute>(daemon, &asked, ANSWER)?;
-        Ok(due.map(|due| due.begins()))
+        ask::<FreshRoute>(daemon, &asked, ANSWER)?;
+        ask::<ShortensRoute>(daemon, &conversation, ANSWER)
     }
 
     /// How it meets the caller's queue.
@@ -179,22 +182,21 @@ impl Prompt {
     /// Runs it, to the exit code it ends with. A refusal is the empty prompt: the mod asks again on its
     /// next ring.
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
-        let begins = self
+        let compact = self
             .clears
-            .map(|conversation| Prompt::begins(conversation, mail.daemon));
-        let begins = begins.transpose().unwrap_or_else(|error| {
-            tracing::warn!(%error, "whether the member begins a new conversation was not read");
+            .map(|conversation| Prompt::shortens(conversation, mail.daemon));
+        let compact = compact.transpose().unwrap_or_else(|error| {
+            tracing::warn!(%error, "whether the conversation is too long was not read");
             None
         });
-        if let Some(first) = begins.flatten() {
-            return Prompt::print(&Delivered::clearing(first), mail);
-        }
-        let (prompt, whole) = match ask::<PromptRoute>(mail.daemon, &(), ANSWER) {
+        let (mut prompt, whole) = match ask::<PromptRoute>(mail.daemon, &(), ANSWER) {
             Ok(Delivery::Carries(messages)) => (Delivered::naming(&messages), messages),
             Ok(Delivery::Wait(wait)) => (Delivered::after(wait), Vec::new()),
             Ok(Delivery::Nothing) | Err(Unanswered::Refused(_)) => Default::default(),
             Err(unanswered) => return Err(unanswered.into()),
         };
+        // Beside the messages: a program that shortens nothing delivers them.
+        prompt.compact = compact.flatten();
         if self.text {
             let shown = Carried {
                 whole,
@@ -215,6 +217,47 @@ impl Prompt {
             .line()
             .map_err(|e| Refusal::new(format!("the prompt did not serialize: {e}")))?;
         mail.out.print(format_args!("{line}\n"))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// `co msg shortened`.
+#[derive(Debug, Args)]
+pub struct ShortenedArgs {
+    /// The caller's conversation.
+    pub conversation: String,
+    /// The tokens that it held before.
+    #[arg(long)]
+    pub before: Option<u64>,
+    /// Those that it holds now.
+    #[arg(long)]
+    pub after: Option<u64>,
+    /// Why it was not shortened.
+    #[arg(long, value_name = "WHY", conflicts_with_all = ["before", "after"])]
+    pub refused: Option<String>,
+}
+
+impl ShortenedArgs {
+    /// How it meets the caller's queue.
+    pub fn queue(&self) -> QueueCheck {
+        QueueCheck::Read
+    }
+
+    /// Runs it, to the exit code it ends with.
+    pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
+        let ShortenedArgs {
+            conversation,
+            before,
+            after,
+            refused,
+        } = self;
+        let done = Shortened {
+            conversation,
+            before,
+            after,
+            refused,
+        };
+        ask::<ShortenedRoute>(mail.daemon, &done, ANSWER)?;
         Ok(ExitCode::SUCCESS)
     }
 }

@@ -177,6 +177,7 @@ use co_messages::{
         Word,
     },
 };
+use co_review::fresh::KEEPS;
 use co_session::{
     conversation::Reads,
     session::SessionId,
@@ -2892,10 +2893,10 @@ struct Logged {
     said: Said,
 }
 
-/// What the line that `co msg prompt --clears` prints says of the conversation's end.
+/// What the line that `co msg prompt --clears` prints says of the conversation.
 #[derive(Debug, Deserialize)]
 struct Prompted {
-    clear: Option<String>,
+    compact: Option<String>,
 }
 
 /// The conversation dev-2 runs, and the empty one after it.
@@ -2903,7 +2904,7 @@ const LAST: &str = "5f1c0a7e-0000-4000-8000-000000000001";
 const NEXT: &str = "5f1c0a7e-0000-4000-8000-000000000002";
 
 impl Lab {
-    /// What the mod in dev-2's session reads, which runs `conversation` and can clear it.
+    /// What the mod in dev-2's session reads, which runs `conversation` and can shorten it.
     fn prompted(&self, conversation: &str) -> Prompted {
         self.prompted_in(conversation, None)
     }
@@ -2953,39 +2954,6 @@ impl Lab {
             project.join(format!("{LAST}.jsonl")),
             format!("{line}\n"),
         )?)
-    }
-
-    /// dev-2 ends a turn in its conversation: what the hook prints.
-    fn stops(&self) -> String {
-        let input = format!(
-            r#"{{"session_id": "{LAST}", "hook_event_name": "Stop", "stop_hook_active": false}}"#
-        );
-        let ran = self.run_fed(&input, &["hook", "stop"]);
-        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-        ran.out
-    }
-
-    /// dev-2 reads an ask of dev-1, which keeps its conversation, and answers it.
-    fn answers_an_ask(&self) -> Result<(), Box<dyn Error>> {
-        let file = self.home.path().join("words.md");
-        fs::write(&file, "Which bolts?\n")?;
-        let file = file.to_str().ok_or("a path in UTF-8")?;
-        let asked = ["msg", "send", "dev-2", "--ask", "--body-file", file];
-        let asked = self.run_as("local_dev", &asked).sent();
-        assert_eq!(self.run(&["msg", "read", &asked]).code, Some(0));
-        assert_eq!(self.prompted(LAST).clear, None, "it owes an answer");
-        let answer = [
-            "msg",
-            "send",
-            "dev-1",
-            "--re",
-            &asked,
-            "--notice",
-            "--body-file",
-            file,
-        ];
-        self.run(&answer).sent();
-        Ok(())
     }
 
     /// Opens a task of dev-2's with the plan of `rows`, committed as `co plan` does; the task.
@@ -3111,10 +3079,10 @@ fn the_first_ask_of_a_mod_that_clears_writes_down_the_conversation()
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
     assert_eq!(running()?, None);
     for (runs, written) in [(None, None), (Some(NEXT), None), (Some(LAST), Some(LAST))] {
-        assert_eq!(lab.prompted_in(LAST, runs).clear, None);
+        assert_eq!(lab.prompted_in(LAST, runs).compact, None);
         assert_eq!(running()?.as_deref(), written, "{runs:?}");
     }
-    assert_eq!(lab.prompted_in(NEXT, Some(NEXT)).clear, None);
+    assert_eq!(lab.prompted_in(NEXT, Some(NEXT)).compact, None);
     assert_eq!(running()?.as_deref(), Some(LAST), "it is written down once");
     serving.crash();
     Ok(())
@@ -3185,7 +3153,7 @@ fn a_long_conversation_at_rest_is_kept_past_its_cache() -> Result<(), Box<dyn Er
         empty: false,
     }))?;
     lab.called(100_001, 61)?;
-    assert_eq!(lab.prompted(LAST).clear, None);
+    assert_eq!(lab.prompted(LAST).compact, None);
     serving.crash();
     Ok(())
 }
@@ -3206,56 +3174,43 @@ fn a_chat_that_is_exchanged_is_not_cleared_at_its_next_piece()
         empty: false,
     }))?;
     lab.takes_its_next_row()?;
-    assert_eq!(lab.prompted(LAST).clear, None);
+    assert_eq!(lab.prompted(LAST).compact, None);
     serving.crash();
     Ok(())
 }
 
-/// A team lead's long conversation ends between two pieces of work, with no note, whatever the cache holds.
-/// Breaks: clear while it owes an answer, or while the owner stops all work; or ask it for a note.
+/// Breaks: shorten a conversation while the owner stops all work.
 #[test]
-fn a_team_leads_long_conversation_ends_between_two_pieces_of_work()
+fn a_long_conversation_is_shortened_but_not_under_a_stop_of_all_work()
 -> Result<(), Box<dyn Error>> {
-    let rule = "[leads]\nover = 200000\n";
-    let lab = Lab::installed_with(|build| fs::write(build.join("fresh.toml"), rule))?;
-    let serving = lab.serving_build(OWN_BUILD, &lab.home.path().join("main/build"));
-    let since: At = "2026-12-18T09:00:00+00:00".parse()?;
-    lab.staff(Change::Hired {
-        at: since,
-        session: "local_peer".to_owned(),
-        name: "dev-2".to_owned(),
-        role: TEAM_LEAD.to_owned(),
-        harness: "claude".to_owned(),
+    let lab = Lab::installed_with(|build| {
+        let roles = build.join("roles.toml");
+        let given = fs::read_to_string(&roles)?;
+        let sized = given
+            .replacen("compact_at = 400000\n", "compact_at = 600000\n", 1)
+            .replacen(
+                "[role.developer]\n",
+                "[role.developer]\ncompact_at = 300000\n",
+                1,
+            );
+        fs::write(roles, sized)
     })?;
+    let serving = lab.serving_build(OWN_BUILD, &lab.home.path().join("main/build"));
     lab.staff(Change::Began(Began {
-        at: since,
+        at: "2026-12-18T09:00:00+00:00".parse()?,
         session: "local_peer".to_owned(),
         conversation: LAST.to_owned(),
         empty: false,
     }))?;
-    lab.called(200_000, 0)?;
-    assert_eq!(lab.prompted(LAST).clear, None, "it is short");
-    lab.called(200_001, 0)?;
-    lab.answers_an_ask()?;
-    assert_eq!(lab.stops(), "", "it writes no note");
+    lab.called(300_001, 0)?;
+    assert_eq!(lab.prompted(LAST).compact.as_deref(), Some(KEEPS));
     lab.staff(Change::Held {
         at: "2026-12-18T10:00:00+00:00".parse()?,
         entry: "W-0001".to_owned(),
         words: "stop all work".to_owned(),
         except: Default::default(),
     })?;
-    assert_eq!(lab.prompted(LAST).clear, None, "work is stopped");
-    lab.staff(Change::Lifted {
-        at: "2026-12-18T10:01:00+00:00".parse()?,
-        entry: "W-0002".to_owned(),
-        words: "go on".to_owned(),
-        stops: None,
-    })?;
-    let first = lab.prompted(LAST).clear.ok_or("it clears")?;
-    assert!(
-        first.contains("you read 200001 tokens at each call"),
-        "{first}"
-    );
+    assert_eq!(lab.prompted(LAST).compact, None, "work is stopped");
     serving.crash();
     Ok(())
 }

@@ -646,7 +646,7 @@ impl Conversations {
         let known = self.rest.zip(self.last_call_in(transcript));
         known.is_some_and(|(rule, last)| {
             let gone = matches!(rule.cache(last), Cache::Until(end) if Timestamp::from(end) <= now);
-            gone && last.tokens > rule.over
+            gone && !last.is_compacted && last.tokens > rule.over
         })
     }
 

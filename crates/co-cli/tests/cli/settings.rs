@@ -4161,7 +4161,6 @@ fn a_switch_stands_as_the_program_takes_it() -> Outcome {
             &summed,
             SwitchPosition::On,
         ),
-        ("fresh.toml", "leads", &fresh, SwitchPosition::Off),
         ("lanes.toml", "silent", &lanes, SwitchPosition::Off),
         ("lanes.toml", "silent", &silent, SwitchPosition::On),
         (

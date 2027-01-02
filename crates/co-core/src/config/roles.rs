@@ -45,17 +45,13 @@ pub(crate) enum BadRoles {
         "`compact_at` of role {0} needs one in `[common]`, which every session starts with"
     )]
     Alone(String),
-    /// A role's own number under that of the others.
-    #[error(
-        "`compact_at` of role {role} is {own}, under the {common} of `[common]`: a role's own can only be higher"
-    )]
-    Under {
+    /// A role's own number so small that a compaction would leave the conversation above it.
+    #[error("`compact_at` of role {role} is {own}: {least} tokens or more", least = Compaction::LEAST)]
+    SmallOwn {
         /// The role.
         role: String,
         /// Its number.
         own: u64,
-        /// That of `[common]`.
-        common: u64,
     },
 }
 
@@ -79,11 +75,10 @@ impl TryFrom<RolesFile> for Roles {
         for (key, prompt) in &role {
             match (prompt.compact_at, common.compact_at) {
                 (Some(_), None) => return Err(BadRoles::Alone(key.clone())),
-                (Some(own), Some(common)) if own < common => {
-                    return Err(BadRoles::Under {
+                (Some(own), _) if own < Compaction::LEAST => {
+                    return Err(BadRoles::SmallOwn {
                         role: key.clone(),
                         own,
-                        common,
                     });
                 }
                 _ => {}
@@ -124,7 +119,8 @@ impl RolePrompt {
     }
 }
 
-/// When Claude Code compacts the conversations of a role, in tokens of context.
+/// When the conversations of a role are compacted, in tokens of context: by Claude Code at the window, later for a role
+/// with a higher size of its own, and by co for one with a lower size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Compaction {
     /// The window every session starts with, whatever its role.
@@ -139,15 +135,31 @@ impl Compaction {
     /// The smallest window that Claude Code takes from it.
     pub const LEAST: u64 = 100_000;
 
-    /// Whether a conversation of `tokens` is compacted soon: nine tenths of its size are full.
+    /// The size at which Claude Code compacts one, in the middle of a turn too. What co begins at a lower size waits for the
+    /// end of a turn.
+    pub fn by_claude(&self) -> u64 {
+        self.at.max(self.window)
+    }
+
+    /// Whether Claude Code compacts a conversation of `tokens` soon: nine tenths of that size are full.
     pub fn is_near(&self, tokens: u64) -> bool {
-        tokens >= self.at / 10 * 9
+        tokens >= self.by_claude() / 10 * 9
     }
 
     /// Whether a compaction that Claude Code begins at `tokens` waits: only for a role with a size above the window. One
     /// that begins under half the window comes from a model with a smaller context, which would overflow.
     pub fn waits(&self, tokens: u64) -> bool {
         self.at > self.window && (self.window / 2..self.at).contains(&tokens)
+    }
+
+    /// Whether co begins them, between two turns: only for a role with a size under the window.
+    pub fn is_by_co(&self) -> bool {
+        self.at < self.window
+    }
+
+    /// Whether co begins one at `tokens`.
+    pub fn is_due(&self, tokens: u64) -> bool {
+        self.is_by_co() && tokens > self.at
     }
 }
 

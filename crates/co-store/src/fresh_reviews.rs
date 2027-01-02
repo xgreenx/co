@@ -1,5 +1,4 @@
-//! `fresh.toml`: how long the cache holds a conversation, when its summaries are asked for before that ends, and how long a
-//! team lead's grows.
+//! `fresh.toml`: how long the cache holds a conversation, and when its summaries are asked for before that ends.
 
 use std::time::Duration;
 
@@ -17,6 +16,7 @@ use jiff::{
 use serde::{
     Deserialize,
     Serialize,
+    de::IgnoredAny,
 };
 use thiserror::Error;
 
@@ -29,20 +29,17 @@ const FRESH: &str = "fresh.toml";
 pub struct FreshReviews {
     /// How long the cache holds a conversation, and what follows from it; nothing where the company does not say.
     pub rest: Option<FreshRest>,
-    /// When a team lead begins an empty conversation; never where the company does not say.
-    pub leads: Option<FreshLeads>,
 }
 
 impl Switches for FreshReviews {
     fn switches(&self) -> Positions {
-        let FreshReviews { rest, leads } = self;
+        let FreshReviews { rest } = self;
         [
             ("rest", rest.is_some()),
             (
                 "rest.summed_before",
                 rest.is_some_and(|rest| rest.summed_before.is_some()),
             ),
-            ("leads", leads.is_some()),
         ]
         .map(|(key, is_on)| (key.to_owned(), is_on.into()))
         .into()
@@ -63,14 +60,6 @@ pub struct FreshRest {
     pub summed_before: Option<Duration>,
 }
 
-/// `[leads]`: the conversation of a team lead that is too long to read again at each call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FreshLeads {
-    /// The tokens above which.
-    pub over: u64,
-}
-
 /// The last call of the model in a member's conversation.
 #[derive(Clone, Copy, Debug)]
 pub struct LastCall {
@@ -78,6 +67,8 @@ pub struct LastCall {
     pub tokens: u64,
     /// When it answered.
     pub at: Timestamp,
+    /// Whether the conversation was compacted after it, so that the next one reads fewer.
+    pub is_compacted: bool,
     /// Whether an account reached its limit after it: another one, whose cache does not hold the conversation, may serve
     /// the next call.
     pub limited: bool,
@@ -114,8 +105,9 @@ impl FreshRest {
 struct Written {
     #[serde(default)]
     rest: Option<FreshRest>,
-    #[serde(default)]
-    leads: Option<FreshLeads>,
+    /// Read by older versions alone.
+    #[serde(default, rename = "leads")]
+    _leads: Option<IgnoredAny>,
 }
 
 /// Why the numbers of the file do not go together.
@@ -130,7 +122,7 @@ impl TryFrom<Written> for FreshReviews {
     type Error = Amiss;
 
     fn try_from(written: Written) -> Result<FreshReviews, Amiss> {
-        let Written { rest, leads } = written;
+        let Written { rest, .. } = written;
         if let Some(FreshRest {
             cached,
             summed_before: Some(before),
@@ -140,7 +132,7 @@ impl TryFrom<Written> for FreshReviews {
         {
             return Err(Amiss::SummedAtOnce { before, cached });
         }
-        Ok(FreshReviews { rest, leads })
+        Ok(FreshReviews { rest })
     }
 }
 

@@ -1286,15 +1286,6 @@ impl Mailroom {
             .collect()
     }
 
-    /// The asks of `asker`'s that nobody answered yet, those that lie at an action nobody works on among them, by their
-    /// ids.
-    pub(crate) fn unanswered(&self, asker: &str) -> BTreeSet<MessageId> {
-        let open = self.index.inboxes.values().flat_map(Inbox::open);
-        open.filter(|ask| ask.sent.sender == asker)
-            .map(|ask| ask.sent.id)
-            .collect()
-    }
-
     /// Each open ask with the member that owes its answer, by member.
     pub(crate) fn open_asks(&self) -> Vec<(&str, &Ask)> {
         let mut asks: Vec<(&str, &Ask)> = self
