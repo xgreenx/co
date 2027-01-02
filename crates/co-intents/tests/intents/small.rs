@@ -592,3 +592,32 @@ pub fn asked_twice(s: &Db) {
 pub fn of_nothing(s: &Db) {
     s.act(&String::new());
 }
+impl Db {
+    pub fn found(&self) -> Result<Option<bool>, String> {
+        Ok(None)
+    }
+}
+pub fn some_by_a_question_mark(s: &Db) -> Result<(), String> {
+    s.found()?;
+    s.act("av");
+    Ok(())
+}
+pub fn some_in_ok(s: &Db) -> Result<(), String> {
+    if let Some(_) = s.found()? {
+        s.act("aw");
+    }
+    Ok(())
+}
+pub fn some_by_ok(s: &Db) {
+    if let Some(_) = s.found().ok() {
+        s.act("ax");
+    }
+}
+fn guard_found(s: &Db) -> Option<Option<bool>> {
+    s.found().ok()
+}
+pub fn some_by_a_helper(s: &Db) -> Option<()> {
+    guard_found(s)?;
+    s.act("ay");
+    None
+}

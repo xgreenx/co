@@ -10,7 +10,6 @@ use crate::{
     cases::{
         Case,
         KNOWN,
-        is_case,
     },
     facts::{
         Call,
@@ -21,6 +20,7 @@ use crate::{
         Value,
     },
     names::{
+        self,
         Passes,
         fits,
         last,
@@ -79,11 +79,14 @@ enum Said<'f> {
         block: usize,
         /// Whether what lies in its case is the same too.
         whole: bool,
+        /// Whether an `Option` was made of its `Result`, or the other way round.
+        turned: bool,
     },
     /// What the function was given as its argument of this number, from 0.
     Given {
         arg: usize,
         whole: bool,
+        turned: bool,
     },
     Untold,
 }
@@ -246,18 +249,34 @@ impl<'f> Behind<'_, 'f> {
         for (came, said) in exits {
             let (may_be, is_it) = match said {
                 Said::Is(name) => {
-                    let is = is_case(name, &case.0[0]);
+                    let asked = case.0[0].as_str();
+                    let is = match *name {
+                        // A `?` hands on a failure of either type.
+                        "Break" => matches!(asked, "Err" | "None"),
+                        name => name == asked,
+                    };
                     (is, is && case.0.len() == 1)
                 }
                 Said::Of { .. } | Said::Given { .. } | Said::Untold => (true, false),
             };
             let gives = || match (came, said) {
                 (Came::Done(_), _) => Some(!is_it),
-                (Came::Free(asked), Said::Of { block, whole }) => {
+                (
+                    Came::Free(asked),
+                    Said::Of {
+                        block,
+                        whole,
+                        turned,
+                    },
+                ) => {
                     let sites = sites.iter().enumerate();
                     let asked = sites.filter(|(bit, site)| {
                         site.block == *block && asked & (1 << bit) != 0
                     });
+                    let case = match turned {
+                        true => &case.swapped(),
+                        false => case,
+                    };
                     self.gives(body, asked.map(|(_, site)| site), *whole, case)
                 }
                 _ => None,
@@ -317,7 +336,7 @@ impl<'f> Code<'f> {
         at: usize,
     ) -> Said<'f> {
         let (mut block, mut at) = (block, at);
-        let mut whole = true;
+        let (mut whole, mut turned) = (true, false);
         // Each local that leads on is given once, so as many steps are enough.
         for _ in self.locals() {
             let one = &self.blocks()[block];
@@ -342,9 +361,16 @@ impl<'f> Code<'f> {
                     match (passes, call.args.first()) {
                         (Passes::Whole | Passes::Case, Some(Value::Place(from))) => {
                             whole &= passes == Passes::Whole;
+                            turned ^= names::swaps(call.to);
                             (&call.result, from)
                         }
-                        _ => return Said::Of { block, whole },
+                        _ => {
+                            return Said::Of {
+                                block,
+                                whole,
+                                turned,
+                            };
+                        }
                     }
                 }
                 _ => return Said::Untold,
@@ -356,7 +382,7 @@ impl<'f> Code<'f> {
             (block, at) = match self.given_at(*local) {
                 [] if (1..=self.facts.args).contains(local) => {
                     let arg = local - 1;
-                    return Said::Given { arg, whole };
+                    return Said::Given { arg, whole, turned };
                 }
                 [one] if *local > self.facts.args => *one,
                 _ => return Said::Untold,
@@ -380,7 +406,11 @@ impl<'f> Program<'f> {
         let mut any = false;
         for said in (0..code.blocks().len()).filter_map(|block| code.said(None, block)) {
             match said {
-                Said::Given { arg: of, whole } if of == arg => {
+                Said::Given {
+                    arg: of,
+                    whole,
+                    turned: false,
+                } if of == arg => {
                     any = true;
                     if !whole {
                         all = Passes::Case;

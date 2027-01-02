@@ -553,6 +553,26 @@ pub(crate) fn tells(path: &str) -> Option<[&'static str; 2]> {
     found.filter(|_| is_language(path)).map(|(_, cases)| *cases)
 }
 
+/// The good and the bad case of what a `?` is given.
+pub(crate) fn asks(path: &str) -> Option<[&'static str; 2]> {
+    match () {
+        () if !is_language(path) => None,
+        () if among(path, &[("Option", "branch")]) => Some(["Some", "None"]),
+        () if among(path, &[("Result", "branch")]) => Some(["Ok", "Err"]),
+        () => None,
+    }
+}
+
+/// Whether a function of the language makes an `Option` of a `Result`, or the other way round.
+pub(crate) fn swaps(path: &str) -> bool {
+    let all = [
+        ("Option", "ok_or"),
+        ("Option", "ok_or_else"),
+        ("Result", "ok"),
+    ];
+    is_language(path) && among(path, &all)
+}
+
 /// What of a case goes through a function.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Passes {

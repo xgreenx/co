@@ -36,18 +36,27 @@ pub(crate) const KNOWN: [&str; 6] = ["Err", "None", "Ok", "Some", "false", "true
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Case(pub(crate) Vec<String>);
 
-/// Whether a case that the code names is the one that is asked for. A `?` has names of its own for them, and `Result::ok`
-/// and `Option::ok_or` turn those of the one type into those of the other.
-pub(crate) fn is_case(named: &str, asked: &str) -> bool {
-    named == asked
-        || match named {
-            "Continue" | "Ok" | "Some" => matches!(asked, "Ok" | "Some"),
-            "Break" | "Err" | "None" => matches!(asked, "Err" | "None"),
-            _ => false,
-        }
+/// The case of an `Option` that `Result::ok` makes of one of a `Result`, and the other way round by `Option::ok_or`.
+fn swapped(case: &str) -> &str {
+    match case {
+        "Ok" => "Some",
+        "Some" => "Ok",
+        "Err" => "None",
+        "None" => "Err",
+        other => other,
+    }
 }
 
 impl Case {
+    /// The same of what `Result::ok` or `Option::ok_or` was given.
+    pub(crate) fn swapped(&self) -> Self {
+        let mut names = self.0.clone();
+        if let Some(first) = names.first_mut() {
+            *first = swapped(first).to_owned();
+        }
+        Self(names)
+    }
+
     /// The first of its names that no enum has.
     pub(crate) fn unknown(&self, program: &Program<'_>) -> Option<&str> {
         let enums = program.enums();
@@ -64,10 +73,7 @@ impl Case {
     /// Whether what lies behind `way` may still be this case.
     fn leads(&self, way: &[&str]) -> bool {
         way.len() < self.0.len()
-            && way
-                .iter()
-                .zip(&self.0)
-                .all(|(named, asked)| is_case(named, asked))
+            && way.iter().zip(&self.0).all(|(named, asked)| named == asked)
     }
 }
 
@@ -111,6 +117,26 @@ struct Holds<'f> {
     turned: bool,
     /// The two cases that a `bool` tells apart, by `false` and by `true`, where it is not the answer's own.
     tells: [&'static str; 2],
+    /// The cases of the type that a `?` was given, behind this many others: it has names of its own for them.
+    asks: Option<(usize, [&'static str; 2])>,
+    /// Whether an `Option` was made of the answer's `Result`, or the other way round.
+    swapped: bool,
+}
+
+impl Holds<'_> {
+    /// What the answer itself calls a case that lies behind `before` others; none where that is not told.
+    fn own<'n>(&self, before: usize, named: &'n str) -> Option<&'n str> {
+        let asks = self.asks.filter(|(at, _)| *at == before);
+        let named = match named {
+            "Continue" => asks?.1[0],
+            "Break" => asks?.1[1],
+            named => named,
+        };
+        Some(match self.swapped && before == 0 {
+            true => swapped(named),
+            false => named,
+        })
+    }
 }
 
 /// The cases of a `bool`.
@@ -129,22 +155,23 @@ impl Branches<'_> {
         code: &Code<'_>,
         block: usize,
         names: &[(&str, &str)],
-        way: &[&str],
+        holds: &Holds<'_>,
     ) {
-        let case = self.case;
+        let (case, way) = (self.case, &holds.way);
         let End::Switch { values, other, .. } = &code.blocks()[block].end else {
             return;
         };
         let (asked, is_last) = (&case.0[way.len()], way.len() + 1 == case.0.len());
-        // Something else is asked there, such as a `Result` that was made of an `Option`.
-        if !names.iter().any(|(_, name)| is_case(name, asked)) {
+        let is_asked = |name: &str| holds.own(way.len(), name) == Some(asked);
+        // Something else is asked there.
+        if !names.iter().any(|(_, name)| is_asked(name)) {
             return;
         }
         let mut to: BTreeMap<usize, BTreeSet<Says>> = BTreeMap::new();
         for (number, name) in names {
             let target = values.iter().find(|(one, _)| one == number);
             let target = target.map_or(*other, |(_, target)| *target);
-            let says = match (is_case(name, asked), is_last) {
+            let says = match (is_asked(name), is_last) {
                 (true, true) => Says::Right,
                 // What lies in it decides.
                 (true, false) => Says::Later,
@@ -186,6 +213,8 @@ impl<'f> Code<'f> {
             whole: true,
             turned: false,
             tells: BOOL,
+            asks: None,
+            swapped: false,
         };
         let mut seen = BTreeSet::from([first.clone()]);
         let mut todo = vec![first];
@@ -196,10 +225,10 @@ impl<'f> Code<'f> {
         };
         while let Some(holds) = todo.pop() {
             if case.leads(&holds.way) {
-                lies = lies.max(self.lies_in(holds.local, &case.0[holds.way.len()]));
+                lies = lies.max(self.lies_in(&holds, &case.0[holds.way.len()]));
             }
             for used in self.uses(holds.local) {
-                let Some(way) = self.way_into(used.place(self), &holds.way) else {
+                let Some(way) = self.way_into(used.place(self), &holds) else {
                     continue;
                 };
                 let here = Holds {
@@ -253,6 +282,16 @@ impl<'f> Code<'f> {
         if of_first && let Some(tells) = names::tells(call.to) {
             return (holds.tells == BOOL).then_some(Holds { tells, ..on });
         }
+        let asks = names::asks(call.real).map(|cases| (holds.way.len(), cases));
+        let turns = names::swaps(call.to);
+        if turns && !holds.way.is_empty() {
+            return None;
+        }
+        let on = Holds {
+            asks: asks.or(holds.asks),
+            swapped: holds.swapped != turns,
+            ..on
+        };
         let passes = match (Passes::of(call.to), at) {
             (Passes::Not, _) => program.passes(spot.body, call, at),
             (passes, 0) => passes,
@@ -313,7 +352,7 @@ impl<'f> Code<'f> {
                 let names: Vec<_> = names.collect();
                 let asked = self.uses(write.to.local).iter();
                 for asked in asked.filter(|asked| matches!(asked.by, By::Switch)) {
-                    branches.take(self, asked.block, &names, &holds.way);
+                    branches.take(self, asked.block, &names, holds);
                 }
             }
             By::Switch if self.locals()[holds.local].tells => {
@@ -321,20 +360,22 @@ impl<'f> Code<'f> {
                 if holds.turned {
                     mem::swap(&mut no, &mut yes);
                 }
-                branches.take(self, used.block, &[("0", no), ("1", yes)], &holds.way);
+                branches.take(self, used.block, &[("0", no), ("1", yes)], holds);
             }
             By::Switch | By::Arg(_) => {}
         }
     }
 
     /// Whether something else than an answer may lie in the local that it is put into.
-    fn lies_in(&self, local: usize, asked: &str) -> Lies {
+    fn lies_in(&self, holds: &Holds<'_>, asked: &str) -> Lies {
+        let (local, before) = (holds.local, holds.way.len());
         let given = self.given_at(local);
         let others = given.iter().filter(|(block, at)| {
             let write = self.blocks()[*block].writes.get(*at);
             write.is_some_and(|write| match &write.makes {
                 Makes::Made(path) => {
-                    write.to.steps.is_empty() && !is_case(names::last(path), asked)
+                    write.to.steps.is_empty()
+                        && holds.own(before, names::last(path)) != Some(asked)
                 }
                 _ => false,
             })
@@ -354,14 +395,18 @@ impl<'f> Code<'f> {
     }
 
     /// The cases that lead to a part of an answer; none where the part is no case's.
-    fn way_into(&self, place: &Place<&'f str>, way: &[&'f str]) -> Option<Vec<&'f str>> {
-        let mut way = way.to_vec();
+    fn way_into(
+        &self,
+        place: &Place<&'f str>,
+        holds: &Holds<'f>,
+    ) -> Option<Vec<&'f str>> {
+        let mut way = holds.way.clone();
         let mut of_case = false;
         for step in &place.steps {
             match step {
                 Step::Behind => {}
                 Step::Variant(name) => {
-                    way.push(name);
+                    way.push(holds.own(way.len(), name)?);
                     of_case = true;
                 }
                 Step::Field(path) if of_case && fits("0", path) => of_case = false,

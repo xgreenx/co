@@ -453,3 +453,22 @@ fn a_no_has_a_reason() {
         assert!(answer.to_string().contains(why), "{answer}");
     }
 }
+
+/// A case belongs to its type: `Some` is no `Ok`, though a `?` calls both alike and `Result::ok` makes one of the other.
+#[test]
+fn a_case_is_that_of_its_own_type() {
+    for (function, some, ok, both) in [
+        ("some_by_a_question_mark", Open, Holds, Open),
+        ("some_in_ok", Open, Holds, Holds),
+        ("some_by_ok", Open, Holds, Open),
+        ("some_by_a_helper", Open, Holds, Open),
+    ] {
+        for (case, is) in [("Some", some), ("Ok", ok), ("Ok(Some)", both)] {
+            let check = format!(
+                "find call of Db::act\nwhere in {function}\n\
+                 must after call of Db::found gave {case}"
+            );
+            assert_eq!(says(&check), told([(function, is)]), "{case}");
+        }
+    }
+}
