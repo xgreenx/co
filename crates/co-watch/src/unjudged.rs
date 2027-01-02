@@ -3,6 +3,7 @@
 
 use std::{
     collections::BTreeMap,
+    mem,
     path::PathBuf,
     sync::Arc,
     time::Duration,
@@ -132,6 +133,9 @@ pub struct Readings {
     /// The last readings in a row that what stops them all kept from a verdict. They count for no note and no decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<Failed>,
+    /// The notes that were read while nobody knew who would hear it, each with its writer's session.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub untold: BTreeMap<NoteId, String>,
 }
 
 /// Readings that failed.
@@ -222,6 +226,45 @@ impl Unjudged {
         Ok(lead.unwrap_or_else(|| TEAM_LEAD.to_owned()))
     }
 
+    /// What `writer` hears of the note `id`, which has moved: no later reading tells of it. While the staff does not read it
+    /// stands among the untold, since a message named now would fail the turn.
+    fn outcome(
+        &self,
+        told: &mut Readings,
+        (id, writer): (NoteId, String),
+        said: String,
+    ) -> Option<Tell> {
+        match self.sends.reaches(&writer) {
+            Ok(true) => Some(Tell::notice(To::chat(writer), said, Wake::Ride)),
+            // Whoever would hear it in the writer's place may not open what it quotes.
+            Ok(false) => None,
+            Err(error) => {
+                tracing::warn!(%id, %error, "the writer of a note that was read hears of it later");
+                told.untold.insert(id, writer);
+                None
+            }
+        }
+    }
+
+    /// What the writers of the untold notes hear once the staff reads: how each ended, without a word of its reader's.
+    fn catches_up(&self, told: &mut Readings) -> Result<Vec<Tell>, PassError> {
+        if told.untold.is_empty() {
+            return Ok(Vec::new());
+        }
+        let notes = Notes::of(&*self.store)?;
+        let mut tells = Vec::new();
+        for (id, writer) in mem::take(&mut told.untold) {
+            let ended = match notes.note(id)?.state {
+                State::Live => "live",
+                State::Ended(_) => "turned away",
+                // It is to be read anew, and its writer hears of that.
+                State::Waiting => continue,
+            };
+            tells.extend(self.outcome(told, (id, writer), format!("{id} is {ended}.")));
+        }
+        Ok(tells)
+    }
+
     /// Reads the oldest note that is due; where none is, judges the oldest decision that is. Under a stop that leaves some rows
     /// out it does neither.
     fn reads_one(
@@ -271,12 +314,8 @@ impl Unjudged {
                     told.failed.remove(&id);
                     told.spent = None;
                     done = Some(id);
-                    // Whoever would hear it in the writer's place may not open what it quotes.
-                    if let Some(writer) = writer
-                        && self.sends.reaches(&writer)?
-                    {
-                        tells.push(Tell::notice(To::chat(writer), said, Wake::Ride));
-                    }
+                    tells
+                        .extend(writer.and_then(|to| self.outcome(told, (id, to), said)));
                 }
                 Reading::Spent => {
                     told.spent = Some(now.utc_day());
@@ -381,7 +420,16 @@ impl Duty for Unjudged {
         now: Timestamp,
     ) -> Result<Vec<Tell>, PassError> {
         let mut readings = told.take().unwrap_or_default();
-        let tells = self.reads_one(&mut readings, now)?;
+        let mut tells = self.catches_up(&mut readings)?;
+        // A turn that can't post them keeps no record, so nothing is read beside them.
+        match tells.is_empty() {
+            true => tells = self.reads_one(&mut readings, now)?,
+            false => self.due = Some(now),
+        }
+        if !readings.untold.is_empty() {
+            let again = self.sends.clock.now().max(now) + AGAIN;
+            self.due = Some(self.due.map_or(again, |due| due.min(again)));
+        }
         // None reads in every version, so one that serves again after this one goes on.
         *told = (readings != Readings::default()).then_some(readings);
         Ok(tells)

@@ -414,6 +414,14 @@ impl ReadError {
         }
     }
 
+    /// The same in dollars, and 0 where claude did not start.
+    pub fn dollars(&self) -> Option<f64> {
+        match self {
+            ReadError::Run(RunError::Spawn { .. }) => Some(0.0),
+            _ => self.spent().map(|tokens| tokens.usd),
+        }
+    }
+
     /// Whether it keeps every note from a verdict for now, and not the one that was read alone.
     pub fn stops_all(&self) -> bool {
         match self {

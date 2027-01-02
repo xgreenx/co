@@ -7,6 +7,7 @@ mod repositories;
 mod say;
 mod sentences;
 mod situations;
+mod started;
 mod state;
 mod weighed;
 mod writer;
@@ -148,7 +149,11 @@ pub struct Report {
     pub ways: Vec<(Way, Part)>,
     /// The writer; none where the settings name none, and where no way named anything.
     pub writer: Option<Part>,
-    /// The grade from 0 to 3 that the writer gave each text that it read, by its id; none where it passed over one.
+    /// The ids that the writer left out, since what the worker was started with says the same and the step keeps to it.
+    #[serde(default)]
+    pub told: Vec<String>,
+    /// The grade from 0 to 3 that the writer gave each text that it read, by its id; none where it passed over one. One in
+    /// `told` is not shown whatever its grade.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grades: Vec<(String, Option<u8>)>,
     /// The ids that a way named and that rested from an earlier look, so that the writer did not read them.
@@ -471,18 +476,25 @@ impl Look {
             &now,
             whole.saturating_sub(began.elapsed()),
         );
-        let (bears, weighed, lost, dollars) = match kept {
-            Ok(Judged {
-                bears,
-                weighed,
-                dollars,
-            }) => (bears, weighed, None, dollars),
+        let (judged, lost) = match kept {
+            Ok(judged) => (judged, None),
             Err(Unanswered { lost, dollars }) => {
-                (Vec::new(), Vec::new(), Some(lost), dollars)
+                let nothing = Judged {
+                    dollars,
+                    ..Judged::default()
+                };
+                (nothing, Some(lost))
             }
         };
-        let grades = weighed.iter().map(|one| (one.id.clone(), one.worth));
-        report.grades = grades.collect();
+        let Judged {
+            bears,
+            grades,
+            weighed,
+            told,
+            dollars,
+        } = judged;
+        report.told = told;
+        report.grades = grades;
         let named = bears.iter().map(|one| one.id.clone()).collect();
         report.writer = Some(Part::of(lost, dollars, asked.elapsed(), named));
         Fitting {

@@ -162,3 +162,48 @@ fn the_turns_of_some_hours_are_what_a_person_and_the_model_said_as_written() {
     fs::remove_file(transcript.path()).unwrap();
     assert_eq!(turns("2026-12-25T05:00:00Z", "2026-12-26T05:00:00Z"), []);
 }
+
+/// Breaks: read what stood before a compaction, a line that only quotes one, or an older prompt than the last; or lose the files that a
+/// line of changes does not name, take an older text of one, or keep one that is gone.
+#[test]
+fn a_conversation_has_what_it_was_started_with_last() {
+    let written = Transcripts::new();
+    let transcript = written.empty();
+    let prompt = |text: &str| {
+        format!(
+            r#"{{"type":"attachment","attachment":{{"type":"prompt_snapshot","systemPrompt":["Bake.","{text}"]}}}}"#
+        )
+    };
+    let told = |files: &[(&str, &str)], more: &str| {
+        let files = files.iter().map(|(path, content)| {
+            format!(r#"{{"path":"{path}","type":"User","content":"{content}"}}"#)
+        });
+        let files = files.collect::<Vec<_>>().join(",");
+        format!(
+            r#"{{"type":"attachment","attachment":{{"type":"instructions","files":[{files}]{more}}}}}"#
+        )
+    };
+    let files = told(&[("/a.md", "Sweep."), ("/b.md", "Mop.")], "");
+    let newer = told(&[("/b.md", "Mop twice.")], r#","changed":true"#);
+    let gone = told(&[], r#","changed":true,"removed":["/a.md"]"#);
+    let cut = r#"{"type":"system","subtype":"compact_boundary"}"#;
+    let quotes = r#"{"type":"user","message":{"content":"{\"type\":\"prompt_snapshot\",\"systemPrompt\":[\"Burn.\"]}"}}"#;
+    let (old, card) = (prompt("An old card."), prompt("The card."));
+    for (lines, has) in [
+        (
+            vec![&*files, &old, &card, quotes],
+            vec!["Bake.", "The card.", "Sweep.", "Mop."],
+        ),
+        (vec![&files, &old, cut, &card], vec!["Bake.", "The card."]),
+        (
+            vec![&files, &card, &newer],
+            vec!["Bake.", "The card.", "Sweep.", "Mop twice."],
+        ),
+        (vec![&files, &newer, &gone], vec!["Mop twice."]),
+        (vec![&newer, &files], vec!["Sweep.", "Mop."]),
+        (vec![quotes], vec![]),
+    ] {
+        fs::write(transcript.path(), lines.join("\n") + "\n").unwrap();
+        assert_eq!(transcript.started_with().unwrap(), has, "{lines:?}");
+    }
+}

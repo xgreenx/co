@@ -466,6 +466,41 @@ fn a_writer_who_is_off_hears_nothing_and_neither_does_anybody_else() -> Outcome 
     Ok(())
 }
 
+/// The note has moved by then, so no later reading tells of it. Breaks: name a message in that turn, which fails on the same staff and
+/// keeps no record; forget the writer; tell them twice; or send the reader's words, which are kept nowhere.
+#[test]
+fn a_writer_hears_the_outcome_once_the_staff_reads_again() -> Outcome {
+    let case = Arc::new(Case::open());
+    let note = case.note("ada")?;
+    case.desk.at(KEPT);
+    let unread = case.desk.failing_after(0);
+    let mut duty = Unjudged {
+        reads: Arc::new(Moved {
+            case: Arc::clone(&case),
+            says: Reading::Done("the reader's words".into()),
+        }),
+        sends: unread.sends.clone(),
+        ..case.duty()
+    };
+    assert_eq!(unread.turn(&mut duty), Passed::Told(Vec::new()));
+    let again = "2026-12-22T14:10:00Z";
+    assert_eq!(duty.next(KEPT.parse()?), Some(again.parse()?));
+    assert_eq!(unread.turn(&mut duty), Passed::Told(Vec::new()), "not yet");
+
+    let (read, sent, _) = case.pass(again)?;
+    let [told] = sent.as_slice() else {
+        return Err(format!("one word: {sent:?}").into());
+    };
+    assert_eq!(
+        (read.len(), told.to.as_slice()),
+        (0, &["local_ada".to_owned()][..])
+    );
+    assert_eq!(told.text, format!("{note} is live."));
+    assert_eq!((told.wakes(), told.notice), (Wake::Ride, true));
+    assert_eq!(case.pass(again)?.1, [], "once");
+    Ok(())
+}
+
 /// Break: count a day without dollars, or the switch that is off, as a failed reading.
 #[test]
 fn a_spent_day_is_no_failed_reading() -> Outcome {
@@ -492,13 +527,16 @@ fn a_spent_day_is_no_failed_reading() -> Outcome {
     Ok(())
 }
 
-/// A reader that finds its note moved by somebody else meanwhile.
-struct Overtaken(Arc<Case>);
+/// A reading at whose end the note is live, and what it says then.
+struct Moved {
+    case: Arc<Case>,
+    says: Reading,
+}
 
-impl ReadsNotes for Overtaken {
+impl ReadsNotes for Moved {
     fn read(&self, id: NoteId, _writer: Option<&str>, _now: Timestamp) -> Reading {
-        self.0.moves(id, live()).expect("a move");
-        Reading::Failed(format!("{id} is live, not waiting"))
+        self.case.moves(id, live()).expect("a move");
+        self.says.clone()
     }
 }
 
@@ -509,7 +547,10 @@ fn a_note_that_somebody_read_meanwhile_did_not_fail() -> Outcome {
     case.note("ada")?;
     case.desk.at(KEPT);
     let mut duty = Unjudged {
-        reads: Arc::new(Overtaken(Arc::clone(&case))),
+        reads: Arc::new(Moved {
+            case: Arc::clone(&case),
+            says: Reading::Failed("it is live, not waiting".into()),
+        }),
         ..case.duty()
     };
     let mut told = None;

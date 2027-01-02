@@ -28,6 +28,7 @@ pub mod prompt;
 pub mod refusal;
 pub mod session;
 pub mod shown;
+mod started;
 pub mod steps;
 pub mod stood;
 pub mod summon;

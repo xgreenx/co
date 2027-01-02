@@ -983,6 +983,26 @@ fn the_daemon_reads_within_the_dollars_of_a_day() -> Outcome {
     Ok(())
 }
 
+/// A claude that does not start was paid nothing. Break: count the reading or the judgement as if it had cost all, and the day has
+/// no whole reading left.
+#[test]
+fn a_claude_that_does_not_start_costs_the_day_nothing() -> Outcome {
+    let settings = "model = \"claude-opus-5-6\"\ndollars = 1.0\ndollars_a_day = 1.0\n\
+                    [decided]\nfrom = \"2026-12-22T00:00:00Z\"\ndollars = 0.1\n[repositories]\n";
+    let desk = Desk::open()?;
+    desk.decides()?;
+    let own = Own::of(&desk, "local_dev-1", Some(settings))?;
+    let (claude, away) = (desk.folder("bin/claude"), desk.folder("bin/away"));
+    fs::rename(&claude, &away)?;
+    for stopped in [own.judge(&desk, "")?, own.read(&desk, "")?] {
+        assert!(matches!(stopped, Reading::Stopped(_)), "{stopped:?}");
+    }
+    fs::rename(&away, &claude)?;
+    let read = own.read(&desk, &Found::Sound.stream(REST))?;
+    assert!(matches!(read, Reading::Done(_)), "{read:?}");
+    Ok(())
+}
+
 /// Breaks: judge a message by its words and its address alone, and one that was sent from the work on a closed task, is about it, asks
 /// for an act on it or lay there before is handed to the reader.
 #[test]

@@ -257,7 +257,10 @@ impl<'c, 'a> NoteReader<'c, 'a> {
                 tracing::warn!(%error, "the note reader: `co usage` does not count this reading");
             }
         }
-        let dollars = spent.map(|tokens| tokens.usd);
+        let dollars = match &judged {
+            Ok(judged) => Some(judged.spent.usd),
+            Err(e) => e.dollars(),
+        };
         let judged = judged.map_err(|e| Unsettled {
             why: NoteReader::refused(&format!("{id} stays waiting: {e}")),
             kind: Some(e.kind()),

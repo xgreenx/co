@@ -860,6 +860,90 @@ fn a_day_has_its_dollars() -> Outcomes {
     Ok(())
 }
 
+/// The judge reads the passages of the worker's start that are nearest to the texts, and what it finds said there is left out and
+/// named in the report, however much it is worth, as long as the step keeps to it. Breaks: hand that over; leave out what the step
+/// goes against; have it weighed at each step; lose the other text with it; give the judge the whole start, or a ban without the heading that makes it one; or read
+/// the start up to the step alone, behind which a conversation's first prompt has it.
+#[test]
+fn what_the_start_says_is_left_out() -> Outcomes {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("talk.jsonl");
+    let card = "CARD\\n## Ovens\\n**Ask first**\\nOpen the doors of the shop.\\n**Never**\\n- Turn an oven off before the morning.\\n\
+                ## Money\\nCount the money twice each evening.";
+    let start = format!(
+        r#"{{"type":"attachment","attachment":{{"type":"prompt_snapshot","systemPrompt":["{card}"]}}}}"#
+    );
+    fs::write(&path, format!("{start}\n"))?;
+    let judged = |n: usize, told: bool, against: &str| {
+        format!(
+            r#"{{"n":{n},"told":{told},"against":"{against}","touches":"","where":"","worth":3,"proof":"stays on all night","say":"a"}}"#
+        )
+    };
+    let answer = [
+        judged(1, true, ""),
+        judged(2, false, ""),
+        judged(3, true, "oven off"),
+    ];
+    let models = Arc::new(Models {
+        reader: Some(
+            r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""},{"n":1,"words":"Oven 1 stays","do":""},{"n":6,"words":"Oven 6 stays","do":""}]}"#,
+        ),
+        writer: Some(format!(r#"{{"memories":[{}]}}"#, answer.join(",")).leak()),
+        ..Models::default()
+    });
+    let mut asked = look(&[Way::Reader], SOON);
+    asked.state.transcript = Some(path);
+    assert_eq!(asked.state.length, 0, "the start stands behind the step");
+    let found = fitting(asked.clone(), &models);
+    let ids: Vec<&str> = found.bears.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(ids, ["N-1", "N-6"]);
+    assert_eq!(found.report.told, ["N-5"]);
+    let grades: Vec<_> = found.weighed.iter().map(|one| one.worth).collect();
+    let why = "what is worth showing never rests, so what is left out is graded below it";
+    assert_eq!(grades, [Some(2), Some(3), Some(3)], "{why}");
+    let own = found.report.grades.iter().map(|(_, grade)| *grade);
+    let own: Vec<_> = own.collect();
+    assert_eq!(own, [Some(3); 3], "the log tells what the judge gave");
+    let read = models.read().ok_or("the judge read nothing")?;
+    let passages = "PASSAGES OF WHAT THE WORKER WAS STARTED WITH:\n\n## Ovens\n**Never**\n- Turn an oven off before the morning.\n\n";
+    assert!(read.contains(passages), "{read}");
+
+    asked.state.transcript = None;
+    models.asked.lock().whole().clear();
+    fitting(asked, &models);
+    let read = models.read().ok_or("the judge read nothing")?;
+    assert!(read.contains("STARTED WITH:\n\nnone is known\n"), "{read}");
+    Ok(())
+}
+
+/// A file of instructions may hold data in a line without an end. Break: give the judge the whole line, and the question is as dear
+/// as the line is long.
+#[test]
+fn a_passage_of_the_start_has_an_end() -> Outcomes {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("talk.jsonl");
+    let line = format!("Turn no oven off: {}", "é".repeat(9_000));
+    let start = format!(
+        r#"{{"type":"attachment","attachment":{{"type":"prompt_snapshot","systemPrompt":["{line}\nCount the money twice each evening."]}}}}"#
+    );
+    fs::write(&path, format!("{start}\n"))?;
+    let models = Arc::new(Models {
+        reader: Some(r#"{"found":[{"n":5,"words":"Oven 5 stays","do":""}]}"#),
+        writer: Some(r#"{"memories":[]}"#),
+        ..Models::default()
+    });
+    let mut asked = look(&[Way::Reader], SOON);
+    asked.state.transcript = Some(path);
+    fitting(asked, &models);
+    let read = models.read().ok_or("the judge read nothing")?;
+    let passage = read
+        .lines()
+        .find(|line| line.starts_with("Turn no oven off"));
+    let passage = passage.ok_or("the judge read no passage")?;
+    assert_eq!(passage.chars().count(), 3_000);
+    Ok(())
+}
+
 /// A step behind a conversation in which a command was called.
 struct Behind {
     about: About,
