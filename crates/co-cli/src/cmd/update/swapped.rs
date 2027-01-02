@@ -192,7 +192,7 @@ impl Job {
 
     /// Writes the notes of a job that can't, before an update starts it in `checkout`. A file that changes before the job
     /// reads it costs one restart more. A start by launchd itself leaves the notes as they are.
-    fn note_ahead(self, checkout: &Path) -> io::Result<()> {
+    pub fn note_ahead(self, checkout: &Path) -> io::Result<()> {
         match self.goes_by(checkout) {
             Some(paths) => Noted::ahead(checkout.join("bin").join(self.notes()), paths),
             None => Ok(()),

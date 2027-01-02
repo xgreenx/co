@@ -345,6 +345,9 @@ fi
 /// The jobs of this company that launchd may have, in the order they restart.
 const EVERY_JOB: [Job; 4] = [Job::Webhook, Job::Page, Job::Slack, Job::Daemon];
 
+/// Those that read the limits at their start.
+const BY_LIMITS: [Job; 3] = [Job::Webhook, Job::Page, Job::Daemon];
+
 /// A stand-in for launchctl: it logs each call; every job but the one ABSENT names is loaded when LOADED is set, the job
 /// STALE names prints a stale code requirement and its plist path, the kickstart of the job KICK_FAILS names fails, and so
 /// does every bootstrap when BOOTSTRAP_FAILS is set. The job KICK_LATE names runs the process in `$LAUNCHES.pid`; its
@@ -657,10 +660,15 @@ impl Checkout {
         self.reads.lock().whole().insert(job.to_string(), files);
     }
 
-    /// Writes the notes of `jobs` in `bin`, as each writes them at its start: what it found where it read.
+    /// Writes the notes of `jobs` in `bin`, as each writes them at its start: what it found where it read. Those of a job that
+    /// can't are written as an update writes them.
     fn started(&self, jobs: impl IntoIterator<Item = Job>) {
         let reads = self.reads.lock().whole().clone();
         for job in jobs {
+            if job.opened().is_some() {
+                job.note_ahead(&self.root).expect("the notes");
+                continue;
+            }
             let mut noted = Noted::new(self.bin.join(job.notes()));
             noted.write().expect("the notes");
             let limits = [PathBuf::from("build/limits.toml")];
@@ -1027,10 +1035,16 @@ impl Checkout {
             waits: self.waits,
         };
         let launched = self.launches().len();
+        let serves = || fs::read_link(self.bin.join("co-current")).ok();
+        let before = serves();
         let result = update.run(&mut out, &mut err);
         // The update itself writes the notes of a job whose sandbox keeps it from that.
         let restarted = Checkout::restarted(&self.launches()[launched..]);
         self.started(restarted.into_iter().filter(|job| job.opened().is_none()));
+        // What launchd did not have then runs by the new program from its next start on.
+        if serves() != before && !env.0.contains_key(OsStr::new("LOADED")) {
+            self.started(EVERY_JOB.into_iter().filter(|job| job.opened().is_some()));
+        }
         Ran {
             result,
             out: String::from_utf8(out).expect("its output"),
@@ -3045,7 +3059,7 @@ fn a_machine_without_the_page_s_service_restarts_the_others_and_the_update_stand
 
 /// Break: leave out the restart on changed settings, and a merged limit holds for no service until the next build.
 #[test]
-fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
+fn changed_settings_restart_each_job_that_reads_them_once_and_build_nothing() {
     let checkout = Checkout::open();
     checkout.update(&[]);
     checkout.limit("one");
@@ -3054,7 +3068,7 @@ fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
     checkout.update(&[("LOADED", "1")]);
 
     assert_eq!(ran.stopped(), None, "{}", ran.err);
-    assert_eq!(checkout.kicks(), EVERY_JOB.map(Kickstart::kickstart));
+    assert_eq!(checkout.kicks(), BY_LIMITS.map(Kickstart::kickstart));
     assert_eq!(checkout.markers(), BTreeSet::new());
     assert_eq!(checkout.builds(), 1);
 }
@@ -3065,7 +3079,6 @@ fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
 fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
     let checkout = Checkout::open();
     checkout.update(&[]);
-    checkout.reading(Job::Slack, &[]);
     checkout.reading(Job::Page, &["build/page.toml"]);
     checkout.started(EVERY_JOB);
     checkout.limit("one");
@@ -3362,7 +3375,7 @@ fn staged_settings_restart_nothing_until_they_are_committed() {
 
     checkout.limit("two");
     checkout.update(&[("LOADED", "1")]);
-    assert_eq!(checkout.kicks().len(), EVERY_JOB.len());
+    assert_eq!(checkout.kicks(), BY_LIMITS.map(Kickstart::kickstart));
 }
 
 /// Break: restart before the settings are read, and one bad line leaves every member without the daemon.
@@ -3382,7 +3395,7 @@ fn settings_that_do_not_read_restart_nothing_until_they_do() {
 
     checkout.limit("good");
     checkout.update(&[("LOADED", "1")]);
-    assert_eq!(checkout.kicks().len(), EVERY_JOB.len());
+    assert_eq!(checkout.kicks(), BY_LIMITS.map(Kickstart::kickstart));
 }
 
 /// A new binary that cannot read the settings would leave the daemon down after its restart.
