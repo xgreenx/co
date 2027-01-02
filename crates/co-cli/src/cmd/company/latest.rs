@@ -37,7 +37,10 @@ use co_store::{
     task::Task,
 };
 
-use super::verdict::Leaves;
+use super::verdict::{
+    Leaves,
+    Undecided,
+};
 use crate::{
     Checked,
     Command,
@@ -314,10 +317,11 @@ impl Latest {
         }
     }
 
-    /// Prints it to the reviewer of the request at `link`, whose verdict is recorded, and what that verdict leaves to it.
+    /// Prints it to the reviewer of the request at `link`, whose verdict is recorded and `leaves` that, and what is left to it then.
     pub(crate) fn behind_verdict(
         &self,
         link: &str,
+        leaves: Leaves,
         out: &mut dyn Write,
     ) -> Result<Leaves, Refusal> {
         for unread in &self.unread {
@@ -326,14 +330,20 @@ impl Latest {
             ))?;
         }
         out.print(self)?;
+        if !self.told.is_empty() {
+            self.is_told();
+            out.print(self.rest(link))?;
+        }
+        if leaves == Leaves::Undecided {
+            out.print(Undecided(link))?;
+            return Ok(leaves);
+        }
         if self.told.is_empty() {
             return Ok(match self.unread.is_empty() {
-                true => Leaves::Nothing,
+                true => leaves,
                 false => Leaves::More,
             });
         }
-        self.is_told();
-        out.print(self.rest(link))?;
         out.print(format_args!(
             "Your verdict is recorded, and what stands above was not in this conversation. Only where it changes a finding, hand \
              in again: `co verdict {link}` writes the form for that. Else you are done, with no further call.\n"

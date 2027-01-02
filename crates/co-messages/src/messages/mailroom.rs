@@ -76,10 +76,7 @@ use co_github::{
 };
 use co_store::{
     Need,
-    action::{
-        self,
-        Action,
-    },
+    action::Action,
     by_id::ById,
     order::Subtask,
     store::CURRENT,
@@ -145,6 +142,7 @@ use super::{
         Parked,
         Read,
         Record,
+        RowsAtMerge,
         RunEnded,
         RunEnding,
         Sent,
@@ -824,14 +822,14 @@ impl Mailroom {
     /// What [`Room::settle`](super::room::Room::settle) appends as GitHub read `pr` settled as `how` says at `at`: the
     /// settle when an ask is parked until `pr`, which returns it to its member's queue, or when it closed with an open
     /// merge line naming it, which that ends; the merge, which answers each such line; and the notice that tells each
-    /// line's author, of the newest line alone, and has one go on whose row is open yet, but for those of `asked`, whom
-    /// another message tells that the head their line named merged. Nothing when no ask waits on `pr`.
+    /// line's author, of the newest line alone, and has one go on whose row is open yet by `rows`, but for those whose row
+    /// it ends, whom another message tells that the head their line named merged. Nothing when no ask waits on `pr`.
     pub(crate) fn settling(
         &self,
         pr: &PullRequestRef,
         at: At,
         how: Settling,
-        asked: &BTreeSet<String>,
+        rows: &RowsAtMerge,
     ) -> Vec<Record> {
         let closed = how == Settling::Closed;
         let lines: BTreeMap<&str, &MergeLine> = self
@@ -861,19 +859,9 @@ impl Mailroom {
                 return records;
             }
         };
-        lines.retain(|line| line.sha != merge.head || !asked.contains(&line.by));
-        // Whose row the merge ends is among those of `asked`.
-        let goes_on = |line: &MergeLine| {
-            let work = self.work_of(&pr.clone().into())?;
-            match &work.act {
-                action::Act::Work(row) if self.holder(work) == Some(&*line.by) => {
-                    Some(row)
-                }
-                _ => None,
-            }
-        };
+        lines.retain(|line| line.sha != merge.head || !rows.ended.contains(&line.by));
         let notices = self.numbered(lines.into_iter().map(|line| {
-            let notice = line.merged(&merge, at, goes_on(line));
+            let notice = line.merged(&merge, at, rows.open.get(&line.by));
             self.of_request(notice, &line.by, pr)
         }));
         records.push(Record::Merged(Merged {

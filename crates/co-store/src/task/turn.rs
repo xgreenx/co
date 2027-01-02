@@ -1657,6 +1657,7 @@ impl<'t, C: Carries + ?Sized, N> Turns<'t, '_, C, N> {
             .map(|(seat, _)| seat)
             .collect();
         let unheard = self.unheard(pr, sha, lead)?;
+        let unheard: Seats<'_> = unheard.into_iter().map(|(seat, _)| seat).collect();
         let stood: BTreeSet<(Voice<'_>, &str)> = self
             .objectors(pr, sha, Some(at))?
             .into_iter()
@@ -1673,21 +1674,20 @@ impl<'t, C: Carries + ?Sized, N> Turns<'t, '_, C, N> {
             .collect())
     }
 
-    /// The members and positions whose `changes` stood at one commit as the team lead gave its review `lead` there, and that
-    /// it had not been told of: a reviewer who is called to a seat reads what the others ask only behind a verdict of its
-    /// own. They stay their author's to answer until the lead approves again. None for a review whose start nobody
-    /// recorded.
+    /// The `changes` that stood at one commit as the team lead gave its review `lead` there, and that it had not been told
+    /// of: a reviewer who is called to a seat reads what the others ask only behind a verdict of its own. None for a review
+    /// whose start nobody recorded.
     fn unheard(
         &mut self,
         pr: &impl NamesChange,
         sha: Option<&Sha>,
         lead: &Verdict,
-    ) -> Result<Seats<'t>, C::Error> {
+    ) -> Result<Vec<Ballot<'t>>, C::Error> {
         let task = self.task;
         let thread = task.thread(&pr.subject());
         let at = thread.iter().rposition(|entry| entry.records(lead));
         let Some(at) = at.filter(|_| lead.taken.is_some()) else {
-            return Ok(Seats::default());
+            return Ok(Vec::new());
         };
         let judge = task.seat(&thread[at]);
         let told = thread[..at]
@@ -1701,7 +1701,24 @@ impl<'t, C: Carries + ?Sized, N> Turns<'t, '_, C, N> {
         let unheard = ballots
             .reviews()
             .filter(|(_, given)| given.decision == Decision::Changes && !heard(given));
-        Ok(unheard.map(|(seat, _)| seat).collect())
+        Ok(unheard.collect())
+    }
+
+    /// The members and positions whose `changes` the team lead's review `lead` leaves undecided at one commit, as it had not
+    /// been told of them: they are their author's to make until the lead approves again. A later verdict of the same member
+    /// there is no longer one of them.
+    pub fn undecided(
+        &mut self,
+        pr: &impl NamesChange,
+        sha: Option<&Sha>,
+        lead: &Verdict,
+    ) -> Result<Seats<'t>, C::Error> {
+        let unheard = self.unheard(pr, sha, lead)?;
+        let now = self.ballots(&pr.subject(), sha, None)?;
+        let stands = unheard.into_iter().filter(|(seat, given)| {
+            now.of(seat).is_some_and(|last| ptr::eq(last, *given))
+        });
+        Ok(stands.map(|(seat, _)| seat).collect())
     }
 
     /// Whom a PR waits on while a member objects at its head, where `lead` is the team lead's approve, and the
@@ -1717,9 +1734,9 @@ impl<'t, C: Carries + ?Sized, N> Turns<'t, '_, C, N> {
         if objectors.is_empty() {
             return Ok(None);
         }
-        let unheard = self.unheard(pr, sha, lead)?;
+        let undecided = self.undecided(pr, sha, lead)?;
         let mut fresh = self.fresh(pr, sha, lead, &objectors)?;
-        fresh.retain(|seat| !unheard.contains(seat));
+        fresh.retain(|seat| !undecided.contains(seat));
         let leads = if fresh.is_empty() {
             Vec::new()
         } else {
@@ -1800,7 +1817,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
     /// seat at the head is left to answer ([`Turns::unanswered`]) or their round is over ([`Asks::mover`]). Once every group approves
     /// and no member objects, the team lead to merge, with no manager verdict. While one objects: the team
     /// lead, to decide the round, for a `changes` given after its approve; that member, for one the lead approved
-    /// over; the author, for one that the lead had not heard of as it approved ([`Turns::unheard`]). The team lead is the
+    /// over; the author, for one that the lead had not heard of as it approved ([`Turns::undecided`]). The team lead is the
     /// one the task lists, else the standing member whose team-lead verdict stands at the head; none is waited for where
     /// what is known of now asks for no review of one. The manager is woken only where the PR has neither. A PR GitHub reported merged or closed has no turn, whoever merged it.
     /// In a company without a team lead ([`Task::judge`]) the manager decides a round where it gave a verdict; where it
@@ -1933,9 +1950,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
         let lead = self.reviews(pr, sha)?.get(task.judge(pr)).copied();
         let decided = match lead.filter(|lead| lead.decision == Decision::Approve) {
             Some(lead) => {
-                let unheard = self.unheard(pr, sha, lead)?;
-                let is_heard = objectors.iter().all(|seat| !unheard.contains(seat));
-                is_heard.then_some(lead)
+                let undecided = self.undecided(pr, sha, lead)?;
+                undecided.is_empty().then_some(lead)
             }
             None => None,
         };

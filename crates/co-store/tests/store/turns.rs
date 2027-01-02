@@ -907,6 +907,32 @@ fn changes_that_the_lead_had_not_heard_of_stay_their_author_s() {
     }
 }
 
+/// Break: go by the seat of the `changes` that the lead had not heard of, and the next ones of the same reviewer, given after
+/// its approve, are the author's again, while nobody asks the lead.
+#[test]
+fn changes_after_those_that_the_lead_had_not_heard_of_are_the_leads_to_decide() {
+    let on = On::pr(HEAD, DEVELOPER_AND_AUDITOR);
+    for approves_between in [false, true] {
+        let mut case = Case::new();
+        for who in ["developer", "peer"] {
+            case.verdict(who, Decision::Approve, on);
+        }
+        case.verdict("security-auditor", Decision::Changes, on);
+        let approve = Verdict {
+            taken: Some(case.at),
+            ..on.ballot("team-lead", Decision::Approve)
+        };
+        case.by("team-lead", approve);
+        if approves_between {
+            case.verdict("security-auditor", Decision::Approve, on);
+        }
+        case.verdict("security-auditor", Decision::Changes, on);
+        let turn = case.turn(URL);
+        assert_eq!(turn.notify, ids(&["team-lead"]), "{approves_between}");
+        assert_eq!(turn.decide, ["security-auditor"]);
+    }
+}
+
 /// Two members object after the team lead's approve at one head: the turn is the lead's, not theirs.
 #[test]
 fn a_changes_after_the_team_leads_approve_is_the_leads_to_decide_then_the_objectors() {
