@@ -29,6 +29,7 @@ use co_session::{
     transcript::Transcript,
 };
 use co_store::{
+    exchanges::Exchanges,
     settings::Settings,
     store::Store,
 };
@@ -129,7 +130,12 @@ impl Relaying {
         };
         let build = &self.settings.now().build;
         let room = Room {
-            size: build.compaction(Some(&member.role))?,
+            size: Exchanges::compaction(
+                build,
+                &roster,
+                Some(&member.role),
+                (session, conversation),
+            )?,
             length: build.review_length()?,
         };
         let laid = |calls: Vec<ShownCall>| -> Vec<RelaidCall> {

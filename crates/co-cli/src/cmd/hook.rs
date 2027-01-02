@@ -6,7 +6,7 @@
 //! wait moves on. `hook prompt` adds the member's unread messages beside its next prompt, `hook post` to its next tool
 //! result, and `hook failed` to that of a call that failed, where it also says when a command's output lost its end.
 //! A call with `--last` that went through ends the turn there: `hook post` asks what `hook stop` would.
-//! `hook compact` puts a compaction off until the conversation has the size of its member's role.
+//! `hook compact` puts a compaction off until the conversation has the size of its member's role, or of the review that it holds.
 //! `hook write` refuses a write into Claude Code's own memory folders.
 //! `hook triggers` prints where the plain trigger rules of `build/triggers.toml` fire in a conversation's transcript.
 //! `hook settings` prints the settings that call them, and `hook clones` git's settings for the clones of the
@@ -189,7 +189,7 @@ pub enum Hook {
     /// `hook post` does; else nothing.
     Failed(FailedHook),
     /// Claude Code's PreCompact hook: reads its input on standard input and, while the conversation is under the size
-    /// that `build/roles.toml` names for its member's role, prints a block that puts the compaction off; else nothing.
+    /// that `build/roles.toml` names for its member's role, or for a review that it holds, prints a block that puts the compaction off; else nothing.
     Compact(CompactHook),
     /// Claude Code's UserPromptSubmit hook: `hook post`'s answer, as text added beside the prompt. A co without this
     /// name records no message as posted: Claude Code refuses a prompt's text that names a tool's event.
@@ -686,7 +686,7 @@ impl StopInput {
         daemon: &impl Daemon,
         by: EndsBy<'_>,
     ) -> Option<String> {
-        let full = self.is_nearly_full(ctx).unwrap_or_else(|error| {
+        let full = self.is_nearly_full(ctx, by).unwrap_or_else(|error| {
             tracing::warn!(%error, "co hook stop: how full the conversation is was not read");
             true
         });
@@ -716,7 +716,7 @@ impl StopInput {
     }
 
     /// Whether the conversation is compacted soon; not where nothing says at which size, or how large it is.
-    fn is_nearly_full(&self, ctx: &Context<'_>) -> Result<bool, Refusal> {
+    fn is_nearly_full(&self, ctx: &Context<'_>, by: EndsBy<'_>) -> Result<bool, Refusal> {
         let conversation = self
             .session_id
             .as_deref()
@@ -725,7 +725,7 @@ impl StopInput {
         else {
             return Ok(false);
         };
-        let full = Fullness::of(ctx, &conversation, path.clone())?;
+        let full = Fullness::of(ctx, &conversation, path.clone(), by.deadline())?;
         Ok(full.is_some_and(|full| full.compaction.is_near(full.tokens)))
     }
 

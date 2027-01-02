@@ -545,6 +545,7 @@ impl<O> WithSize<O> {
         let Some(size) = self.build.compaction(role).map_err(Refusal::of)? else {
             return Ok(None);
         };
+        let size = size.of_review();
         let id = came.conversation.parse().map_err(Refusal::of)?;
         let transcript = Transcript::of_session(&self.home.claude_projects(), &id);
         let held = transcript.map_err(Refusal::of)?;
