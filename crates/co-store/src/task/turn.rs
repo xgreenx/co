@@ -1615,8 +1615,8 @@ impl<'t, C: Carries + ?Sized, N> Turns<'t, '_, C, N> {
 
     /// The objectors at one commit, each a member in a position, whose `changes` the team lead, by its review `lead`
     /// there, has not decided: none stood in that position when the lead gave it, or the lead had not heard of them
-    /// ([`Turns::unheard`]), or the member approved in it since, or the one that stood named an older commit and the member answered this one in it since. One that still
-    /// stands is an escalation.
+    /// ([`Turns::unheard`]), or the member approved in it since, or the one that stood named an older commit and the
+    /// member answered this one in it since. One that still stands is an escalation.
     pub fn fresh(
         &mut self,
         pr: &impl NamesChange,
@@ -1800,9 +1800,9 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C, &dyn Needs> {
     /// seat at the head is left to answer ([`Turns::unanswered`]) or their round is over ([`Asks::mover`]). Once every group approves
     /// and no member objects, the team lead to merge, with no manager verdict. While one objects: the team
     /// lead, to decide the round, for a `changes` given after its approve; that member, for one the lead approved
-    /// over; the author, for one that the lead had not heard of as it approved ([`Turns::unheard`]). The team lead is the one
-    /// the task lists, else the standing member whose team-lead verdict stands at the head; none is waited for where what is known of now asks for no review of one. The manager is woken only where the
-    /// PR has neither. A PR GitHub reported merged or closed has no turn, whoever merged it.
+    /// over; the author, for one that the lead had not heard of as it approved ([`Turns::unheard`]). The team lead is the
+    /// one the task lists, else the standing member whose team-lead verdict stands at the head; none is waited for where
+    /// what is known of now asks for no review of one. The manager is woken only where the PR has neither. A PR GitHub reported merged or closed has no turn, whoever merged it.
     /// In a company without a team lead ([`Task::judge`]) the manager decides a round where it gave a verdict; where it
     /// gave none, a standing `changes` is the author's once every position has a verdict, and else the manager merges.
     pub fn turn(&mut self, pr: &impl NamesChange) -> Result<Option<Turn>, C::Error> {
