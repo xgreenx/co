@@ -8,6 +8,7 @@ use co_store::roster::{
 };
 
 use super::*;
+use crate::ten_rows::link_sample;
 
 /// Breaks: offer it to both developers; offer it to an architect or a member of another harness; or offer it
 /// at each pass.
@@ -225,6 +226,97 @@ fn a_free_row_nobody_takes_goes_to_the_next_member_and_then_to_its_lead() {
         "the one it was taken from comes last"
     );
     assert_eq!(told, [lead("no reason from dev-a, dev-b, dev-c")]);
+}
+
+/// Breaks: tell the lead that nobody took a row while a member who did not hear of it only ends a turn; or never, where that turn
+/// waits for a person's answer.
+#[test]
+fn a_row_waits_for_a_member_whose_turn_runs_before_its_lead_hears() {
+    let case = Case::new();
+    case.daemon();
+    for key in ["dev-a", "dev-b"] {
+        case.hire(key, "developer");
+    }
+    let turn = case.session("dev-b", "busy");
+    let build = case.folder.suite().root().join("build");
+    link_sample(&build);
+    let routing = build.join("routing.toml");
+    let sample = fs::read_to_string(&routing).expect("the sample's routing");
+    fs::remove_file(&routing).expect("the link to the sample's");
+    let all = sample.replace("next_piece = []", "next_piece = \"all\"");
+    fs::write(&routing, all).expect("the routing");
+    let mut offers = case.offers_by(&Build::at(&build));
+    let row = "| C. ring | free (developer) | `build/co/C.py` | 5 | open |";
+    case.plan(&format!("{POINTED}{row}\n"));
+    case.commit_plan();
+    let to = |key: &str| (key.to_owned(), case.offer("C", row, &[key]));
+    assert_eq!(offers.next(), [to("dev-a")]);
+    offers.left(Timestamp::now());
+    let due = offers.left_free.next.expect("the row comes up");
+    assert_eq!(offers.left(due), [], "dev-b hears of it once its turn ends");
+    drop(turn);
+    let stuck = case.session("dev-b", "waiting");
+    let told = offers.left(due);
+    assert!(
+        matches!(&told[..], [(lead, text)] if lead == "team-lead" && text.contains("Nobody took")),
+        "{told:?}"
+    );
+    drop(stuck);
+    assert_eq!(offers.left(due), [to("dev-b")]);
+}
+
+/// Break: write an offer down before its message is out, and where that fails its member counts as one that heard.
+#[test]
+fn an_offer_that_did_not_go_out_is_made_again() {
+    let case = Case::new();
+    case.daemon();
+    case.hire("dev-a", "developer");
+    let mut offers = case.offers();
+    let row = "| C. ring | free (developer) | `build/co/C.py` | 5 | open |";
+    case.plan(&format!("{POINTED}{row}\n"));
+    case.commit_plan();
+    let named = || case.file("events.jsonl").matches("\"piece-named\"").count();
+    let mut unsaved = offers.told.clone();
+    let lost = offers.duty.pass(&mut unsaved, Timestamp::now());
+    assert_eq!(lost.expect("a pass").len(), 1);
+    assert_eq!(named(), 0);
+    let to = |key: &str| (key.to_owned(), case.offer("C", row, &[key]));
+    assert_eq!(offers.next(), [to("dev-a")]);
+    assert_eq!(named(), 1);
+
+    case.hire("dev-b", "developer");
+    case.commit_plan();
+    offers.left(Timestamp::now());
+    let due = offers.left_free.next.expect("the row comes up");
+    let mut unsaved = offers.left.clone();
+    let lost = offers.left_free.pass(&mut unsaved, due);
+    assert_eq!(lost.expect("a pass").len(), 1);
+    assert_eq!(named(), 1);
+    assert_eq!(offers.left(due), [to("dev-b")]);
+    assert_eq!(named(), 2);
+}
+
+/// Breaks: call the member and write nothing down, and the end of its turn names the same row to it once more; or write it at
+/// each pass.
+#[test]
+fn a_call_to_the_one_member_a_row_names_is_written_down() {
+    let case = Case::new();
+    case.daemon();
+    case.hire("dev-a", "developer");
+    let mut offers = case.offers();
+    case.plan(&format!(
+        "{POINTED}| C. ring | only dev-a | `build/co/C.py` | 5 | open |\n"
+    ));
+    case.commit_plan();
+    let named = || case.file("events.jsonl").matches("\"piece-named\"").count();
+    let called = offers.next();
+    assert!(
+        matches!(&called[..], [(key, _)] if key.contains("dev-a") || key.contains("/C")),
+        "{called:?}"
+    );
+    assert_eq!(named(), 1);
+    assert_eq!(offers.next(), []);
+    assert_eq!(named(), 1);
 }
 
 /// Breaks: record the word on a row that somebody has, or on one that is not there.

@@ -82,6 +82,7 @@ use co_messages::{
 use co_run::RunsError;
 use co_store::{
     action::Action,
+    order::Subtask,
     roster::RosterError,
     store::{
         ReadStore,
@@ -154,6 +155,8 @@ pub struct Tell {
     pub acts: Vec<AskedAct>,
     /// The piece that it is about, for whoever works on it ([`To::piece`], [`To::action`], [`To::called`]).
     pub on: About,
+    /// The rows that it has its reader take, as an offer or a call does.
+    pub names: Vec<Subtask>,
 }
 
 /// Whom a duty's message is for. An address alone is a role, a lead, or a member that nobody gives another conversation: a word
@@ -250,6 +253,7 @@ impl Tell {
             wake,
             of: None,
             acts: Vec::new(),
+            names: Vec::new(),
         }
     }
 
@@ -271,6 +275,7 @@ impl Tell {
             wake,
             of: None,
             acts: Vec::new(),
+            names: Vec::new(),
         }
     }
 
@@ -385,6 +390,10 @@ pub trait Duty: Send + 'static {
         told: &mut Self::Told,
         now: Timestamp,
     ) -> Result<Vec<Tell>, Self::Error>;
+
+    /// Hears of the messages of the last pass that reached their addresses, before what the pass told is saved. Where one did
+    /// not go out, nothing is heard here, and the next pass says them all again.
+    fn posted(&mut self, _tells: &[&Tell]) {}
 
     /// What the last pass tried of its own, each with whether it failed though the pass went on; nothing for a duty
     /// that works or fails as a whole.
@@ -803,24 +812,30 @@ impl Duties {
         let mut earlier = record.kept.posted.clone();
         let mut posted = Vec::with_capacity(tells.len());
         let mut sent = Vec::with_capacity(tells.len());
+        let mut reached = Vec::with_capacity(tells.len());
         for tell in &tells {
             let out = Posted::from(tell);
             if let Some(at) = earlier.iter().position(|before| *before == out) {
                 earlier.remove(at);
                 posted.push(out);
+                reached.push(tell);
                 continue;
             }
             match tell.log::<D>(&self.sends, &tell.address, &tell.text) {
                 Err(NoticeError::Unplaced) => return Ok(Passed::Unheard),
                 // One address that nobody has holds up no other's message.
                 Err(error) => sent.push(self.tell_lead::<D>(tell, error)?),
-                Ok(id) => sent.push(id),
+                Ok(id) => {
+                    sent.push(id);
+                    reached.push(tell);
+                }
             }
             posted.push(out);
             record
                 .posted(&posted, &earlier)
                 .map_err(TurnError::Posted)?;
         }
+        duty.posted(&reached);
         record.save(told).map_err(TurnError::Saved)?;
         Ok(Passed::Told(sent))
     }
