@@ -226,14 +226,21 @@ pub(crate) fn left<'w, 'p>(
             });
             let told = piece.chars().any(char::is_alphanumeric)
                 && piece.split_whitespace().count() >= few;
-            told.then_some(piece)
+            // The number of a list says nothing by itself.
+            let is_number = piece.strip_suffix('.').is_some_and(is_list_number)
+                && words[sentence.clone()].trim_start().starts_with(piece);
+            (told && !is_number).then_some(piece)
         });
         pieces.extend(told);
     }
     pieces
 }
 
-/// Where each sentence of `words` stands.
+fn is_list_number(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|letter| letter.is_ascii_digit())
+}
+
+/// Where each sentence of `words` stands, the number of a list with the one that it numbers.
 pub(crate) fn sentences(words: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     let mut start = 0;
     let mut ends = words.char_indices().peekable();
@@ -242,7 +249,8 @@ pub(crate) fn sentences(words: &str) -> impl Iterator<Item = Range<usize>> + '_ 
             let next = ends.peek().map(|(_, next)| *next);
             let closes = letter == '\n'
                 || matches!(letter, '.' | '!' | '?')
-                    && next.is_none_or(char::is_whitespace);
+                    && next.is_none_or(char::is_whitespace)
+                    && !(letter == '.' && is_list_number(words[start..at].trim()));
             if closes {
                 let sentence = start..at + letter.len_utf8();
                 start = sentence.end;

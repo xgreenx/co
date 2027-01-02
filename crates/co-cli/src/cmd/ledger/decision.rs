@@ -68,7 +68,6 @@ use co_ledger::{
         Spoken,
         Texts,
         Wanted,
-        WordGiven,
         Work,
     },
     notes::Notes,
@@ -96,7 +95,10 @@ use co_review::{
         Planned,
     },
     split::SplitAnswer,
-    worded::WordAnswer,
+    worded::{
+        PlanChange,
+        WordAnswer,
+    },
 };
 use co_store::{
     order::Subtask,
@@ -395,7 +397,9 @@ pub struct Worked {
     /// The owner's sentences on its line that no point takes up.
     pub untaken: Untaken,
     /// The word on it that came with it; none where it owes none.
-    pub word: Option<WordGiven>,
+    pub word: Option<WordTold>,
+    /// The other orders behind its new rows that lack a word, a line each.
+    pub beside: String,
 }
 
 impl fmt::Display for Worked {
@@ -406,9 +410,10 @@ impl fmt::Display for Worked {
             writeln!(f, "{point}")?;
         }
         match &self.word {
-            Some(word) => WordTold::own(word).fmt(f)?,
+            Some(word) => word.fmt(f)?,
             None => self.untaken.fmt(f)?,
         }
+        f.write_str(&self.beside)?;
         Unbuilt(id, &self.idle).fmt(f)
     }
 }
@@ -505,7 +510,11 @@ pub struct Recorded {
     /// The owner's sentences on its line that no point takes up.
     pub untaken: Untaken,
     /// The word on it that came with it; none where it owes none.
-    pub word: Option<WordGiven>,
+    pub word: Option<WordTold>,
+    /// The sentences that it says ask for nothing to be built, as the lead may have them.
+    pub without_work: Vec<String>,
+    /// The other orders behind its new rows that lack a word, a line each.
+    pub beside: String,
 }
 
 /// An open row that a replaced decision held for, and the new one does not.
@@ -549,18 +558,23 @@ impl fmt::Display for Recorded {
             writeln!(f, "{id} {text}")?;
         }
         match &self.word {
-            Some(word) => WordTold::own(word).fmt(f)?,
+            Some(word) => word.fmt(f)?,
             None => self.untaken.fmt(f)?,
         }
+        f.write_str(&self.beside)?;
         Unbuilt(decision.id, &self.idle).fmt(f)
     }
 }
 
 /// The plan that a write of new features changed, before and after it, with its task.
-fn rows_of(planned: Option<&(TaskId, Vec<Planned>)>) -> Option<(&TaskId, &str, &str)> {
+fn rows_of(planned: Option<&(TaskId, Vec<Planned>)>) -> Option<PlanChange<'_>> {
     let (task, planned) = planned?;
     let plan = planned.iter().find(|one| one.file == HandFile::Plan)?;
-    Some((task, &plan.before, &plan.after))
+    Some(PlanChange {
+        task,
+        before: &plan.before,
+        after: &plan.after,
+    })
 }
 
 impl DecisionAdd {
@@ -980,6 +994,9 @@ impl DecisionAdd {
                 }
                 _ => None,
             };
+            if !decision.owes_word {
+                office.says_nothing(&self.says)?;
+            }
             let word = decision
                 .owes_word
                 .then(|| office.word_with(write, decision.id, &self.says, rows_of(planned.as_ref())))
@@ -996,7 +1013,25 @@ impl DecisionAdd {
                 Some(Wanted::Nothing) => office.other_lead(decision.task.as_deref())?,
                 _ => None,
             };
+            let lead_of = match decision.task.as_deref().map(str::parse).transpose() {
+                Ok(Some(task)) => Some(task),
+                _ => None,
+            };
+            let of_lead = match &lead_of {
+                Some(task) => Reader::members(task, closed.clone()),
+                None => Reader::anybody(closed.clone()),
+            };
+            let typed = after.typed_for(&decision, &*write, &of_lead);
+            let without_work = word.iter().flat_map(|word| word.without_work(&typed)).collect();
+            let reads = office.reads()?;
+            let word = word.map(|word| WordTold::of(&word, &after, &*write, &reads));
+            let beside = match rows_of(planned.as_ref()) {
+                Some(rows) if office.config.routing.asks_word => rows.unsaid_beside(decision.id, &after, write),
+                _ => String::new(),
+            };
             Ok(Added::Recorded(Box::new(Recorded {
+                without_work,
+                beside,
                 texts: after.texts(&decision, &*write, &Reader::owner()),
                 proof: after.proof(&decision),
                 released: released.unwrap_or_default(),
@@ -1097,6 +1132,9 @@ impl DecisionWork {
                 }
                 _ => None,
             };
+            if !decision.owes_word {
+                office.says_nothing(&self.says)?;
+            }
             let word = decision
                 .owes_word
                 .then(|| {
@@ -1108,7 +1146,17 @@ impl DecisionWork {
                     )
                 })
                 .transpose()?;
+            let after = Ledger::of(write)?;
+            let reads = office.reads()?;
+            let word = word.map(|word| WordTold::of(&word, &after, &*write, &reads));
+            let beside = match rows_of(planned.as_ref()) {
+                Some(rows) if office.config.routing.asks_word => {
+                    rows.unsaid_beside(self.id, &after, write)
+                }
+                _ => String::new(),
+            };
             Ok(Worked {
+                beside,
                 decision,
                 planned,
                 idle,
@@ -1395,7 +1443,7 @@ impl Recorded {
             })
         });
         let lead = self.lead.iter().map(|lead| {
-            let places = self.word.iter().flat_map(WordGiven::without_work);
+            let places = self.without_work.iter();
             let places: String = places.map(|place| format!("\n{place}")).collect();
             let text = format!(
                 "{id} is recorded as asking for nothing to be built: {settles}. Confirm it: `co decision confirm {id}`. \

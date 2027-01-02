@@ -26,9 +26,12 @@ use co_ledger::{
         DifferenceState,
         DifferenceStates,
         Ledger,
+        Line,
+        Moment,
         Named,
         NotBuilt,
         Numbers,
+        OpenSentence,
         Otherwise,
         Reader,
         RowText,
@@ -45,16 +48,17 @@ use co_messages::question::{
 };
 use co_review::worded::{
     Asking,
+    PlanChange,
     WordAnswer,
 };
 use co_store::{
-    Plan,
     order::Subtask,
+    stamp::UtcDay as _,
     store::{
         ReadStore,
         Write,
     },
-    task::Tasks as _,
+    task::Tasks,
 };
 
 use crate::cmd::{
@@ -162,76 +166,58 @@ pub struct DecisionWord {
     pub word: WordFlags,
 }
 
-/// What a write said of an order.
-pub(crate) struct WordTold<'w> {
-    given: &'w WordGiven,
-    /// Each difference that it gave first.
-    otherwise: Vec<String>,
-}
+/// What a word said of an order, a line each.
+#[derive(Debug)]
+pub struct WordTold(String);
 
-impl<'w> WordTold<'w> {
-    /// That of `given`, for who wrote it.
-    pub(crate) fn own(given: &'w WordGiven) -> WordTold<'w> {
-        let otherwise = given.otherwise.iter().map(ToString::to_string);
-        WordTold {
-            given,
-            otherwise: otherwise.collect(),
-        }
-    }
-
-    /// The same for `reader`, who may not have the words of each.
-    pub(crate) fn shown(
-        given: &'w WordGiven,
+impl WordTold {
+    /// That of `given`, a word on an order of `ledger`, for `reader`, who may not have the words of each difference.
+    pub(crate) fn of(
+        given: &WordGiven,
         ledger: &Ledger,
-        store: &ReadStore,
+        tasks: &(impl Tasks + ?Sized),
         reader: &Reader<'_>,
-    ) -> WordTold<'w> {
-        let otherwise = given.otherwise.iter();
-        let otherwise = otherwise.map(|one| ledger.difference_for(one, store, reader));
-        WordTold {
-            given,
-            otherwise: otherwise.collect(),
-        }
-    }
-}
-
-impl fmt::Display for WordTold<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    ) -> WordTold {
         let WordGiven {
             order,
             places,
+            otherwise,
             again,
             dropped,
             rows,
             ..
-        } = self.given;
+        } = given;
         let rows: Vec<String> = rows.iter().map(|row| row.row.to_string()).collect();
-        match rows.is_empty() {
-            true => write!(f, "The word on {order} stands")?,
-            false => write!(f, "The word on {order} stands for {}", rows.join(", "))?,
-        }
-        match places.len() {
-            0 => writeln!(f, ".")?,
-            1 => writeln!(f, ", with a place for 1 sentence.")?,
-            more => writeln!(f, ", with a place for {more} sentences.")?,
-        }
-        for difference in &self.otherwise {
-            writeln!(f, "- {difference}")?;
-        }
-        for id in again {
-            writeln!(f, "- {id} stands there too")?;
-        }
-        for id in dropped {
-            writeln!(f, "- {id} is dropped there")?;
-        }
-        Ok(())
+        let on = match rows.is_empty() {
+            true => String::new(),
+            false => format!(" for {}", rows.join(", ")),
+        };
+        let with = match places.len() {
+            0 => String::new(),
+            1 => ", with a place for 1 sentence".to_owned(),
+            more => format!(", with a place for {more} sentences"),
+        };
+        let otherwise = otherwise
+            .iter()
+            .map(|one| ledger.difference_for(one, tasks, reader));
+        let again = again.iter().map(|id| format!("{id} stands there too"));
+        let dropped = dropped.iter().map(|id| format!("{id} is dropped there"));
+        let lines = otherwise.chain(again).chain(dropped);
+        let lines: String = lines.map(|line| format!("- {line}\n")).collect();
+        WordTold(format!("The word on {order} stands{on}{with}.\n{lines}"))
+    }
+}
+
+impl fmt::Display for WordTold {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
 impl DecisionWord {
     /// Records the word under the store lock, for a manager, the lead of the order's task, or of each row's: the word, or
     /// none where nothing is said.
-    pub fn run(&self, office: &Pen<'_>) -> Result<Option<WordGiven>, Refusal> {
+    pub fn run(&self, office: &Pen<'_>) -> Result<Option<WordTold>, Refusal> {
         let says = self.word.says();
         office.store.write(|write| {
             let ledger = Ledger::of(write)?;
@@ -276,16 +262,33 @@ impl DecisionWord {
             }
             let says = says.of(self.id, &[self.id])?;
             let typed = ledger.typed(order, write)?;
-            let word = office.worded(write, &ledger, WordOn { order, typed: &typed, rows: &rows }, &says)?;
+            let word = office.worded(write, &ledger, WordOn { order, typed: &typed, rows: &rows, built: &[] }, &says)?;
             let new: Vec<DifferenceId> =
                 word.otherwise.iter().map(|one| one.id).collect();
             company.can_ask(write, &new, self.task.as_ref())?;
-            Ok(Some(word))
+            Ok(Some(WordTold::of(&word, &ledger, &*write, &office.reads()?)))
         })
     }
 }
 
 impl Pen<'_> {
+    /// Who calls, as a reader of the owner's words.
+    pub(crate) fn reads(&self) -> Result<Reader<'_>, Refusal> {
+        let closed = self.build.closed_tasks().map_err(Refusal::of)?;
+        Ok(Reader::member(self.office.store, self.session, closed))
+    }
+
+    /// Refused where `says` says something of an order that owes no word: it would be lost.
+    pub(crate) fn says_nothing(&self, says: &WordFlags) -> Result<(), Refusal> {
+        match says.says().is_empty() {
+            true => Ok(()),
+            false => Err(Refusal::new(
+                "nothing is recorded: this order owes no word, so what is said of its sentences would be lost. Leave it out here, \
+                 then give it with `co decision word P-…`",
+            )),
+        }
+    }
+
     /// Records `says` on what `on` names, of `ledger`.
     pub(crate) fn worded(
         &self,
@@ -312,7 +315,7 @@ impl Pen<'_> {
         write: &mut Write<'_>,
         id: DecisionId,
         flags: &WordFlags,
-        planned: Option<(&TaskId, &str, &str)>,
+        planned: Option<PlanChange<'_>>,
     ) -> Result<WordGiven, Refusal> {
         let ledger = Ledger::of(write)?;
         let order = ledger
@@ -331,6 +334,9 @@ impl Pen<'_> {
                  of the sentence, or feature>: <what comes instead>; why: <why>\"`"
             )));
         }
+        let moment = self.moment();
+        let mut built = planned.map_or_else(Vec::new, |planned| planned.rows());
+        built.retain(|row| ledger.behind(row, &moment).iter().any(|one| one.id == id));
         let word = self.worded(
             write,
             &ledger,
@@ -338,6 +344,7 @@ impl Pen<'_> {
                 order,
                 typed: &typed,
                 rows: &[],
+                built: &built,
             },
             &says,
         )?;
@@ -348,12 +355,14 @@ impl Pen<'_> {
             &DifferenceStates::default(),
         );
         let lacking = open.iter().filter(|one| !one.follows);
-        let lacking: Vec<String> = lacking
-            .map(|one| format!("{}. {}", one.number, one.text))
-            .collect();
+        let lacking: Vec<&OpenSentence<'_>> = lacking.collect();
         if !lacking.is_empty() {
-            let closed = self.build.closed_tasks().map_err(Refusal::of)?;
-            let reader = Reader::member(self.office.store, self.session, closed);
+            let reader = self.reads()?;
+            let shown = ledger.typed_for(order, write, &reader);
+            let lacking: Vec<String> = lacking
+                .iter()
+                .map(|one| format!("{}. {}", one.number, shown.open(one)))
+                .collect();
             return Err(Refusal::new(format!(
                 "nothing is recorded: these words of {OWNER} have no place. A feature builds them, `--asked <feature>=<words>`; \
                  the decision's line holds them, `--settled 1,3`; they ask for nothing, `--no-wish 2,5-8`; they get no work, \
@@ -365,32 +374,29 @@ impl Pen<'_> {
         }
         let new: Vec<DifferenceId> = word.otherwise.iter().map(|one| one.id).collect();
         self.company().can_ask(write, &new, None)?;
-        if let Some((task, before, after)) = planned {
-            let held: Vec<RowText> = Plan::from(before)
-                .open_rows()
-                .iter()
-                .map(|row| RowText::of(task, row))
-                .collect();
-            let rows = Plan::from(after).open_rows();
-            let rows = rows.iter().map(|row| RowText::of(task, row));
-            let moment = self.moment();
-            let builds = |row: &RowText| {
-                !held.contains(row)
-                    && ledger.behind(row, &moment).iter().any(|one| one.id == id)
-            };
-            let rows: Vec<RowText> = rows.filter(builds).collect();
-            if !rows.is_empty() {
-                let of_rows = WordGiven {
-                    rows,
-                    places: Vec::new(),
-                    otherwise: Vec::new(),
-                    ..word.clone()
+        // Each row with what of the word is on it alone: one that is named stands on no row that it has nothing to do with.
+        let of_rows = built.into_iter().map(|row| {
+            let on_row = |ids: &[DifferenceId]| -> Vec<DifferenceId> {
+                let stands = |id: &DifferenceId| {
+                    ledger
+                        .difference(*id)
+                        .is_some_and(|one| ledger.is_on(one, &row))
                 };
-                write.add_rows(
-                    &[of_rows.line()],
-                    "what will be otherwise than an order says",
-                )?;
+                ids.iter().copied().filter(stands).collect()
+            };
+            WordGiven {
+                places: Vec::new(),
+                otherwise: Vec::new(),
+                again: on_row(&word.again),
+                dropped: on_row(&word.dropped),
+                rows: vec![row.clone()],
+                ..word.clone()
             }
+            .line()
+        });
+        let of_rows: Vec<Line> = of_rows.collect();
+        if !of_rows.is_empty() {
+            write.add_rows(&of_rows, "what will be otherwise than an order says")?;
         }
         Ok(word)
     }
@@ -407,8 +413,8 @@ pub(crate) struct PutDifferences<'p> {
 }
 
 impl PutDifferences<'_> {
-    /// Puts each difference from `orders` that a row still holds: a line for each, with how it stands. One that could not be
-    /// put says so, with the command that asks again.
+    /// Puts each difference from `orders` that a row still holds: a line for each, with how it stands. One that was not put says
+    /// so, with the command that asks again.
     pub(crate) fn put(&self, orders: &[DecisionId]) -> Result<String, Refusal> {
         let ledger = Ledger::of(self.store)?;
         let all = orders.iter().flat_map(|order| ledger.differences(*order));
@@ -417,11 +423,14 @@ impl PutDifferences<'_> {
             return Ok(String::new());
         }
         let tasks = self.store.tasks()?.tasks;
-        let plans =
-            DifferencePlans::of(&tasks, |id| self.store.plan(id), all.iter().copied())?;
-        let needed = all.into_iter().filter(|one| ledger.is_needed(one, &plans));
-        let needed: Vec<&Difference> = needed.collect();
-        let ids: Vec<DifferenceId> = needed.iter().map(|one| one.id).collect();
+        let plans = DifferencePlans::of(
+            &ledger,
+            &tasks,
+            |id| self.store.plan(id),
+            all.iter().copied(),
+        )?;
+        let moment = Moment::at(self.store, self.store.now().utc_day());
+        let ids: Vec<DifferenceId> = all.iter().map(|one| one.id).collect();
         let states = self
             .daemon()
             .and_then(|daemon| Ok(ask::<StatesRoute>(daemon, &ids, ANSWER)?));
@@ -433,9 +442,15 @@ impl PutDifferences<'_> {
             plans: &plans,
             task: self.task,
         };
-        let lines = needed.into_iter().map(|difference| {
+        let lines = all.into_iter().map(|difference| {
             let id = difference.id;
             match states.of(id) {
+                DifferenceState::NotAsked if !ledger.is_needed(difference, &plans, &moment) => {
+                    format!(
+                        "{id}: {OWNER} is not asked, as nothing rests on it now. `co decision word {}` asks once a row does\n",
+                        id.order
+                    )
+                }
                 DifferenceState::NotAsked => match self.asks(&asking, difference) {
                     Ok(question) => format!("{id}: {OWNER} is asked, {question}\n"),
                     Err(error) => format!(

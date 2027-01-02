@@ -128,6 +128,7 @@ pub use word::{
     Says,
     SaysError,
     Sentence,
+    TypedFor,
     WordGiven,
     WordOn,
 };
@@ -1135,9 +1136,13 @@ impl Ledger {
     /// that line takes up: each sentence no point touches, and the longer pieces of one that a point leaves. `decision`
     /// counts as it is given, not as the ledger holds it.
     pub fn untaken<'s>(&self, decision: &Decision, said: &'s str) -> Vec<&'s str> {
+        let others = self
+            .current
+            .values()
+            .filter(|other| other.source == decision.source && other.id != decision.id);
         // The words of a feature that it no longer asks for are taken up by none.
-        let points: Vec<Point<'_>> = self
-            .beside_on_message(decision)
+        let points: Vec<Point<'_>> = others
+            .chain([decision])
             .flat_map(Decision::points)
             .collect();
         point::untaken(said, points.iter().filter_map(|point| point.words))

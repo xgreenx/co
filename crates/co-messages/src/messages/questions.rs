@@ -335,6 +335,8 @@ pub struct Undecided {
     pub replaces: Option<DecisionId>,
     /// Whether it is one of the answers that the question offered.
     pub chosen: bool,
+    /// The difference from an order that the question puts.
+    pub difference: Option<DifferenceId>,
     /// When it was given.
     pub at: At,
 }
@@ -494,6 +496,7 @@ impl Questions {
                 settles: settles.clone(),
                 replaces: *replaces,
                 chosen: chose.is_some(),
+                difference: open.question.difference,
                 at: ended.at,
             };
             self.undecided.insert(ended.id, undecided);
@@ -521,6 +524,11 @@ impl Questions {
         asked.map_or(Answer::Wordless, |asked| asked.ended.how.answer())
     }
 
+    /// The newest question about each difference, ended or not.
+    pub fn on_differences(&self) -> impl Iterator<Item = (DifferenceId, QuestionId)> {
+        self.on_difference.iter().map(|(of, id)| (*of, *id))
+    }
+
     /// The newest question about `difference`, unless it was taken back.
     pub fn about_difference(&self, difference: DifferenceId) -> Option<QuestionId> {
         let id = self.on_difference.get(&difference)?;
@@ -542,7 +550,7 @@ impl Questions {
             .filter(|_| !self.on_items.contains_key(&id));
         match past.map(|past| self.answer(past)) {
             None => DifferenceState::Waits,
-            Some(answer) if answer.says(Answer::YES) => DifferenceState::Agreed,
+            Some(answer) if answer.is_plainly(Answer::YES) => DifferenceState::Agreed,
             Some(_) => DifferenceState::Refused,
         }
     }

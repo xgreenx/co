@@ -15,6 +15,7 @@ use std::{
 use co_core::{
     Approvals,
     At,
+    ClosedTasks,
     DecisionId,
     DifferenceId,
     Instead,
@@ -52,6 +53,11 @@ use super::{
     Reach,
     Reader,
     Row,
+    Texts,
+    message::{
+        Kept,
+        Message,
+    },
     point::{
         self,
         Least,
@@ -113,6 +119,15 @@ pub struct Placed {
     pub sentence: String,
     /// Its place.
     pub place: Place,
+    /// What no feature built of it then, which the place covers: more that is left later is open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<String>,
+}
+
+impl Placed {
+    fn covers(&self, text: &str) -> bool {
+        self.left.iter().any(|left| found(left, text).is_some())
+    }
 }
 
 /// What of an order a difference is from.
@@ -134,12 +149,9 @@ pub struct Difference {
     pub on: On,
     /// What comes instead, and why.
     pub instead: Instead,
-    /// The rows that it was given for.
+    /// The rows that it was given for; none for one on the order itself, which stands on the rows of its features.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<Subtask>,
-    /// The features whose rows it stands on.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub features: Vec<FeatureName>,
     /// Whether it is a wish that gets no work, which stands on no row.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_built: bool,
@@ -166,7 +178,7 @@ pub enum DifferenceState {
     Waits,
     /// The owner said yes to it.
     Agreed,
-    /// The owner said no, or something else.
+    /// The owner said no, or something else, such as a yes with a condition.
     Refused,
 }
 
@@ -176,7 +188,10 @@ impl fmt::Display for DifferenceState {
             DifferenceState::NotAsked => write!(f, "{OWNER} is not asked yet"),
             DifferenceState::Waits => write!(f, "it waits for {OWNER}"),
             DifferenceState::Agreed => write!(f, "{OWNER} agreed"),
-            DifferenceState::Refused => write!(f, "{OWNER} did not agree"),
+            DifferenceState::Refused => write!(
+                f,
+                "{OWNER} gave no plain yes to it: read the answer, then drop it or say what is done otherwise"
+            ),
         }
     }
 }
@@ -276,15 +291,16 @@ impl WordGiven {
         }
     }
 
-    /// The sentences that it says ask for nothing or are held by the decision's line, for who confirms that: one on a line.
-    pub fn without_work(&self) -> Vec<String> {
+    /// The sentences that it says ask for nothing or are held by the decision's line, for who confirms that and reads `typed`: one on
+    /// a line.
+    pub fn without_work(&self, typed: &TypedFor<'_, '_>) -> Vec<String> {
         let places = self.places.iter().filter_map(|placed| {
             let place = match placed.place {
                 Place::Settled => "settled by its line",
                 Place::NoWish => "asks for nothing",
                 Place::NotBuilt(_) | Place::Follows => return None,
             };
-            Some(format!("- {place}: {}", placed.sentence.one_line()))
+            Some(format!("- {place}: {}", typed.shown(&placed.sentence)))
         });
         places.collect()
     }
@@ -303,6 +319,37 @@ pub struct WordOn<'a> {
     pub typed: &'a str,
     /// The rows that it is for; none for a word on the order itself.
     pub rows: &'a [RowText],
+    /// The rows that are written with a word on the order itself, whose differences it names too.
+    pub built: &'a [RowText],
+}
+
+/// The words that the owner typed behind an order, as one reader may have them.
+pub struct TypedFor<'a, 'r> {
+    message: Option<&'a Message>,
+    texts: Texts,
+    reader: &'a Reader<'r>,
+}
+
+impl TypedFor<'_, '_> {
+    /// `words`, a part of them, on one line.
+    pub fn shown(&self, words: &str) -> String {
+        let shown = match (&self.texts.kept_by, self.message) {
+            (None, Some(message)) => message.words_for(words, self.reader),
+            (None, None) => words.to_owned(),
+            (Some(_), _) if found(&self.texts.words, words).is_some() => words.to_owned(),
+            (Some(task), _) => format!("[it stays with the members of {task}]"),
+        };
+        shown.one_line()
+    }
+
+    /// What `open` leaves, or its whole sentence where the reader may not have that.
+    pub fn open(&self, open: &OpenSentence<'_>) -> String {
+        let (whole, text) = (self.shown(open.whole), open.text.one_line());
+        match whole.contains(&text) {
+            true => text,
+            false => whole,
+        }
+    }
 }
 
 /// Numbers of sentences, as a command takes them: `2,5-8`.
@@ -565,6 +612,8 @@ impl Says {
 pub struct OpenSentence<'w> {
     /// The number of its sentence.
     pub number: usize,
+    /// Its sentence.
+    pub whole: &'w str,
     /// What has no place.
     pub text: &'w str,
     /// Whether somebody said that a further decision takes it.
@@ -577,17 +626,19 @@ pub struct OpenSentence<'w> {
 pub struct DifferencePlans(Vec<(TaskId, bool, Arc<Plan>)>);
 
 impl DifferencePlans {
-    /// Those that `plan` reads of `tasks`, for `differences`.
+    /// Those that `plan` reads of `tasks`, for `differences` of `ledger`.
     pub fn of<'d>(
+        ledger: &Ledger,
         tasks: &[Arc<Task>],
         plan: impl Fn(&str) -> Result<Arc<Plan>, StoreError>,
         differences: impl IntoIterator<Item = &'d Difference>,
     ) -> Result<DifferencePlans, Refusal> {
-        let named: BTreeSet<&TaskId> = differences
+        let named: BTreeSet<TaskId> = differences
             .into_iter()
             .flat_map(|one| {
-                let rows = one.rows.iter().map(|row| &row.task);
-                rows.chain(one.features.iter().filter_map(|one| one.task.as_ref()))
+                let rows = one.rows.iter().map(|row| row.task.clone());
+                let features = ledger.features_of(one).into_iter();
+                rows.chain(features.filter_map(|one| one.task))
             })
             .collect();
         let mut plans = Vec::new();
@@ -741,18 +792,18 @@ impl Ledger {
     }
 
     /// The place that was given last to each sentence of the message that `order` stands on, by its words on one line.
-    fn places(&self, order: &Decision) -> BTreeMap<String, Place> {
+    fn places(&self, order: &Decision) -> BTreeMap<String, &Placed> {
         let on: BTreeSet<DecisionId> =
             self.beside_on_message(order).map(|one| one.id).collect();
         let given = self.given.iter().filter(|given| on.contains(&given.order));
         given
             .flat_map(|given| &given.places)
-            .map(|placed| (placed.sentence.one_line(), placed.place))
+            .map(|placed| (placed.sentence.one_line(), placed))
             .collect()
     }
 
     /// The sentences of `typed`, the words that `order` stands on, that have no place, with those that a further decision
-    /// takes. `given` counts as said already. A wish that the owner wants built after all has lost its place.
+    /// takes. A place covers what was left of its sentence when it was given. `given` counts as said already. A wish that the owner wants built after all has lost its place.
     pub fn open_sentences<'w>(
         &self,
         order: &Decision,
@@ -764,15 +815,16 @@ impl Ledger {
         places.extend(
             given
                 .iter()
-                .map(|placed| (placed.sentence.one_line(), placed.place)),
+                .map(|placed| (placed.sentence.one_line(), placed)),
         );
         let open = self.leftover(order, typed).into_iter();
         open.filter_map(|(sentence, text)| {
-            let place = places.get(&sentence.text.one_line());
-            let follows = match place {
+            let placed = places.get(&sentence.text.one_line());
+            let covers = placed.filter(|placed| placed.covers(text));
+            let follows = match covers.map(|placed| placed.place) {
                 None => false,
                 Some(Place::Settled | Place::NoWish) => return None,
-                Some(Place::NotBuilt(id)) => match states.of(*id) {
+                Some(Place::NotBuilt(id)) => match states.of(id) {
                     DifferenceState::Refused => false,
                     _ => return None,
                 },
@@ -780,6 +832,7 @@ impl Ledger {
             };
             Some(OpenSentence {
                 number: sentence.number,
+                whole: sentence.text,
                 text,
                 follows,
             })
@@ -836,13 +889,29 @@ impl Ledger {
             .collect()
     }
 
+    /// The features on whose rows `difference` stands, as its order asks for them now; none for one that was given for certain rows,
+    /// for a wish without work, and for one on a feature that the order asks for no more.
+    fn features_of(&self, difference: &Difference) -> Vec<FeatureName> {
+        if difference.not_built || !difference.rows.is_empty() {
+            return Vec::new();
+        }
+        let order = self.recorded(difference.id.order);
+        order.map_or_else(Vec::new, |order| order.features_on(&difference.on))
+    }
+
     /// Whether `difference` stands on `row`.
     pub fn is_on(&self, difference: &Difference, row: &RowText) -> bool {
-        let named = difference.rows.contains(&row.row)
-            || difference
-                .features
-                .iter()
-                .any(|feature| row.features.contains(&feature.to_string()));
+        self.is_named_on(difference, &self.features_of(difference), row)
+    }
+
+    /// The same, `features` being those on whose rows it stands.
+    fn is_named_on(
+        &self,
+        difference: &Difference,
+        features: &[FeatureName],
+        row: &RowText,
+    ) -> bool {
+        let named = difference.names(features, row);
         // The last word for the row that names it counts.
         self.words_on(difference.id.order)
             .filter(|given| given.is_for(&row.row))
@@ -858,10 +927,56 @@ impl Ledger {
         difference: &Difference,
         plans: &DifferencePlans,
     ) -> Vec<Subtask> {
+        let features = self.features_of(difference);
         let rows = plans
             .rows()
-            .filter(|(row, open)| *open && self.is_on(difference, row));
+            .filter(|(row, open)| *open && self.is_named_on(difference, &features, row));
         rows.map(|(row, _)| row.row).collect()
+    }
+
+    /// The words that the owner typed behind `order`, for `reader`.
+    pub fn typed_for<'a, 'r>(
+        &'a self,
+        order: &'a Decision,
+        tasks: &(impl Tasks + ?Sized),
+        reader: &'a Reader<'r>,
+    ) -> TypedFor<'a, 'r> {
+        TypedFor {
+            message: self.message_of(order),
+            texts: self.texts(order, tasks, reader),
+            reader,
+        }
+    }
+
+    /// The marks on `text`, which tells of `difference`, for each task of `closed` with whose members the words that it is from stay.
+    pub fn kept_about(
+        &self,
+        difference: &Difference,
+        text: &str,
+        tasks: &(impl Tasks + ?Sized),
+        closed: ClosedTasks,
+    ) -> Vec<Kept> {
+        let anybody = Reader::anybody(closed);
+        let order = self.recorded(difference.id.order);
+        let Some((order, words)) = order.zip(self.words_behind(difference)) else {
+            return Vec::new();
+        };
+        let marked = self.message_of(order).into_iter().flat_map(|message| {
+            anybody
+                .hidden(&message.kept)
+                .filter(|kept| message.without(words, &[*kept]) != words)
+        });
+        let kept_by = self.texts(order, tasks, &anybody).kept_by;
+        let of: BTreeSet<TaskId> = marked
+            .map(|kept| kept.task.clone())
+            .chain(kept_by)
+            .collect();
+        of.into_iter()
+            .map(|task| Kept {
+                task,
+                words: text.to_owned(),
+            })
+            .collect()
     }
 
     /// The typed words behind `order`, each sentence on a line with its number, as `reader` may have them.
@@ -872,27 +987,24 @@ impl Ledger {
         reader: &Reader<'_>,
     ) -> Result<String, Refusal> {
         let typed = self.typed(order, tasks)?;
-        let texts = self.texts(order, tasks, reader);
-        let lines = Sentence::all(&typed).into_iter().map(|one| {
-            let shown = match (&texts.kept_by, self.message_of(order)) {
-                (None, Some(message)) => message.words_for(one.text, reader),
-                (None, None) => one.text.to_owned(),
-                (Some(_), _) if found(&texts.words, one.text).is_some() => {
-                    one.text.to_owned()
-                }
-                (Some(task), _) => format!("[it stays with the members of {task}]"),
-            };
-            format!("{}. {}", one.number, shown.one_line())
-        });
+        let shown = self.typed_for(order, tasks, reader);
+        let lines = Sentence::all(&typed)
+            .into_iter()
+            .map(|one| format!("{}. {}", one.number, shown.shown(one.text)));
         Ok(lines.collect::<Vec<_>>().join("\n"))
     }
 
-    /// Whether the owner's answer on `difference` still matters, by `plans`: a row that is over counts as one that dropped
-    /// it, and one on a feature that no row names yet is needed by the first that will.
-    pub fn is_needed(&self, difference: &Difference, plans: &DifferencePlans) -> bool {
+    /// Whether the owner's answer on `difference` still matters at `moment`, by `plans`: nothing of an order that is over does, a row
+    /// that is over counts as one that dropped it, and one on a feature that no row names yet is needed by the first that will.
+    pub fn is_needed(
+        &self,
+        difference: &Difference,
+        plans: &DifferencePlans,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
+    ) -> bool {
         let Some(order) = self
             .recorded(difference.id.order)
-            .filter(|order| self.stands(order.id) && !self.ended.contains_key(&order.id))
+            .filter(|order| !matches!(self.hold(order, moment), Hold::Over(_)))
         else {
             return false;
         };
@@ -900,36 +1012,48 @@ impl Ledger {
             let On::Sentence(sentence) = &difference.on else {
                 return false;
             };
-            let place = self.places(order).remove(&sentence.one_line());
-            let parts = self.beside_on_message(order).flat_map(Decision::points);
-            let parts: Vec<String> = parts
-                .filter_map(|point| point.words.map(str::to_owned))
-                .collect();
-            let parts = parts.iter().map(String::as_str);
-            let is_built = point::left(sentence, parts, Least::Any).is_empty();
-            return place == Some(Place::NotBuilt(difference.id)) && !is_built;
+            let sentence = sentence.one_line();
+            let placed = self.places(order).remove(&sentence);
+            let is_open = match self.typed(order, moment.tasks()) {
+                Ok(typed) => self
+                    .leftover(order, &typed)
+                    .iter()
+                    .any(|(left, _)| left.text.one_line() == sentence),
+                Err(error) => {
+                    tracing::warn!(%error, id = %difference.id, "co_ledger::decisions: the words that a difference is from do not read");
+                    true
+                }
+            };
+            return is_open
+                && placed
+                    .is_some_and(|placed| placed.place == Place::NotBuilt(difference.id));
         }
-        if difference.rows.is_empty() && difference.features.is_empty() {
-            return true;
+        let features = self.features_of(difference);
+        if difference.rows.is_empty() && features.is_empty() {
+            // One on a sentence of an order without features waits for no row; a feature that is asked for no more has none either.
+            return matches!(difference.on, On::Sentence(_));
         }
         let mut written = false;
         for (row, open) in plans.rows() {
-            let features = difference.features.iter().map(ToString::to_string);
-            let names = difference.rows.contains(&row.row)
-                || features.into_iter().any(|one| row.features.contains(&one));
-            written |= names;
-            if open && self.is_on(difference, &row) {
+            written |= difference.names(&features, &row);
+            if open && self.is_named_on(difference, &features, &row) {
                 return true;
             }
         }
-        !written && !difference.features.is_empty()
+        !written && !features.is_empty()
     }
 
-    /// The word `says` on an order, signed `signature`. Refused where it names a sentence, a feature or a difference that is not there, leaves out one
-    /// that stands on a row, gives one that stands already in the same words, or holds a credential.
+    /// The word `says` on an order, signed `signature`. Refused where it names a sentence, a feature or a difference that is not
+    /// there, leaves out one that stands, gives one that stands already in the same words, takes the place of a wish away that the
+    /// owner is asked about, or holds a credential.
     pub fn word(
         &self,
-        WordOn { order, typed, rows }: WordOn<'_>,
+        WordOn {
+            order,
+            typed,
+            rows,
+            built,
+        }: WordOn<'_>,
         says: &Says,
         Signature { by, at }: Signature<'_>,
         approvals: &Approvals,
@@ -945,6 +1069,8 @@ impl Ledger {
                 ))
             })
         };
+        let left = self.leftover(order, typed);
+        let held = self.places(order);
         let mut numbers = BTreeSet::new();
         let mut placed = |number: usize, place: Place| {
             if !numbers.insert(number) {
@@ -953,7 +1079,27 @@ impl Ledger {
                 )));
             }
             let sentence = sentence(number)?;
-            Ok(Placed { sentence, place })
+            let line = sentence.one_line();
+            let left = match (place, held.get(&line).map(|placed| placed.place)) {
+                // The owner is asked about the whole sentence.
+                (Place::NotBuilt(_), _) => vec![sentence.clone()],
+                (_, Some(Place::NotBuilt(id))) => {
+                    return Err(Refusal::new(format!(
+                        "sentence {number} is a wish, and {id} asks {OWNER} whether it stays without work: only a feature that builds \
+                         it takes that back"
+                    )));
+                }
+                _ => left
+                    .iter()
+                    .filter(|(one, _)| one.text.one_line() == line)
+                    .map(|(_, text)| (*text).to_owned())
+                    .collect(),
+            };
+            Ok(Placed {
+                sentence,
+                place,
+                left,
+            })
         };
         let mut places = Vec::new();
         for (Numbers(numbers), place) in [
@@ -986,7 +1132,6 @@ impl Ledger {
                     why: why.clone(),
                 },
                 rows: Vec::new(),
-                features: Vec::new(),
                 not_built: true,
             });
             places.push(placed);
@@ -997,14 +1142,7 @@ impl Ledger {
             match what {
                 OtherwiseWhat::Nothing => nothing = true,
                 OtherwiseWhat::Again(number) => {
-                    let difference = self.numbered(order.id, *number)?;
-                    if rows.is_empty() {
-                        return Err(Refusal::new(format!(
-                            "{} stands already: a word names it again for a row alone",
-                            difference.id
-                        )));
-                    }
-                    again.push(difference.id);
+                    again.push(self.numbered(order.id, *number)?.id);
                 }
                 OtherwiseWhat::New { on, instead } => {
                     let on = match on.parse() {
@@ -1013,10 +1151,6 @@ impl Ledger {
                     };
                     otherwise.push(Difference {
                         id: id(),
-                        features: match rows.is_empty() {
-                            true => order.features_on(&on),
-                            false => Vec::new(),
-                        },
                         rows: rows.iter().map(|given| given.row.clone()).collect(),
                         on,
                         instead: instead.clone(),
@@ -1031,16 +1165,22 @@ impl Ledger {
                     && old.instead.proposed.one_line() == new.instead.proposed.one_line()
             };
             if let Some(old) = self.differences(order.id).find(same) {
-                // A wish that gets no work is asked once, so its second word says nothing new either.
-                return Err(Refusal::new(format!(
-                    "{} says so already. Name it, `--otherwise d{}`, or say it in other words where it is another",
-                    old.id, old.id.number
-                )));
+                return Err(Refusal::new(match old.not_built {
+                    // A wish that gets no work is asked once, and its place stands.
+                    true => {
+                        format!("{} says so already: leave `--not-built` out", old.id)
+                    }
+                    false => format!(
+                        "{} says so already. Name it, `--otherwise d{}`, or say it in other words where it is another",
+                        old.id, old.id.number
+                    ),
+                }));
             }
         }
+        let every = || rows.iter().chain(built);
         let dropped = says.dropped.iter().map(|named| {
             let difference = self.numbered(order.id, named.number)?;
-            let stands = rows.iter().any(|row| self.is_on(difference, row));
+            let stands = every().any(|row| self.is_on(difference, row));
             match stands {
                 true => Ok(difference.id),
                 false => Err(Refusal::new(format!(
@@ -1060,16 +1200,20 @@ impl Ledger {
                 "`{NOTHING}` stands alone: this names a difference too"
             )));
         }
-        let unnamed: BTreeSet<DifferenceId> = rows
-            .iter()
+        // A word on the order itself speaks for the rows to come, too.
+        let to_come = self.differences(order.id).filter(|one| {
+            rows.is_empty() && nothing && !self.features_of(one).is_empty()
+        });
+        let unnamed: BTreeSet<DifferenceId> = every()
             .flat_map(|row| self.standing_on(order.id, row))
+            .chain(to_come)
             .map(|one| one.id)
             .filter(|id| !again.contains(id) && !dropped.contains(id))
             .collect();
         if !unnamed.is_empty() {
             let unnamed: Vec<String> = unnamed.iter().map(ToString::to_string).collect();
             return Err(Refusal::new(format!(
-                "{} stand on the rows, as `co decision show {} --said` prints. Name each: `--otherwise d1` where it stays, \
+                "{} stand on its rows, as `co decision show {} --said` prints. Name each: `--otherwise d1` where it stays, \
                  `--drop d1` where the row is built as {OWNER} said",
                 unnamed.join(", "),
                 order.id
@@ -1097,6 +1241,16 @@ impl Ledger {
     }
 }
 
+impl Difference {
+    /// Whether it was given for `row`, or stands on one of `features` that the row builds.
+    fn names(&self, features: &[FeatureName], row: &RowText) -> bool {
+        self.rows.contains(&row.row)
+            || features
+                .iter()
+                .any(|feature| row.features.contains(&feature.to_string()))
+    }
+}
+
 impl Decision {
     /// The feature it asks for that `text` names, with its task or without.
     fn feature_named(&self, text: &str) -> Result<FeatureName, Refusal> {
@@ -1121,7 +1275,7 @@ impl Decision {
     fn features_on(&self, on: &On) -> Vec<FeatureName> {
         let all = || self.points().into_iter().map(|point| point.feature.clone());
         match on {
-            On::Feature(feature) => vec![feature.clone()],
+            On::Feature(feature) => all().filter(|one| one == feature).collect(),
             On::Sentence(sentence) => {
                 let touches = |feature: &FeatureName| {
                     self.parts.get(feature).is_some_and(|part| {

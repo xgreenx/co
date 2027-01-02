@@ -17,7 +17,6 @@ use co_ledger::{
     decisions::{
         Ledger,
         Source,
-        WordGiven,
     },
 };
 use co_store::{
@@ -173,14 +172,17 @@ impl DecisionConfirm {
                 ),
             };
             write.add_rows(&[row], why)?;
-            let places = match what {
-                ToConfirm::Decision(id) => ledger
-                    .words_on(*id)
-                    .flat_map(WordGiven::without_work)
-                    .map(|place| format!("{place}\n"))
-                    .collect(),
-                ToConfirm::Line(_) => String::new(),
+            let order = match what {
+                ToConfirm::Decision(id) => ledger.recorded(*id),
+                ToConfirm::Line(_) => None,
             };
+            let reader = office.reads()?;
+            let places: String = order.map_or_else(String::new, |order| {
+                let typed = ledger.typed_for(order, &*write, &reader);
+                let places = ledger.words_on(order.id);
+                let places = places.flat_map(|word| word.without_work(&typed));
+                places.map(|place| format!("{place}\n")).collect()
+            });
             Ok(format!("{what}: confirmed: {done}\n{places}"))
         })
     }

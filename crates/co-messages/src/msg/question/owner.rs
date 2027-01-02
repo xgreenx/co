@@ -121,6 +121,8 @@ pub struct OwnersAnswer<'a> {
     pub replaces: Option<DecisionId>,
     /// Whether it is one of the answers that the question offered.
     pub chosen: bool,
+    /// The difference from an order that the question puts.
+    pub difference: Option<DifferenceId>,
     /// The word.
     pub said: &'a Said,
 }
@@ -753,6 +755,7 @@ impl Questioning {
             put: put.as_ref(),
             replaces: one.replaces,
             chosen: one.chosen,
+            difference: one.difference,
             said: &said,
         })?;
         let decided = Decided {

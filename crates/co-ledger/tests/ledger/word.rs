@@ -3,6 +3,7 @@
 use std::{
     error::Error,
     fs,
+    slice,
 };
 
 use co_core::{
@@ -13,6 +14,7 @@ use co_core::{
 use co_fixtures::tasks::{
     TaskFolder,
     session,
+    step,
 };
 use co_ledger::{
     Signature,
@@ -23,6 +25,7 @@ use co_ledger::{
         DifferenceStates,
         Draft,
         Ends,
+        Kept,
         Ledger,
         Level,
         Message,
@@ -30,6 +33,7 @@ use co_ledger::{
         Named,
         NotBuilt,
         Numbers,
+        OpenSentence,
         Otherwise,
         Part,
         Reach,
@@ -43,7 +47,10 @@ use co_ledger::{
 };
 use co_store::{
     stamp::UtcDay as _,
-    task::Tasks as _,
+    task::{
+        Step,
+        Tasks as _,
+    },
 };
 
 use crate::decisions::approvals;
@@ -152,6 +159,7 @@ impl Shop {
                 order: held,
                 typed: &typed,
                 rows: &rows,
+                built: &[],
             },
             says,
             signature,
@@ -197,8 +205,28 @@ impl Shop {
         let (store, ledger) = (self.0.store(), self.ledger()?);
         let held = ledger.difference(difference).ok_or("no difference")?;
         let tasks = store.tasks()?.tasks;
-        let plans = DifferencePlans::of(&tasks, |id| store.plan(id), [held])?;
-        Ok(ledger.is_needed(held, &plans))
+        let plans = DifferencePlans::of(&ledger, &tasks, |id| store.plan(id), [held])?;
+        let moment = Moment::at(store, store.now().utc_day());
+        Ok(ledger.is_needed(held, &plans, &moment))
+    }
+
+    /// Asks for `parts` of `order` in place of what it asked for.
+    fn asks_for(&self, order: DecisionId, said: &Message, parts: &[&str]) -> Outcome {
+        let parts: Vec<Part> = parts
+            .iter()
+            .map(|part| part.parse())
+            .collect::<Result<_, _>>()?;
+        let features = parts.iter().map(|part| part.feature.clone()).collect();
+        let signature = Signature {
+            by: "ada",
+            at: "2026-12-17T12:00:00+00:00".parse()?,
+        };
+        let wanted = (Wanted::Features(features), parts.as_slice());
+        let (_, line) = self.ledger()?.want(order, wanted, &said.own(), signature)?;
+        self.0
+            .store()
+            .write(|write| write.add_rows(slice::from_ref(&line), "what it asks for"))?;
+        Ok(())
     }
 
     /// The differences from `order` that stand on `row`.
@@ -268,6 +296,73 @@ fn what_the_features_leave_needs_a_place() -> Outcome {
     Ok(())
 }
 
+/// Breaks: let the place of a leftover cover the whole sentence once its feature is gone; or ask again while only that is left.
+#[test]
+fn a_place_covers_what_was_left_when_it_was_given() -> Outcome {
+    let shop = Shop::open()?;
+    let none = DifferenceStates::default();
+    let said = message(1, "Pour the tea, please. Bake.")?;
+    let both = ["T-0001/Tea=Pour the tea", "T-0001/Cake=Bake."];
+    let order = shop.order(TASK, &said, &both, |d| d)?;
+    let please = Says {
+        no_wish: "1".parse()?,
+        ..Says::default()
+    };
+    shop.says(order, &please, &[])?;
+    assert!(shop.open_of(order, &none)?.is_empty());
+    shop.asks_for(order, &said, &both[1..])?;
+    assert_eq!(shop.open_of(order, &none)?, ["1 Pour the tea, please."]);
+    Ok(())
+}
+
+/// Breaks: take the number of a list for a sentence, or for what a feature leaves of one; or take a number that ends a sentence for that
+/// of a list.
+#[test]
+fn a_list_is_numbered_as_it_was_typed() -> Outcome {
+    let shop = Shop::open()?;
+    let said = message(1, "1. Pour the tea.\n2. Sing.\nOpen at 5. Dance.")?;
+    let order = shop.order(TASK, &said, &["T-0001/Tea=Pour the tea."], |d| d)?;
+    assert_eq!(
+        shop.open_of(order, &DifferenceStates::default())?,
+        ["2 2. Sing.", "3 Open at 5.", "4 Dance."]
+    );
+    Ok(())
+}
+
+/// Breaks: read the features of a difference on the day it was given; keep one for a feature that the order asks for no more; say
+/// `nothing` on an order with one; or refuse its name there.
+#[test]
+fn a_difference_follows_the_features_of_its_order() -> Outcome {
+    let shop = Shop::open()?;
+    let said = message(1, "Pour the tea. Bake the cake.")?;
+    let (tea, cake) = ("T-0001/Tea=Pour the tea.", "T-0001/Cake=Bake the cake.");
+    let order = shop.order(TASK, &said, &[tea, cake], |d| d)?;
+    let says = otherwise(&[
+        "1: coffee is poured; why: the tea is out",
+        "Cake: it is fried; why: the oven is cold",
+    ])?;
+    let word = shop.says(order, &says, &[])?;
+    let [d1, d2] = word.otherwise.as_slice() else {
+        return Err("two differences".into());
+    };
+    let refused = shop.refused(order, &otherwise(&["nothing"])?, &[])?;
+    assert!(refused.contains("P-0001/d1, P-0001/d2 stand"), "{refused}");
+    shop.says(order, &otherwise(&["d1", "d2"])?, &[])?;
+
+    shop.asks_for(order, &said, &["T-0001/Cake=Pour the tea."])?;
+    assert_eq!(shop.standing(order, "Cake")?, ["P-0001/d1", "P-0001/d2"]);
+    assert!(shop.standing(order, "Tea")?.is_empty());
+    shop.asks_for(order, &said, &[tea])?;
+    assert_eq!(shop.standing(order, "Tea")?, ["P-0001/d1"]);
+    assert!(shop.standing(order, "Cake")?.is_empty());
+    assert!(shop.is_needed(d1.id)? && !shop.is_needed(d2.id)?);
+
+    let done = step(Step::Done, "finished: shipped");
+    shop.0.append(TASK, &session("local_manager"), done, None)?;
+    assert!(!shop.is_needed(d1.id)?, "the order is over with its task");
+    Ok(())
+}
+
 /// Breaks: read places by decision in place of by message; let one that a further decision takes count as placed; or join two
 /// messages that one line cites.
 #[test]
@@ -313,7 +408,7 @@ fn a_difference_stands_on_each_row_until_that_row_drops_it() -> Outcome {
     }
 
     let refused = shop.refused(order, &otherwise(&["nothing"])?, &["Tea"])?;
-    assert!(refused.contains("P-0001/d1 stand on the rows"), "{refused}");
+    assert!(refused.contains("P-0001/d1 stand on its rows"), "{refused}");
     let refused = shop.refused(order, &coffee, &[])?;
     assert!(refused.contains("P-0001/d1 says so already"), "{refused}");
     let refused = shop.refused(order, &otherwise(&["nothing", "d1"])?, &["Tea"])?;
@@ -375,12 +470,26 @@ fn a_question_is_needed_while_something_rests_on_it() -> Outcome {
         ["3 Dance."],
         "the owner wants it"
     );
-    let settled = Says {
-        settled: "3".parse()?,
-        ..Says::default()
-    };
-    shop.says(order, &settled, &[])?;
-    assert!(!shop.is_needed(dance.id)?, "it has another place");
+    for says in [
+        Says {
+            settled: "3".parse()?,
+            ..Says::default()
+        },
+        Says {
+            no_wish: "3".parse()?,
+            ..Says::default()
+        },
+        Says {
+            follows: "3".parse()?,
+            ..Says::default()
+        },
+    ] {
+        let why = shop.refused(order, &says, &[])?;
+        assert!(why.contains("P-0001/d1 asks"), "{why}");
+    }
+    let parts = ["T-0001/Tea=Pour the tea.", "T-0001/Song=Sing. Dance."];
+    shop.asks_for(order, &said, &parts)?;
+    assert!(!shop.is_needed(dance.id)?, "a feature builds it");
     Ok(())
 }
 
@@ -438,6 +547,60 @@ fn a_difference_from_a_closed_tasks_order_stays_with_its_members() -> Outcome {
         assert_eq!(line.contains("nobody comes"), shown, "{line}");
         assert!(line.contains(&id.to_string()), "{line}");
     }
+    Ok(())
+}
+
+/// Breaks: tell the words that a message keeps for a closed task's members in a place, in a leftover or in a question about a
+/// difference from them; or hide those of another sentence.
+#[test]
+fn marked_words_stay_with_their_members_wherever_a_word_tells_them() -> Outcome {
+    let shop = Shop::open()?;
+    let text = "Pour the tea. Hide the key.";
+    let said = Message {
+        kept: Kept::of(&"T-0008".parse()?, "Hide the key", text)
+            .into_iter()
+            .collect(),
+        ..message(1, text)?
+    };
+    let order = shop.order(TASK, &said, &["T-0001/Tea=Pour the tea."], |d| d)?;
+    let says = Says {
+        no_wish: "2".parse()?,
+        ..otherwise(&[
+            "2: it lies open; why: nobody comes",
+            "1: coffee; why: the tea is out",
+        ])?
+    };
+    let word = shop.says(order, &says, &[])?;
+    let (store, ledger) = (shop.0.store(), shop.ledger()?);
+    let held = ledger.recorded(order).ok_or("no order")?;
+    let closed = Build::compiled().closed_tasks()?;
+    let open = OpenSentence {
+        number: 2,
+        whole: "Hide the key.",
+        text: "the key",
+        follows: false,
+    };
+    for (key, shows) in [("keeper", true), ("developer", false)] {
+        let session = session(&format!("local_{key}"));
+        let reader = Reader::member(store.reading(), &session, closed.clone());
+        let typed = ledger.typed_for(held, store, &reader);
+        let places = word.without_work(&typed).concat();
+        assert_eq!(places.contains("key"), shows, "{places}");
+        assert_eq!(typed.open(&open).contains("key"), shows);
+        assert_eq!(typed.shown("Pour the tea."), "Pour the tea.");
+    }
+    let [key, tea] = word.otherwise.as_slice() else {
+        return Err("two differences".into());
+    };
+    let kept = ledger.kept_about(key, "May it lie open?", store, closed.clone());
+    let [Kept { task, words }] = kept.as_slice() else {
+        return Err(format!("{kept:?}").into());
+    };
+    assert_eq!(
+        (task.as_str(), words.as_str()),
+        ("T-0008", "May it lie open?")
+    );
+    assert!(ledger.kept_about(tea, "Coffee?", store, closed).is_empty());
     Ok(())
 }
 
