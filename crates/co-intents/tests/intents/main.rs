@@ -1,6 +1,7 @@
 //! Checks as they are written and run, over the facts that our clippy writes of `cases.rs`, compiled as a library called
 //! `cases`, and once as a program, and of `small.rs`.
 
+mod compared;
 mod language;
 mod library;
 mod made;

@@ -14,21 +14,25 @@ use co_facts::flow::{
     Body,
     CUT,
     Call,
+    Crash,
     Draft,
     End,
     Inside,
     Kind,
     Local,
     Makes,
+    Misfit,
     Name,
     Place,
     Step,
+    Test,
     Type,
     Value,
     Variant,
     Write,
 };
 use rustc_abi::FieldIdx;
+use rustc_attr_ir::lang_items::LangItem;
 use rustc_hir::{
     def::{
         CtorOf,
@@ -43,6 +47,9 @@ use rustc_middle::{
     mir::{
         self,
         AggregateKind,
+        AssertKind,
+        BinOp,
+        CastKind,
         Const,
         ConstOperand,
         CopyNonOverlapping,
@@ -53,6 +60,7 @@ use rustc_middle::{
         Rvalue,
         StatementKind,
         TerminatorKind,
+        UnOp,
         VarDebugInfoContents,
         visit::Visitor,
     },
@@ -76,6 +84,7 @@ use rustc_middle::{
 };
 use rustc_span::{
     Span,
+    Spanned,
     hygiene::{
         ExpnKind,
         MacroKind,
@@ -324,6 +333,148 @@ impl<'tcx> Tells<'tcx> for TyCtxt<'tcx> {
             // The length of a list is one too, and no value of the code.
             DefKind::AnonConst => self.is_typeck_child(id.to_def_id()),
             _ => false,
+        }
+    }
+}
+
+trait HasRoom<'tcx> {
+    /// Whether each number of this type is the same number in the type `to`; of anything but numbers, whether it stays what
+    /// it is.
+    fn has_room_in(self, to: ty::Ty<'tcx>, tcx: TyCtxt<'tcx>) -> bool;
+}
+
+impl<'tcx> HasRoom<'tcx> for ty::Ty<'tcx> {
+    fn has_room_in(self, to: ty::Ty<'tcx>, tcx: TyCtxt<'tcx>) -> bool {
+        if self.is_floating_point() || to.is_floating_point() {
+            return self == to;
+        }
+        if !self.is_integral() || !to.is_integral() {
+            return true;
+        }
+        let (own, other) = (self.primitive_size(tcx), to.primitive_size(tcx));
+        match (self.is_signed(), to.is_signed()) {
+            (true, false) => false,
+            (false, true) => own < other,
+            (true, true) | (false, false) => own <= other,
+        }
+    }
+}
+
+/// Where the language looks for itself whether something fits, in one body.
+struct Looks<'tcx> {
+    /// The locals that hold what it finds: nobody in the code asked for that.
+    own: HashSet<mir::Local>,
+    /// The locals that hold what the code calculates of fixed numbers alone.
+    fixed: HashSet<mir::Local>,
+    /// The locals that hold one fixed value, as an index that is written out.
+    worth: HashMap<mir::Local, ConstOperand<'tcx>>,
+}
+
+impl<'tcx> Looks<'tcx> {
+    fn of(body: &mir::Body<'tcx>) -> Self {
+        let mut looks = Self {
+            own: HashSet::new(),
+            fixed: HashSet::new(),
+            worth: HashMap::new(),
+        };
+        let named = body
+            .var_debug_info
+            .iter()
+            .filter_map(|one| match one.value {
+                VarDebugInfoContents::Place(place) => Some(place.local),
+                VarDebugInfoContents::Const(_) => None,
+            });
+        let named: HashSet<_> = named.collect();
+        // One that is given something twice may hold either.
+        let mut given: HashMap<mir::Local, usize> = HashMap::new();
+        for block in body.basic_blocks.iter() {
+            let set = block.statements.iter().filter_map(|one| match &one.kind {
+                StatementKind::Assign(both) => Some(both.0.local),
+                _ => None,
+            });
+            let answer = match &block.terminator().kind {
+                TerminatorKind::Call { destination, .. } => Some(destination.local),
+                _ => None,
+            };
+            for local in set.chain(answer) {
+                *given.entry(local).or_default() += 1;
+            }
+        }
+        for block in body.basic_blocks.iter() {
+            for one in &block.statements {
+                let StatementKind::Assign(both) = &one.kind else {
+                    continue;
+                };
+                let (to, made) = &**both;
+                let once = given.get(&to.local) == Some(&1);
+                if !to.projection.is_empty() || named.contains(&to.local) || !once {
+                    continue;
+                }
+                match made {
+                    Rvalue::Use(Operand::Constant(one), ..) => {
+                        looks.worth.insert(to.local, **one);
+                        looks.fixed.insert(to.local);
+                    }
+                    Rvalue::Use(one, ..) if looks.is_fixed(one) => {
+                        looks.fixed.insert(to.local);
+                    }
+                    Rvalue::BinaryOp(_, two)
+                        if looks.is_fixed(&two.0) && looks.is_fixed(&two.1) =>
+                    {
+                        looks.fixed.insert(to.local);
+                    }
+                    _ => {}
+                }
+            }
+            if let TerminatorKind::Assert { cond, .. } = &block.terminator().kind {
+                looks.own.extend(cond.place().map(|place| place.local));
+                // Whether a division is too large is put together of two such answers.
+                for one in block.statements.iter().rev() {
+                    if let StatementKind::Assign(both) = &one.kind
+                        && let (to, Rvalue::BinaryOp(BinOp::BitAnd, two)) = &**both
+                        && looks.own.contains(&to.local)
+                    {
+                        let both = [&two.0, &two.1].into_iter();
+                        let both = both.filter_map(|one| one.place());
+                        looks.own.extend(both.map(|place| place.local));
+                    }
+                }
+            }
+        }
+        looks
+    }
+
+    /// The bits of a number that the code fixes.
+    fn worth(
+        &self,
+        one: &Operand<'tcx>,
+        body: &mir::Body<'tcx>,
+        tcx: TyCtxt<'tcx>,
+    ) -> Option<u128> {
+        let of = match one {
+            Operand::Constant(of) => of,
+            Operand::Copy(place) | Operand::Move(place) => {
+                self.worth.get(&place.as_local()?)?
+            }
+            Operand::RuntimeChecks(_) => return None,
+        };
+        let env = TypingEnv::post_analysis(tcx, body.source.def_id());
+        let of = of.const_;
+        of.ty().is_integral().then(|| of.try_eval_bits(tcx, env))?
+    }
+
+    /// Whether a value is fixed by the code, as far as it stands there or is calculated of such.
+    fn is_fixed(&self, one: &Operand<'_>) -> bool {
+        match one {
+            Operand::Constant(_) => true,
+            Operand::Copy(place) | Operand::Move(place) => {
+                self.fixed.contains(&place.local)
+                    && place
+                        .projection
+                        .iter()
+                        .all(|step| matches!(step, ProjectionElem::Field(..)))
+            }
+            Operand::RuntimeChecks(_) => false,
         }
     }
 }
@@ -584,9 +735,154 @@ impl<'tcx> Reader<'tcx> {
                 local.name = Some(self.draft.name(one.name.to_string()));
             }
         }
+        let looks = Looks::of(body);
         let blocks = body.basic_blocks.iter();
-        let blocks = blocks.map(|one| self.block(id, body, one)).collect();
-        (head, Inside { locals, blocks })
+        let blocks = blocks.map(|one| self.block(id, body, one, &looks));
+        let blocks = blocks.collect();
+        let all = body.basic_blocks.iter_enumerated();
+        let crashes = all
+            .filter(|(_, one)| !one.is_cleanup)
+            .filter_map(|(at, one)| {
+                let (by, of) = self.crash(body, one, &looks)?;
+                Some(Crash {
+                    block: at.as_usize(),
+                    by,
+                    of,
+                    line: self.line(one.terminator().source_info.span),
+                })
+            });
+        let crashes = crashes.collect();
+        (
+            head,
+            Inside {
+                locals,
+                blocks,
+                crashes,
+            },
+        )
+    }
+
+    /// Why the language may end the program at the end of a block, and by which values; none where the code alone shows
+    /// that it does not.
+    fn crash(
+        &mut self,
+        body: &mir::Body<'tcx>,
+        block: &mir::BasicBlockData<'tcx>,
+        looks: &Looks<'tcx>,
+    ) -> Option<(Misfit, Vec<Value<Name>>)> {
+        let tcx = self.tcx;
+        let (cond, msg) = match &block.terminator().kind {
+            TerminatorKind::Call { func, args, .. } => {
+                return self.indexes(body, func, args);
+            }
+            TerminatorKind::Assert { cond, msg, .. } => (cond, msg),
+            _ => return None,
+        };
+        let worth = |one: &Operand<'tcx>| looks.worth(one, body, tcx);
+        let (by, of) = match &**msg {
+            AssertKind::BoundsCheck { len, index } => {
+                let fits = worth(index).zip(worth(len));
+                if fits.is_some_and(|(index, len)| index < len) {
+                    return None;
+                }
+                (Misfit::Index, vec![index, len])
+            }
+            AssertKind::DivisionByZero(of) | AssertKind::RemainderByZero(of) => {
+                // The divisor stands in the question alone.
+                let asked = cond.place()?.local;
+                let divisor =
+                    block
+                        .statements
+                        .iter()
+                        .rev()
+                        .find_map(|one| match &one.kind {
+                            StatementKind::Assign(both) if both.0.local == asked => {
+                                match &both.1 {
+                                    Rvalue::BinaryOp(BinOp::Eq, two) => Some(&two.0),
+                                    _ => None,
+                                }
+                            }
+                            _ => None,
+                        });
+                if divisor.and_then(worth).is_some_and(|divisor| divisor != 0) {
+                    return None;
+                }
+                (Misfit::Division, divisor.into_iter().chain([of]).collect())
+            }
+            AssertKind::Overflow(BinOp::Div | BinOp::Rem, of, by) => {
+                // Only the smallest number divided by -1 is too large.
+                let size = by.ty(body, tcx).primitive_size(tcx);
+                let least = size.unsigned_int_max();
+                if worth(by).is_some_and(|by| by != least) {
+                    return None;
+                }
+                (Misfit::Overflow, vec![of, by])
+            }
+            // The compiler refuses a fixed one that is too large.
+            AssertKind::Overflow(BinOp::Shl | BinOp::Shr, _, by)
+                if looks.is_fixed(by) =>
+            {
+                return None;
+            }
+            AssertKind::Overflow(_, one, other) => {
+                if looks.is_fixed(one) && looks.is_fixed(other) {
+                    return None;
+                }
+                (Misfit::Overflow, vec![one, other])
+            }
+            AssertKind::OverflowNeg(of) => (Misfit::Overflow, vec![of]),
+            _ => return None,
+        };
+        let of = of.into_iter().map(|one| self.value(body, one));
+        Some((by, of.collect()))
+    }
+
+    /// The same of a call: that of an index or a range into a list, a map or a text of the language.
+    fn indexes(
+        &mut self,
+        body: &mir::Body<'tcx>,
+        func: &Operand<'tcx>,
+        args: &[Spanned<Operand<'tcx>>],
+    ) -> Option<(Misfit, Vec<Value<Name>>)> {
+        let tcx = self.tcx;
+        let ty::FnDef(id, generics) = func.ty(body, tcx).kind() else {
+            return None;
+        };
+        let of = tcx.trait_of_assoc(*id)?;
+        let items = tcx.lang_items();
+        if ![items.index_trait(), items.index_mut_trait()].contains(&Some(of)) {
+            return None;
+        }
+        let list = generics.skip_binder().type_at(0);
+        let known = match list.kind() {
+            ty::Adt(adt, _) => self.is_language(adt.did()),
+            ty::Slice(_) | ty::Array(..) | ty::Str => true,
+            _ => false,
+        };
+        let [_, at] = args else { return None };
+        if !known {
+            return None;
+        }
+        let by = match at.node.ty(body, tcx).kind() {
+            ty::Adt(adt, _) if tcx.is_lang_item(adt.did(), LangItem::RangeFull) => {
+                return None;
+            }
+            ty::Adt(adt, _) => {
+                let ranges = [
+                    LangItem::Range,
+                    LangItem::RangeFrom,
+                    LangItem::RangeInclusiveStruct,
+                    LangItem::RangeTo,
+                    LangItem::RangeToInclusive,
+                ];
+                match ranges.iter().any(|one| tcx.is_lang_item(adt.did(), *one)) {
+                    true => Misfit::Slice,
+                    false => Misfit::Index,
+                }
+            }
+            _ => Misfit::Index,
+        };
+        Some((by, vec![self.value(body, &at.node)]))
     }
 
     fn block(
@@ -594,6 +890,7 @@ impl<'tcx> Reader<'tcx> {
         id: LocalDefId,
         body: &mir::Body<'tcx>,
         block: &mir::BasicBlockData<'tcx>,
+        looks: &Looks<'tcx>,
     ) -> Block<Name> {
         // What unwinds is no way out that a caller reads.
         if block.is_cleanup {
@@ -605,7 +902,14 @@ impl<'tcx> Reader<'tcx> {
         let writes = block.statements.iter().filter_map(|one| {
             let (to, (makes, of)) = match &one.kind {
                 StatementKind::Assign(both) => {
-                    (self.place(body, &both.0), self.made(body, &both.1))
+                    let (makes, of) = self.made(body, &both.1);
+                    let makes = match makes {
+                        Makes::Compared { .. } if looks.own.contains(&both.0.local) => {
+                            Makes::Computed
+                        }
+                        makes => makes,
+                    };
+                    (self.place(body, &both.0), (makes, of))
                 }
                 StatementKind::SetDiscriminant { place, .. } => {
                     (self.place(body, place), (Makes::Untold, Vec::new()))
@@ -1136,6 +1440,16 @@ impl<'tcx> Reader<'tcx> {
         value: &Rvalue<'tcx>,
     ) -> (Makes<Name>, Vec<Value<Name>>) {
         match value {
+            Rvalue::Cast(CastKind::IntToInt, one, to)
+                if !one.ty(body, self.tcx).has_room_in(*to, self.tcx) =>
+            {
+                (Makes::Computed, vec![self.value(body, one)])
+            }
+            Rvalue::Cast(
+                CastKind::FloatToFloat | CastKind::FloatToInt | CastKind::IntToFloat,
+                one,
+                _,
+            ) => (Makes::Computed, vec![self.value(body, one)]),
             Rvalue::Use(one, ..)
             | Rvalue::Cast(_, one, _)
             | Rvalue::WrapUnsafeBinder(one, _) => {
@@ -1144,14 +1458,29 @@ impl<'tcx> Reader<'tcx> {
             Rvalue::CopyForDeref(place) | Rvalue::Reborrow(_, _, place) => {
                 (Makes::Same, vec![Value::Place(self.place(body, place))])
             }
+            Rvalue::UnaryOp(UnOp::Not, one) if one.ty(body, self.tcx).is_bool() => {
+                (Makes::Not, vec![self.value(body, one)])
+            }
             Rvalue::UnaryOp(_, one) => (Makes::Computed, vec![self.value(body, one)]),
             Rvalue::Repeat(one, _) => (Makes::Tuple, vec![self.value(body, one)]),
             Rvalue::Ref(_, _, place) | Rvalue::RawPtr(_, place) => {
                 (Makes::Borrow, vec![Value::Place(self.place(body, place))])
             }
-            Rvalue::BinaryOp(_, two) => {
+            Rvalue::BinaryOp(does, two) => {
+                let test = match does {
+                    BinOp::Lt => Some(Test::Less),
+                    BinOp::Le => Some(Test::AtMost),
+                    BinOp::Gt => Some(Test::More),
+                    BinOp::Ge => Some(Test::AtLeast),
+                    BinOp::Eq => Some(Test::Same),
+                    BinOp::Ne => Some(Test::Other),
+                    _ => None,
+                };
+                let total = !two.0.ty(body, self.tcx).is_floating_point();
+                let makes =
+                    test.map_or(Makes::Computed, |test| Makes::Compared { test, total });
                 let two = [&two.0, &two.1].map(|one| self.value(body, one));
-                (Makes::Computed, two.into())
+                (makes, two.into())
             }
             Rvalue::Discriminant(place) => {
                 let makes = match place.ty(body, self.tcx).ty.kind() {

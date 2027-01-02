@@ -42,10 +42,40 @@ pub struct Answer {
     pub by_order: Vec<String>,
     /// The functions named in `find call of` that code which was not read runs too: those runs are no places here.
     pub elsewhere: Vec<String>,
+    /// What its words leave open.
+    pub remarks: Vec<Remark>,
     /// What was not read.
     pub not_read: NotRead,
     /// Whether it came to its end. Where the time ended it, another run may know more.
     pub finished: bool,
+}
+
+/// What a word of a check does not ask, which an answer says beside what it found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Remark {
+    /// Nobody tells whether a limit is the right one.
+    Limit,
+    /// `crash` is about what the language does by itself.
+    Crashes,
+    /// Where a number overflows, only some builds end.
+    Wraps,
+}
+
+impl fmt::Display for Remark {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Limit => {
+                "a comparison says that the value was looked at, not that the limit is the right one"
+            }
+            Self::Crashes => {
+                "`crash` leaves out calls that end the program, such as `unwrap`, `expect`, `panic!` and \
+                 the sum of two `Duration`: `find call of` names those"
+            }
+            Self::Wraps => {
+                "a program that is built without overflow checks goes on with a wrong number where one overflows"
+            }
+        })
+    }
 }
 
 /// The code that an answer does not rest on.
@@ -343,6 +373,9 @@ impl fmt::Display for Told<'_> {
                 f,
                 "  by order alone: what {name} answered is not looked at; `gave` asks for it"
             )?;
+        }
+        for remark in &answer.remarks {
+            writeln!(f, "  {remark}")?;
         }
         for path in &answer.elsewhere {
             writeln!(f, "  code that was not read runs {path} too, by its trait")?;

@@ -5,6 +5,7 @@ use super::{
     End,
     Inside,
     Makes,
+    Misfit,
     Name,
     Spot,
     Step,
@@ -92,6 +93,9 @@ pub struct Index {
     /// The constants and statics that the code names.
     #[serde(deserialize_with = "purse::list")]
     pub constants: Vec<Name>,
+    /// Where the language itself may end the program, and why.
+    #[serde(deserialize_with = "purse::list")]
+    pub crashes: Vec<(Misfit, Spot)>,
 }
 
 impl Index {
@@ -113,6 +117,7 @@ impl Index {
             asked,
             read,
             constants: _,
+            crashes: _,
         } = self;
         let spots = [
             callers, ends, taken, handed, makers, setters, lenders, closures, asked, read,
@@ -143,6 +148,7 @@ pub(crate) struct Found {
     asked: Spots,
     read: Spots,
     constants: BTreeSet<Name>,
+    crashes: Vec<(Misfit, Spot)>,
 }
 
 impl From<Found> for Index {
@@ -162,6 +168,7 @@ impl From<Found> for Index {
             asked: found.asked.into(),
             read: found.read.into(),
             constants: found.constants.into_iter().collect(),
+            crashes: found.crashes,
         }
     }
 }
@@ -179,6 +186,12 @@ impl Found {
     }
 
     fn take(&mut self, body: usize, inside: &Inside<Name>) {
+        let crashes = inside.crashes.iter().filter_map(|crash| {
+            let at = inside.blocks.get(crash.block)?.writes.len();
+            let block = crash.block;
+            Some((crash.by, Spot { body, block, at }))
+        });
+        self.crashes.extend(crashes);
         for (block, one) in inside.blocks.iter().enumerate() {
             let spot = |at| Spot { body, block, at };
             for (at, write) in one.writes.iter().enumerate() {
