@@ -238,13 +238,12 @@ impl Judging<'_, '_> {
                 tracing::warn!(%error, "`co usage` does not count the judging of a decision");
             }
         }
-        let dollars = spent.map(|tokens| tokens.usd);
         match judged {
             Ok((reuse, spent)) => Ok((reuse, spent.usd)),
             Err(error) => Err(Unanswered {
                 why: error.to_string(),
                 stops_all: ReadError::stops_all(&error),
-                dollars,
+                dollars: error.dollars(),
             }),
         }
     }

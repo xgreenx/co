@@ -983,23 +983,21 @@ fn the_daemon_reads_within_the_dollars_of_a_day() -> Outcome {
     Ok(())
 }
 
-/// A reading whose claude never started made no call and cost nothing, so the day's whole reservation comes back to the
-/// purse. Break: count it whole, and the next reading of the day is refused though none has run.
+/// A claude that does not start was paid nothing. Break: count the reading or the judgement as if it had cost all, and the day has
+/// no whole reading left.
 #[test]
-fn a_reading_that_never_started_counts_nothing() -> Outcome {
-    let settings = "model = \"claude-opus-5-6\"\ndollars = 1.0\ndollars_a_day = 1.95\n[repositories]\n";
+fn a_claude_that_does_not_start_costs_the_day_nothing() -> Outcome {
+    let settings = "model = \"claude-opus-5-6\"\ndollars = 1.0\ndollars_a_day = 1.0\n\
+                    [decided]\nfrom = \"2026-12-22T00:00:00Z\"\ndollars = 0.1\n[repositories]\n";
     let desk = Desk::open()?;
+    desk.decides()?;
     let own = Own::of(&desk, "local_dev-1", Some(settings))?;
-    let claude = desk.folder("bin/claude");
-    fs::remove_file(&claude)?;
-    let stopped = own.read(&desk, "")?;
-    assert!(
-        matches!(stopped, Reading::Stopped(_)),
-        "claude did not start: {stopped:?}"
-    );
-    assert_eq!(desk.note()?.0, State::Waiting, "the note still waits");
-    // The whole reservation came back, so a reading that does run still fits the day.
-    claude.script("#!/bin/sh\ncat > \"$HOME/asked\"\ncat \"$HOME/printed\"\n")?;
+    let (claude, away) = (desk.folder("bin/claude"), desk.folder("bin/away"));
+    fs::rename(&claude, &away)?;
+    for stopped in [own.judge(&desk, "")?, own.read(&desk, "")?] {
+        assert!(matches!(stopped, Reading::Stopped(_)), "{stopped:?}");
+    }
+    fs::rename(&away, &claude)?;
     let read = own.read(&desk, &Found::Sound.stream(REST))?;
     assert!(matches!(read, Reading::Done(_)), "{read:?}");
     Ok(())
