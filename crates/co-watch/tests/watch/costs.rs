@@ -26,6 +26,7 @@ use co_core::{
     Home,
     Left,
     Live,
+    NoteId,
     PrCoworkers,
     PrOutside,
     PrRow,
@@ -201,10 +202,16 @@ use co_watch::{
     },
     storelink::StoreLink,
     turns::TurnServed,
-    unjudged::Unjudged,
+    unjudged::{
+        Reading,
+        ReadsNotes,
+        Unjudged,
+    },
     unseated::Unseated,
     weekly::WeeklyRuns,
 };
+
+use jiff::Timestamp;
 
 use crate::{
     appapprovals::Site,
@@ -300,6 +307,15 @@ impl Owner for NobodyAsks {
 
     fn ask(&self, _: Asking) -> Result<QuestionId, Refusal> {
         Err(Refusal::new("nobody is asked here"))
+    }
+}
+
+/// Reads the notes of a company that has none.
+struct NoneWaits;
+
+impl ReadsNotes for NoneWaits {
+    fn read(&self, id: NoteId, _: Option<&str>, _: Timestamp) -> Reading {
+        panic!("{id} was read")
     }
 }
 
@@ -879,11 +895,15 @@ impl Company {
         }
     }
 
-    fn unjudged(&self) -> Unjudged<AtRest> {
+    fn unjudged(&self) -> Unjudged {
         Unjudged {
             store: Arc::clone(self.desk.store.reading()),
             sends: self.desk.duties.sends.clone(),
-            attendance: self.at_rest(),
+            staff: self.staff(),
+            settings: settings(StaffLimits::default()),
+            build: Build::compiled(),
+            reads: Arc::new(NoneWaits),
+            due: None,
         }
     }
 

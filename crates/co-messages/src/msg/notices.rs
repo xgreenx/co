@@ -812,6 +812,14 @@ impl WatcherSends {
         Ok(readers.is_ok_and(|(address, _)| address == MANAGER))
     }
 
+    /// Whether a word for the member `session` reaches that member now, and nobody in their place.
+    pub fn reaches(&self, session: &str) -> Result<bool, NoticeError> {
+        let reach = self.staff.reach()?;
+        let limits = &self.settings.now().limits;
+        let readers = WatcherSends::readers(&reach, session, limits);
+        Ok(readers.is_ok_and(|(address, _)| address == session))
+    }
+
     /// The address that a word for `address` goes to, with its members: the managers' own where a role of co's has nobody, and
     /// where all that it names rest or are off by `limits`.
     fn readers<'a>(

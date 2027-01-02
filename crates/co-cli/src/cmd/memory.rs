@@ -2,6 +2,7 @@
 
 mod fit;
 mod learned;
+pub mod own;
 pub mod propose;
 mod reader;
 
@@ -55,7 +56,10 @@ use crate::{
         },
         memory::{
             learned::LearnedOn,
-            propose::Proposal,
+            propose::{
+                OwnLetters,
+                Proposal,
+            },
             reader::{
                 Evidence,
                 NoteReader,
@@ -269,8 +273,13 @@ impl Command for MemoryArgs {
             Action::Look => NoteReader::of(&ctx.company)?.serve()?,
             Action::Read { note } => {
                 let store = ctx.company.store(&checked)?;
-                let evidence = Evidence::of(&ctx.company, store, note)?;
-                NoteReader::of(&ctx.company)?.settle(store, note, evidence, ctx.out)?;
+                let letters = OwnLetters(ctx.company.daemon()?);
+                let evidence = Evidence::of(&ctx.company, store, note, &letters)?;
+                let settled =
+                    NoteReader::of(&ctx.company)?.settle(store, note, evidence, ctx.out);
+                if settled.map_err(|unsettled| unsettled.why)?.is_live {
+                    ctx.company.note_tasks(store, ctx.out);
+                }
             }
         }
         Ok(ExitCode::SUCCESS)
