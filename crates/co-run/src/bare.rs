@@ -1,6 +1,7 @@
 //! A bare copy of a repository that `co` may read and not write.
 
 use std::{
+    collections::BTreeSet,
     fs,
     io,
     path::{
@@ -57,8 +58,8 @@ impl<'a> BareCopy<'a> {
         Ok(beyond.is_empty())
     }
 
-    /// A clone of `co`'s own that reads its objects: what git fetches for it goes there. What its newest branch
-    /// holds counts there as held by origin's default branch: each branch is the repository's own. It goes with the value.
+    /// A clone of `co`'s own that reads its objects: what git fetches for it goes there. What any of its branches
+    /// holds counts there as held by origin's default branch: each is the repository's own. It goes with the value.
     pub fn cloned(&self) -> Result<TempDir, BareError> {
         let own = tempfile::tempdir()?;
         self.git(own.path(), &["init", "--quiet", "--template="])?
@@ -74,9 +75,9 @@ impl<'a> BareCopy<'a> {
         if let Some(shallow) = fs::read(self.folder.join("shallow")).if_there()? {
             fs::write(git.join("shallow"), shallow)?;
         }
-        if let Some(newest) = self.newest()? {
-            let named = "refs/remotes/origin/newest";
-            self.git(own.path(), &["update-ref", named, &newest])?
+        if let Some(held) = self.held(own.path())? {
+            let named = "refs/remotes/origin/held";
+            self.git(own.path(), &["update-ref", named, &held])?
                 .checked()?;
             let head = ["symbolic-ref", "refs/remotes/origin/HEAD", named];
             self.git(own.path(), &head)?.checked()?;
@@ -84,18 +85,22 @@ impl<'a> BareCopy<'a> {
         Ok(own)
     }
 
-    /// The last commit of the branch that was written to last; none where it has no branch.
-    fn newest(&self) -> Result<Option<String>, BareError> {
-        let words = [
-            "for-each-ref",
-            "--count=1",
-            "--sort=-committerdate",
-            "--format=%(objectname)",
-            "refs/heads",
-        ];
+    /// A commit made in `own`, a clone over it, that stands on the last one of each branch; none where it has no branch.
+    fn held(&self, own: &Path) -> Result<Option<String>, BareError> {
+        let words = ["for-each-ref", "--format=%(objectname)", "refs/heads"];
         let told = self.git(self.folder, &words)?.checked()?.stdout;
-        let told = String::from_utf8_lossy(&told).trim().to_owned();
-        Ok((!told.is_empty()).then_some(told))
+        let told = String::from_utf8_lossy(&told);
+        let lasts: BTreeSet<&str> = told.lines().collect();
+        let Some(first) = lasts.first() else {
+            return Ok(None);
+        };
+        let files = format!("{first}^{{tree}}");
+        let by = ["-c", "user.name=co", "-c", "user.email=co@localhost"];
+        let makes = ["commit-tree", &files, "-m", "What the branches hold"];
+        let stands_on = lasts.iter().flat_map(|last| ["-p", *last]);
+        let words: Vec<&str> = by.into_iter().chain(makes).chain(stands_on).collect();
+        let made = self.git(own, &words)?.checked()?.stdout;
+        Ok(Some(String::from_utf8_lossy(&made).trim().to_owned()))
     }
 
     fn git(&self, folder: &Path, words: &[&str]) -> Result<Done, RunError> {

@@ -672,7 +672,7 @@ fn a_commit_without_facts_is_built_first() -> Outcome {
 }
 
 /// Breaks: look a commit up in a clone alone, which one that is named with its repository needs none of; ask GitHub about one that
-/// main holds; or say nothing of when to ask again.
+/// a branch holds; or say nothing of when to ask again.
 #[test]
 fn a_commit_is_looked_up_in_the_daemon_s_copy_too() -> Outcome {
     let world = World::with(STATION)?;
@@ -728,6 +728,34 @@ fn a_commit_is_looked_up_in_the_daemon_s_copy_too() -> Outcome {
     let ours = world.check_elsewhere(&tools, YES, &named(&next))?;
     assert_eq!(ours.code, Some(0), "{ours}");
     assert!(pack(&next).exists());
+
+    // What one branch holds counts as held, also where another that lacks it was written to last.
+    let grown = |text: &str| {
+        fs::write(
+            world.clone.join("src/main.rs"),
+            format!("{STATION}{text}\n"),
+        )
+        .map(|()| world.clone.commit_all(text))
+    };
+    let last = grown("// Last.")?;
+    world
+        .clone
+        .run(&["checkout", "-q", "-b", "aside", &world.head]);
+    grown("// Aside.")?;
+    let clone = world.clone.to_string_lossy();
+    let aside = "aside:refs/heads/aside";
+    copy.run(&[
+        "fetch",
+        "-q",
+        &clone,
+        aside,
+        &format!("{last}:refs/requests/8"),
+    ]);
+    copy.run(&["update-ref", "refs/heads/main", &next]);
+    gh.answers_open(&next, true)?;
+    let on_main = world.check_elsewhere(&tools, YES, &named(&last))?;
+    assert_eq!(on_main.code, Some(0), "{on_main}");
+    assert!(pack(&last).exists());
     Ok(())
 }
 
