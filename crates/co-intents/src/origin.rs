@@ -431,7 +431,10 @@ impl<'p, 'f> Origin<'p, 'f> {
             }
             Value::Fixed(text) => {
                 let why = move || format!("it is the fixed value {text}");
-                match self.source.fixed {
+                let mut asked = self.source.consts.iter();
+                match self.source.fixed
+                    || asked.any(|path| self.program.worth(path) == Some(text))
+                {
                     true => Ways::yes(why),
                     false => Ways::no(why),
                 }

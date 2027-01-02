@@ -4,13 +4,21 @@ use crate::{
     facts::Why,
     truth::Truth,
 };
-use std::fmt;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+};
 
 /// How many paths of one name the text shows.
 const SHOWN: usize = 4;
 /// How many places it shows that are not known, and how many reasons why it is not known whether places are meant.
 const OPEN: usize = 20;
 const REASONS: usize = 3;
+/// How many files it names that hold a word which several functions are called.
+const FILES: usize = 3;
 
 /// What a check found.
 #[derive(Debug, PartialEq, Eq)]
@@ -47,8 +55,9 @@ pub struct NotRead {
     pub kinds: Vec<(Why, usize)>,
     /// Where a name of the check stands in code that serves and was not read.
     pub named: Vec<String>,
-    /// The last words of names in the check that stand there too, and which several functions share.
-    pub shared: Vec<String>,
+    /// The last words of names in the check that stand there too, and which several functions share, each with the files.
+    /// Which of them is meant there is not told.
+    pub shared: BTreeMap<String, BTreeSet<String>>,
     /// Whether tests were read.
     pub tests: bool,
 }
@@ -223,11 +232,17 @@ impl Told<'_> {
         for one in named {
             writeln!(f, "  not read: {one}")?;
         }
-        if !shared.is_empty() {
-            let shared = shared.join("`, `");
+        for (word, files) in shared {
+            let more = files.len().saturating_sub(FILES);
+            let first: Vec<_> = files.iter().take(FILES).map(String::as_str).collect();
+            let more = match more {
+                0 => String::new(),
+                more => format!(" and {more} more"),
+            };
             writeln!(
                 f,
-                "  not read: code that serves and holds `{shared}`, which several functions are called"
+                "  not read: `{word}`, which several functions are called, stands in {}{more}",
+                first.join(", ")
             )?;
         }
         let mut all: Vec<_> = kinds

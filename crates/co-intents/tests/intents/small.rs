@@ -621,3 +621,201 @@ pub fn some_by_a_helper(s: &Db) -> Option<()> {
     s.act("ay");
     None
 }
+pub fn spawned_in_a_scope(s: &Db) {
+    std::thread::scope(|within| {
+        within.spawn(|| s.act("az"));
+        asked(1);
+    });
+}
+pub fn dropped_in_a_closure(s: &Db, row: Option<u32>) {
+    let _ = row.map(|_| -> Result<(), String> {
+        s.commit()?;
+        Ok(())
+    });
+}
+pub fn asked_by_a_bool(s: &Db) -> Result<(), String> {
+    if s.commit().is_err() {
+        return Err("no".into());
+    }
+    Ok(())
+}
+pub fn asked_for_nothing(s: &Db) {
+    s.commit().is_err();
+}
+pub fn gives_a_lent_one_back(s: &Db) -> Result<bool, String> {
+    let _ = s;
+    let mut done = Ok(true);
+    redo(&mut done);
+    done
+}
+pub fn never_ends(s: &Db, job: &dyn Job2) {
+    loop {
+        s.act("ba");
+        job.run(s);
+    }
+}
+pub trait Job2 {
+    fn run(&self, s: &Db);
+}
+pub struct Saving;
+impl Job2 for Saving {
+    fn run(&self, s: &Db) {
+        s.save();
+    }
+}
+pub trait Later {
+    fn sends<'a>(
+        &'a self,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + 'a>>;
+}
+pub async fn drops_a_later_one(one: &dyn Later) {
+    let _ = one.sends().await;
+}
+pub const MOST: u32 = 100;
+pub const AS_MANY: u32 = 100;
+pub fn takes_as_many(n: u32) -> u32 {
+    n
+}
+pub fn by_its_name() {
+    takes_as_many(MOST);
+}
+pub fn by_its_value() {
+    takes_as_many(100);
+}
+pub fn by_another_name() {
+    takes_as_many(AS_MANY);
+}
+pub fn by_another_value() {
+    takes_as_many(99);
+}
+pub fn many_unasked(s: &Db, n: u32) {
+    if n > 0 {
+        let _ = s.commit();
+    }
+    if n > 1 {
+        let _ = s.commit();
+    }
+    if n > 2 {
+        let _ = s.commit();
+    }
+    if n > 3 {
+        let _ = s.commit();
+    }
+    if n > 4 {
+        let _ = s.commit();
+    }
+    if n > 5 {
+        let _ = s.commit();
+    }
+    if n > 6 {
+        let _ = s.commit();
+    }
+    if n > 7 {
+        let _ = s.commit();
+    }
+    if n > 8 {
+        let _ = s.commit();
+    }
+    if n > 9 {
+        let _ = s.commit();
+    }
+    if n > 10 {
+        let _ = s.commit();
+    }
+    if n > 11 {
+        let _ = s.commit();
+    }
+    if n > 12 {
+        let _ = s.commit();
+    }
+    if n > 13 {
+        let _ = s.commit();
+    }
+    if n > 14 {
+        let _ = s.commit();
+    }
+    if n > 15 {
+        let _ = s.commit();
+    }
+    if n > 16 {
+        let _ = s.commit();
+    }
+    if n > 17 {
+        let _ = s.commit();
+    }
+    if n > 18 {
+        let _ = s.commit();
+    }
+    if n > 19 {
+        let _ = s.commit();
+    }
+    if n > 20 {
+        let _ = s.commit();
+    }
+    if n > 21 {
+        let _ = s.commit();
+    }
+    if n > 22 {
+        let _ = s.commit();
+    }
+    if n > 23 {
+        let _ = s.commit();
+    }
+    if n > 24 {
+        let _ = s.commit();
+    }
+    if n > 25 {
+        let _ = s.commit();
+    }
+    if n > 26 {
+        let _ = s.commit();
+    }
+    if n > 27 {
+        let _ = s.commit();
+    }
+    if n > 28 {
+        let _ = s.commit();
+    }
+    if n > 29 {
+        let _ = s.commit();
+    }
+    if n > 30 {
+        let _ = s.commit();
+    }
+    if n > 31 {
+        let _ = s.commit();
+    }
+    if n > 32 {
+        let _ = s.commit();
+    }
+    if n > 33 {
+        let _ = s.commit();
+    }
+    if n > 34 {
+        let _ = s.commit();
+    }
+    if n > 35 {
+        let _ = s.commit();
+    }
+    if n > 36 {
+        let _ = s.commit();
+    }
+    if n > 37 {
+        let _ = s.commit();
+    }
+    if n > 38 {
+        let _ = s.commit();
+    }
+    if n > 39 {
+        let _ = s.commit();
+    }
+    s.act("bb");
+}
+pub fn hidden_word(n: u32) -> u32 {
+    n
+}
+#[cfg(windows)]
+pub fn reads_the_log(t: &Tip, all: &mut Vec<String>) -> usize {
+    all.push(format!("{}", hidden_word(1)));
+    t.log.len()
+}

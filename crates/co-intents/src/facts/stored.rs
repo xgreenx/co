@@ -30,7 +30,7 @@ use std::{
 use thiserror::Error;
 
 /// The number of the form: another one is not read.
-const FORM: u32 = 4;
+const FORM: u32 = 5;
 
 /// Why a folder of facts is not read.
 #[derive(Debug, Error)]
@@ -88,7 +88,7 @@ pub(crate) struct Head {
     /// Where the code of each body ends.
     pub(crate) inside_ends: Vec<usize>,
     pub(crate) files: Vec<Name>,
-    pub(crate) around: Vec<Name>,
+    pub(crate) around: Vec<(Name, Vec<Name>)>,
     pub(crate) left_out: Vec<LeftOut<Name>>,
     pub(crate) types: Vec<Type<Name>>,
     pub(crate) bodies: Vec<Body<Name>>,
@@ -261,8 +261,10 @@ impl CrateFacts {
         self.head.files.iter().map(|name| self.text(*name))
     }
 
-    pub(crate) fn around(&self) -> impl Iterator<Item = &str> {
-        self.head.around.iter().map(|name| self.text(*name))
+    /// The files of code in its package's folder, each with the words of one that it does not read and that may serve.
+    pub(crate) fn around(&self) -> impl Iterator<Item = (&str, &[Name])> {
+        let around = self.head.around.iter();
+        around.map(|(name, words)| (self.text(*name), words.as_slice()))
     }
 
     pub(crate) fn left_out(&self) -> impl Iterator<Item = LeftOut<&str>> {

@@ -33,7 +33,10 @@ use helped::{
     Turns,
 };
 use std::{
-    cell::RefCell,
+    cell::{
+        Cell,
+        RefCell,
+    },
     collections::{
         BTreeMap,
         BTreeSet,
@@ -71,6 +74,8 @@ pub(crate) struct Order<'p, 'f> {
     known: RefCell<HashMap<usize, Rc<Steps>>>,
     /// What the ways through each function come to; none while that is worked out.
     throughs: RefCell<HashMap<usize, Option<Comes>>>,
+    /// How many of them are begun.
+    begun: Cell<usize>,
     bound: Rc<Left>,
     /// Whether all who may do it were found.
     whole: bool,
@@ -106,6 +111,7 @@ impl<'p, 'f> Order<'p, 'f> {
             may: vec![false; program.bodies.len()],
             always: vec![false; program.bodies.len()],
             throughs: RefCell::new(HashMap::new()),
+            begun: Cell::new(0),
             some_at: BTreeSet::new(),
             bound,
             whole: true,
@@ -486,18 +492,16 @@ impl<'p, 'f> Order<'p, 'f> {
         if let Some(known) = self.throughs.borrow().get(&body) {
             return known.clone().unwrap_or_else(Comes::open);
         }
-        // One that is begun waits inside of each that it runs.
-        let begun = self
-            .throughs
-            .borrow()
-            .values()
-            .filter(|one| one.is_none())
-            .count();
         self.take_for(body);
-        if begun >= INSIDE || self.bound.is_over() || self.untold(body).is_some() {
+        // One that is begun waits inside of each that it runs.
+        if self.begun.get() >= INSIDE
+            || self.bound.is_over()
+            || self.untold(body).is_some()
+        {
             return Comes::open();
         }
         self.throughs.borrow_mut().insert(body, None);
+        self.begun.set(self.begun.get() + 1);
         let code = &self.program.bodies[body];
         let steps = self.steps(body);
         let mut comes = Comes::default();
@@ -527,6 +531,7 @@ impl<'p, 'f> Order<'p, 'f> {
             comes.free |= matches!(code.blocks()[block].end, End::Return);
             todo.extend(code.next(block));
         }
+        self.begun.set(self.begun.get() - 1);
         self.throughs.borrow_mut().insert(body, Some(comes.clone()));
         comes
     }
@@ -569,7 +574,22 @@ struct CameTo {
     done: Option<Spot>,
 }
 
+/// How many ways to a block that differ in what they have not asked for are told apart.
+const MOST: usize = 64;
+
 impl CameTo {
+    /// `came` as it is told here: where too many differ already, a new one is not known.
+    fn fitted(&self, came: Came) -> Came {
+        match came {
+            Came::Free(asked)
+                if self.free.len() >= MOST && !self.free.contains(&asked) =>
+            {
+                Came::Open("too many answers on the way to it are not looked at".into())
+            }
+            came => came,
+        }
+    }
+
     fn add(&mut self, came: Came) -> bool {
         match came {
             Came::Free(asked) => self.free.insert(asked),
@@ -646,6 +666,10 @@ pub(crate) struct Behind<'p, 'f> {
     known: RefCell<HashMap<usize, Rc<Vec<CameTo>>>>,
     /// What the ways through a function of ours say; none while that is worked out.
     helps: RefCell<HashMap<usize, Option<Rc<Helped>>>>,
+    /// How many of them are begun.
+    begun: Cell<usize>,
+    /// The calls of each body whose answer's case counts.
+    sites: RefCell<HashMap<usize, Rc<[Site]>>>,
 }
 
 impl<'p, 'f> Behind<'p, 'f> {
@@ -660,6 +684,8 @@ impl<'p, 'f> Behind<'p, 'f> {
             within,
             known: RefCell::default(),
             helps: RefCell::default(),
+            begun: Cell::new(0),
+            sites: RefCell::default(),
         }
     }
 
@@ -872,7 +898,12 @@ impl<'p, 'f> Behind<'p, 'f> {
                     Some((next, turns.turned(way, came.clone())?))
                 })
             });
-            todo.extend(ways.filter(|(next, came)| at[*next].add(came.clone())));
+            for (next, came) in ways {
+                let came = at[next].fitted(came);
+                if at[next].add(came.clone()) {
+                    todo.push((next, came));
+                }
+            }
         }
         let entered = Rc::new(at);
         self.known.borrow_mut().insert(body, Rc::clone(&entered));
@@ -1029,6 +1060,18 @@ impl<'p, 'f> Onward<'p, 'f> {
 
     /// What the ways come to that go on in `block` from its place `from`.
     fn pass(&self, body: usize, block: usize, from: usize, entered: &[Comes]) -> Comes {
+        self.pass_by(body, block, from, entered, true)
+    }
+
+    /// The same, where `opens` says whether what may do a step makes it open: that rests on what all other ways do.
+    fn pass_by(
+        &self,
+        body: usize,
+        block: usize,
+        from: usize,
+        entered: &[Comes],
+        opens: bool,
+    ) -> Comes {
         let code = &self.program.bodies[body];
         let mut behind = Comes::default();
         for next in code.next(block) {
@@ -1058,7 +1101,9 @@ impl<'p, 'f> Onward<'p, 'f> {
             if let Some(maybe) = steps.maybe.get(&block)
                 && maybe.at >= from
             {
-                if behind.free && maybe.comes.open.is_some() {
+                // Where each way behind it does the step, it says nothing more. One that never ends says nothing either.
+                let all_do = behind.done.is_some() && !behind.free;
+                if opens && !all_do && maybe.comes.open.is_some() {
                     behind.open.get_or_insert_with(|| Rc::clone(&maybe.why));
                 }
                 behind.free &= maybe.comes.free;
@@ -1077,19 +1122,27 @@ impl<'p, 'f> Onward<'p, 'f> {
         }
         let code = &self.program.bodies[body];
         let mut all = vec![Comes::default(); code.blocks().len()];
+        // What the ways do for certain is found first, then what may do it beside that.
+        self.settle(body, &mut all, false);
+        self.settle(body, &mut all, true);
+        let all = Rc::new(all);
+        self.known.borrow_mut().insert(body, Rc::clone(&all));
+        all
+    }
+
+    /// Brings in what each block comes to until nothing is new.
+    fn settle(&self, body: usize, all: &mut [Comes], opens: bool) {
+        let code = &self.program.bodies[body];
         let mut waits = vec![true; all.len()];
         let mut todo: Vec<usize> = (0..all.len()).collect();
         while let Some(block) = todo.pop() {
             waits[block] = false;
-            let comes = self.pass(body, block, 0, &all);
+            let comes = self.pass_by(body, block, 0, all, opens);
             if !all[block].add(&comes) {
                 continue;
             }
             let before = code.before(block).iter().copied();
             todo.extend(before.filter(|one| !mem::replace(&mut waits[*one], true)));
         }
-        let all = Rc::new(all);
-        self.known.borrow_mut().insert(body, Rc::clone(&all));
-        all
     }
 }

@@ -472,3 +472,95 @@ fn a_case_is_that_of_its_own_type() {
         }
     }
 }
+
+#[test]
+fn a_thread_of_a_scope_runs_at_any_time() {
+    for must in ["after", "not after"] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::act\nwhere in spawned_in_a_scope\nmust {must} call of asked"
+            )),
+            told([("spawned_in_a_scope", Open)])
+        );
+    }
+}
+
+#[test]
+fn a_failure_is_lost_only_where_nobody_looks_at_it() {
+    let lost = |function: &str| {
+        says(&format!(
+            "find call of Db::commit\nwhere in {function}\nmust not result lost"
+        ))
+    };
+    assert_eq!(
+        lost("dropped_in_a_closure"),
+        told([("dropped_in_a_closure", Open)])
+    );
+    assert_eq!(lost("asked_by_a_bool"), told([("asked_by_a_bool", Holds)]));
+    assert_eq!(
+        lost("asked_for_nothing"),
+        told([("asked_for_nothing", Not)])
+    );
+    // A future tells of a failure too, also where its code is not known.
+    assert_eq!(
+        says("find call of Later::sends\nmust not result lost"),
+        told([("drops_a_later_one", Open)])
+    );
+}
+
+#[test]
+fn an_answer_that_was_lent_may_be_a_failure() {
+    assert_eq!(
+        says("find way out of gives_a_lent_one_back\nmust not an error"),
+        told([("gives_a_lent_one_back", Open)])
+    );
+}
+
+#[test]
+fn what_may_run_in_a_loop_without_an_end_is_not_known() {
+    for must in ["then", "not then"] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::act\nwhere in never_ends\nmust {must} call of Db::save"
+            )),
+            told([("never_ends", Open)])
+        );
+    }
+}
+
+#[test]
+fn a_constant_counts_by_its_value_too() {
+    assert_eq!(
+        says("find call of takes_as_many\nmust arg n from const MOST"),
+        told([
+            ("by_its_name", Holds),
+            ("by_its_value", Holds),
+            ("by_another_name", Holds),
+            ("by_another_value", Not),
+        ])
+    );
+}
+
+/// Each of them may have been asked for or not, which is more ways than anybody can count.
+#[test]
+fn many_answers_that_nobody_looks_at_end_soon() {
+    assert_eq!(
+        says(
+            "find call of Db::act\nwhere in many_unasked\nmust after call of Db::commit gave Ok"
+        ),
+        told([("many_unasked", Open)])
+    );
+}
+
+/// A field and a word in a macro's call are names in code that was not read.
+#[test]
+fn code_that_was_not_read_is_found_by_its_fields_and_macros() {
+    for check in [
+        "find read of Tip.log\nmust in F",
+        "find call of hidden_word\nmust in F",
+    ] {
+        let check = check.replace("in F", "in logged");
+        let answer = run(&check);
+        assert_eq!(answer.outcome(), Outcome::Open, "{answer}");
+    }
+}

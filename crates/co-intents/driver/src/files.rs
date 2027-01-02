@@ -1,6 +1,7 @@
 //! Which files the compiler read for a crate, and which lie around it.
 
 use std::{
+    collections::BTreeSet,
     env,
     fs,
     io,
@@ -10,6 +11,7 @@ use std::{
     },
 };
 
+use co_intents::facts::stands_apart;
 use rustc_span::{
     SourceFile,
     def_id::LOCAL_CRATE,
@@ -47,9 +49,16 @@ impl Reader<'_> {
         here.join(&package).code_below(&mut around)?;
         around.sort();
         for file in around {
-            let file = file.strip_prefix(&here).unwrap_or(&file);
-            let name = self.draft.name(file.display().to_string());
-            self.draft.around.push(name);
+            let named = file.strip_prefix(&here).unwrap_or(&file);
+            let name = self.draft.name(named.display().to_string());
+            let below = named.strip_prefix(&package).unwrap_or(named);
+            let words = match self.draft.files.contains(&name) || stands_apart(below) {
+                true => BTreeSet::new(),
+                false => self.words_of(&file),
+            };
+            let words = words.into_iter().map(|word| self.draft.name(word));
+            let words = words.collect();
+            self.draft.around.push((name, words));
         }
         self.draft.package = package.display().to_string();
         Ok(())

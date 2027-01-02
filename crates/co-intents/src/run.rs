@@ -407,7 +407,7 @@ impl<'p, 'f> Run<'p, 'f> {
     fn not_read(&self) -> NotRead {
         let mut kinds: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
         let mut named = Vec::new();
-        let mut shared = BTreeSet::new();
+        let mut shared: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for one in self.program.unread() {
             kinds.entry(one.why.clone()).or_default().insert(&one.file);
             if !one.serves() {
@@ -423,7 +423,8 @@ impl<'p, 'f> Run<'p, 'f> {
                     0 | 1 => named
                         .push(format!("`{word}` stands in {one}, which was not read")),
                     _ => {
-                        shared.insert(word.to_owned());
+                        let files = shared.entry(word.to_owned()).or_default();
+                        files.insert(one.file.clone());
                     }
                 }
             }
@@ -432,7 +433,7 @@ impl<'p, 'f> Run<'p, 'f> {
         NotRead {
             kinds: kinds.collect(),
             named,
-            shared: shared.into_iter().collect(),
+            shared,
             tests: self.program.tests(),
         }
     }
@@ -542,13 +543,7 @@ impl<'p, 'f> Run<'p, 'f> {
             places.entry(spot).or_insert(kind);
         };
         for path in &deed.of {
-            let of_path = match deed.does {
-                Does::Call => program.callers(path),
-                Does::Make => program.makers(path),
-                Does::Set => program.setters(path),
-                Does::Read => program.readers(path),
-            };
-            for spot in of_path {
+            for spot in deed.does.places(program, path) {
                 let kind = match deed.does {
                     Does::Call => Kind::Call(path),
                     Does::Make => Kind::Made(path),
@@ -1119,6 +1114,17 @@ impl<'f> Program<'f> {
                 continue;
             }
             let at = self.told(spot);
+            let given = match (self.write(spot), self.call(spot)) {
+                (Some(write), _) => write.to.local,
+                (None, Some(call)) => call.result.local,
+                (None, None) => continue,
+            };
+            if code.may_be_changed(given) {
+                all.add(Ways::open(move || {
+                    format!("it may be changed through a borrow behind {at}")
+                }));
+                continue;
+            }
             if let Some(call) = self.call(spot).filter(|_| self.write(spot).is_none()) {
                 if fits("FromResidual::from_residual", call.to) {
                     let why = move || format!("a `?` hands on a failure, {at}");

@@ -110,6 +110,34 @@ impl MayHold for ty::Ty<'_> {
     }
 }
 
+trait BoundsOf<'tcx> {
+    /// The traits that a type has of which the code knows no more than that; none of any other type.
+    fn bounds_of(
+        self,
+        tcx: TyCtxt<'tcx>,
+    ) -> impl Iterator<Item = ty::PolyTraitClause<'tcx>>;
+}
+
+impl<'tcx> BoundsOf<'tcx> for ty::Ty<'tcx> {
+    fn bounds_of(
+        self,
+        tcx: TyCtxt<'tcx>,
+    ) -> impl Iterator<Item = ty::PolyTraitClause<'tcx>> {
+        let id: Option<DefId> = match self.kind() {
+            ty::Alias(_, of) => Some(match of.kind {
+                ty::AliasTyKind::Projection { def_id } => def_id.into(),
+                ty::AliasTyKind::Inherent { def_id } => def_id.into(),
+                ty::AliasTyKind::Opaque { def_id } => def_id.into(),
+                ty::AliasTyKind::Free { def_id } => def_id.into(),
+            }),
+            _ => None,
+        };
+        let bounds = id.map(|id| tcx.item_self_bounds(id).skip_binder());
+        let bounds = bounds.into_iter().flat_map(|bounds| bounds.iter());
+        bounds.filter_map(|one| one.as_trait_clause())
+    }
+}
+
 trait CanRun<'tcx> {
     /// Whether whoever has a value of this type can run it, in the code of `within`.
     fn can_run(self, tcx: TyCtxt<'tcx>, within: LocalDefId) -> bool;
@@ -136,15 +164,8 @@ impl<'tcx> CanRun<'tcx> for ty::Ty<'tcx> {
                 .principal_def_id()
                 .is_some_and(|of| tcx.is_callable_trait(of)),
             ty::Param(_) => is_bound(),
-            ty::Alias(_, of) => {
-                let id: DefId = match of.kind {
-                    ty::AliasTyKind::Projection { def_id } => def_id.into(),
-                    ty::AliasTyKind::Inherent { def_id } => def_id.into(),
-                    ty::AliasTyKind::Opaque { def_id } => def_id.into(),
-                    ty::AliasTyKind::Free { def_id } => def_id.into(),
-                };
-                let bounds = tcx.item_self_bounds(id).skip_binder();
-                let mut bounds = bounds.iter().filter_map(|one| one.as_trait_clause());
+            ty::Alias(..) => {
+                let mut bounds = self.bounds_of(tcx);
                 is_bound() || bounds.any(|of| tcx.is_callable_trait(of.def_id()))
             }
             ty::Ref(_, of, _) => of.can_run(tcx, within),
@@ -162,8 +183,10 @@ impl<'tcx> CanRun<'tcx> for ty::Ty<'tcx> {
 }
 
 trait Tells<'tcx> {
-    /// Whether a value of this type tells how something ended.
+    /// Whether a value of this type tells how something ended, or is a future, which may.
     fn tells(self, of: ty::Ty<'tcx>) -> bool;
+    /// Whether it is a future, also behind a borrow, a box or a pin.
+    fn is_future(self, of: ty::Ty<'tcx>) -> bool;
     /// Whether it is a constant or a static with a name.
     fn is_constant(self, id: LocalDefId) -> bool;
 }
@@ -172,9 +195,31 @@ impl<'tcx> Tells<'tcx> for TyCtxt<'tcx> {
     fn tells(self, of: ty::Ty<'tcx>) -> bool {
         match of.kind() {
             ty::Bool => true,
-            ty::Adt(adt, _) => [sym::Result, sym::Option]
-                .iter()
-                .any(|name| self.is_diagnostic_item(*name, adt.did())),
+            ty::Adt(adt, _) => {
+                [sym::Result, sym::Option]
+                    .iter()
+                    .any(|name| self.is_diagnostic_item(*name, adt.did()))
+                    || self.is_future(of)
+            }
+            _ => self.is_future(of),
+        }
+    }
+
+    fn is_future(self, of: ty::Ty<'tcx>) -> bool {
+        let Some(future) = self.lang_items().future_trait() else {
+            return false;
+        };
+        match of.kind() {
+            ty::Coroutine(..) => true,
+            ty::Dynamic(of, ..) => of.principal_def_id() == Some(future),
+            ty::Alias(..) => of.bounds_of(self).any(|of| of.def_id() == future),
+            ty::Adt(adt, inside)
+                if adt.is_box() || self.lang_items().pin_type() == Some(adt.did()) =>
+            {
+                self.is_future(inside.type_at(0))
+            }
+            ty::Ref(_, of, _) => self.is_future(*of),
+            ty::Adt(..) => self.non_blanket_impls_for_ty(future, of).next().is_some(),
             _ => false,
         }
     }

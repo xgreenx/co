@@ -16,6 +16,7 @@ use co_intents::{
     Bound,
     Check,
     CrateFacts,
+    Outcome,
     Program,
     Truth,
     facts::{
@@ -544,4 +545,24 @@ fn a_long_way_through_functions_is_followed() {
     }
     let check = "check it\nfind call of act\nmust after call of checked";
     assert_eq!(says(vec![draft], check).0, told([("behind", Holds)]));
+}
+
+/// A word that stands in a file which no crate read leaves the check open, as one in a function that was left out does.
+#[test]
+fn a_file_that_no_crate_read_is_found_by_its_words() {
+    let mut draft = draft(false);
+    let result = draft.place(0, false);
+    draft.function("calls", Vec::new(), ("act", None, result), Vec::new());
+    let read = draft.name("src/lib.rs".to_owned());
+    let unread = draft.name("src/windows.rs".to_owned());
+    let word = draft.name("act".to_owned());
+    draft.files = vec![read];
+    draft.around = vec![(read, Vec::new()), (unread, vec![word])];
+    let check = "check it\nfind call of act\nmust in calls";
+    let answer = answer(vec![draft], check, Bound::default());
+    assert_eq!(
+        answer.not_read.named,
+        ["`act` stands in src/windows.rs, which was not read"]
+    );
+    assert_eq!(answer.outcome(), Outcome::Open);
 }

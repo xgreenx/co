@@ -30,7 +30,8 @@ Prints for each check the places that it is about and where it does not hold, or
   --not-read  behind the answers all code that the facts do not tell of
 It ends with 0 where all hold; with 1 where one does not hold; with 2 where the facts or the checks cannot be read, there
 is no check, one names something that the code has not, or the time was over before one was finished; and with 3 where
-none fails and something is not known, a check has no place, or code that serves and holds a name of it was not read.
+none fails and something is not known, a check has no place, or code that serves and holds a name of it was not read. A
+word that several functions are called is only told there: it changes no end.
 ";
 
 /// What is asked for beside the folder and the file.

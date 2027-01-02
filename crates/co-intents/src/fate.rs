@@ -47,14 +47,10 @@ impl<'f> Program<'f> {
         let Some(call) = self.call(spot) else {
             return Ways::open(|| "its answer is not told".to_owned());
         };
-        let later = || {
-            let bodies = self.bodies_of(call.real);
-            bodies.iter().any(|body| self.is_async(*body))
-        };
         if !call.result.steps.is_empty() {
             return self.ended(Ends::Used(format!("kept at {}", self.told(spot))), asked);
         }
-        if !self.bodies[spot.body].locals()[call.result.local].tells && !later() {
+        if !self.bodies[spot.body].locals()[call.result.local].tells {
             return Ways::no(|| "its answer tells of no failure".to_owned());
         }
         let mut all = Ways::default();
@@ -131,6 +127,10 @@ impl<'f> Program<'f> {
                         Ends::On(spot.body, write.to.local)
                     }
                     Makes::VariantOf(of) if fits("Poll", of) => Ends::Passed,
+                    // What is needed behind an `.await` lies in the future itself.
+                    _ if code.facts.kind == Kind::Async => {
+                        Ends::Open(format!("an async function keeps it, {at}"))
+                    }
                     _ => Ends::Used(format!("looked at, {at}")),
                 }
             }
@@ -142,8 +142,28 @@ impl<'f> Program<'f> {
                         format!("{name} drops its failure, {at}"),
                     );
                 }
+                if let Keeps::Said = Keeps::of(call.to) {
+                    let result = &call.result;
+                    let looks = result.local == 0
+                        || !result.steps.is_empty()
+                        || !code.uses(result.local).is_empty();
+                    return match looks {
+                        true => Ends::Used(format!("{name} is asked of it, {at}")),
+                        false => Ends::Is(
+                            Fate::Lost,
+                            format!("nothing looks at what {name} says, {at}"),
+                        ),
+                    };
+                }
                 if let Keeps::Handed = Keeps::of(call.to) {
-                    return Ends::Is(Fate::HandedOn, format!("a `?` hands it on, {at}"));
+                    return match code.is_closure() {
+                        true => Ends::Open(format!(
+                            "a `?` hands it to whoever runs the closure, {at}"
+                        )),
+                        false => {
+                            Ends::Is(Fate::HandedOn, format!("a `?` hands it on, {at}"))
+                        }
+                    };
                 }
                 if let Keeps::All = Keeps::of(call.to)
                     && arg == 0

@@ -19,6 +19,7 @@ pub use stored::{
 pub use unseen::{
     Unseen,
     Why,
+    stands_apart,
 };
 
 use serde::{

@@ -2,6 +2,7 @@
 
 use std::{
     collections::BTreeSet,
+    fs,
     mem,
     path::{
         Path,
@@ -58,6 +59,7 @@ use rustc_attr_parsing::{
 use rustc_parse::lexer::StripTokens;
 use rustc_session::Session;
 use rustc_span::{
+    FileName,
     SourceFile,
     Span,
     sym,
@@ -66,6 +68,32 @@ use rustc_span::{
 use crate::bodies::Reader;
 
 impl Reader<'_> {
+    /// The names in a file that the compiler did not read for the crate; none where it is no whole file of Rust.
+    pub(crate) fn words_of(&self, file: &Path) -> BTreeSet<String> {
+        let mut words = Words::default();
+        let Ok(text) = fs::read_to_string(file) else {
+            return words.0;
+        };
+        let parser = rustc_parse::new_parser_from_source_str(
+            &self.tcx.sess.psess,
+            FileName::Custom(file.display().to_string()),
+            text,
+            StripTokens::ShebangAndFrontmatter,
+        );
+        match parser {
+            Ok(mut parser) => match parser.parse_crate_mod() {
+                Ok(code) => visit::walk_crate(&mut words, &code),
+                Err(error) => {
+                    error.cancel();
+                }
+            },
+            Err(errors) => errors.into_iter().for_each(|error| {
+                error.cancel();
+            }),
+        }
+        words.0
+    }
+
     /// Takes in what `file` holds and the crate has not.
     pub(crate) fn leave_out(&mut self, file: &SourceFile) {
         let sess = self.tcx.sess;
@@ -293,7 +321,7 @@ impl<'ast> Visitor<'ast> for Left<'_> {
     }
 }
 
-/// The last words of the paths and the method calls in some code.
+/// The names in some code: the last words of its paths, its fields, its method calls and the words of its macros' calls.
 #[derive(Default)]
 struct Words(BTreeSet<String>);
 
@@ -305,10 +333,31 @@ impl<'ast> Visitor<'ast> for Words {
     }
 
     fn visit_expr(&mut self, expression: &'ast Expr) {
-        if let ExprKind::MethodCall(call) = &expression.kind {
-            self.0.insert(call.seg.ident.to_string());
+        match &expression.kind {
+            ExprKind::MethodCall(call) => {
+                self.0.insert(call.seg.ident.to_string());
+            }
+            ExprKind::Field(_, field) => {
+                self.0.insert(field.to_string());
+            }
+            _ => {}
         }
         visit::walk_expr(self, expression);
+    }
+
+    fn visit_expr_field(&mut self, field: &'ast ExprField) {
+        self.0.insert(field.ident.to_string());
+        visit::walk_expr_field(self, field);
+    }
+
+    fn visit_pat_field(&mut self, field: &'ast PatField) {
+        self.0.insert(field.ident.to_string());
+        visit::walk_pat_field(self, field);
+    }
+
+    fn visit_mac_call(&mut self, call: &'ast MacCall) {
+        self.0.extend(call.args.tokens.words());
+        visit::walk_mac(self, call);
     }
 }
 

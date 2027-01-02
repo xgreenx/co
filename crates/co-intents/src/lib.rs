@@ -27,7 +27,7 @@
 //! | `then <step>` | … from the place onwards does it; one that fails early counts too |
 //! | `in F`, `in crates/x/` | … comes through the function; the place lies in that folder |
 //! | `in a loop` | … runs in a loop; of a way out: it leaves one |
-//! | `arg A from <source>` | … makes the argument or the field `A`, by its name or its number from 1, of that in all its parts: a step, `const C` or `a fixed value`. A named constant counts by its name and by its value |
+//! | `arg A from <source>` | … makes the argument or the field `A`, by its name or its number from 1, of that in all its parts: a step, `const C` or `a fixed value`. A named constant counts by its name and by its value, and so does the same value written out, where the constant is of ours and one number or text |
 //! | `an error` | the way out is a failure |
 //! | `result lost`, `result handed on` | the failure in the call's answer is dropped or replaced; it goes to the caller |
 //! | `names every case`, `names every case of E` | the branch leaves none to the rest; the function names each |

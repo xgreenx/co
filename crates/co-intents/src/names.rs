@@ -117,8 +117,9 @@ pub(crate) fn short(path: &str) -> String {
     names[names.len().saturating_sub(2)..].join("::")
 }
 
-/// A function by the type or the trait that has it, or by its module, and its name. Each that stands in a list below has a
-/// case of its own in `tests/intents/library.rs`; what any other one does is not told.
+/// A function by the type or the trait that has it, or by its module, and its name. What one does that stands in no list is
+/// not told. Each in the lists before `RUNNING`, which say what lies in a value, has a case of its own in
+/// `tests/intents/library.rs`.
 type Named = (&'static str, &'static str);
 
 /// The functions that leave in what is lent to them all that it holds.
@@ -353,7 +354,7 @@ impl Leaves {
 }
 
 /// Those that run a closure which they are handed before they answer, once or not at all.
-const RUNNING: [Named; 39] = [
+const RUNNING: [Named; 38] = [
     ("Entry", "or_insert_with"),
     ("Fn", "call"),
     ("FnMut", "call_mut"),
@@ -387,7 +388,6 @@ const RUNNING: [Named; 39] = [
     ("Result", "map_or_else"),
     ("Result", "or_else"),
     ("Result", "unwrap_or_else"),
-    ("Scope", "spawn"),
     ("bool", "then"),
     ("DoubleEndedIterator", "next_back"),
     ("Iterator", "next"),
@@ -594,17 +594,20 @@ impl Passes {
     }
 }
 
+/// Those that say of a failure only whether it is one: it is gone where nobody looks at that.
+const SAYING: [Named; 4] = [
+    ("Result", "is_err"),
+    ("Result", "is_err_and"),
+    ("Result", "is_ok"),
+    ("Result", "is_ok_and"),
+];
 /// Those that drop a failure or put something else in its place.
-const LOSING: [Named; 18] = [
+const LOSING: [Named; 14] = [
     ("Option", "map_or"),
     ("Option", "map_or_else"),
     ("Option", "unwrap_or"),
     ("Option", "unwrap_or_default"),
     ("Option", "unwrap_or_else"),
-    ("Result", "is_err"),
-    ("Result", "is_err_and"),
-    ("Result", "is_ok"),
-    ("Result", "is_ok_and"),
     ("Result", "iter"),
     ("Result", "map_or"),
     ("Result", "map_or_else"),
@@ -633,6 +636,8 @@ pub(crate) enum Keeps {
     Handed,
     /// It is gone.
     Lost,
+    /// Its answer says whether it was one.
+    Said,
     Untold,
 }
 
@@ -642,6 +647,7 @@ impl Keeps {
             () if !is_language(path) => Self::Untold,
             () if among(path, &[("Try", "branch")]) => Self::Handed,
             () if among(path, &LOSING) => Self::Lost,
+            () if among(path, &SAYING) => Self::Said,
             () if among(path, &KEEPING_FAILURE) => Self::All,
             () if Passes::of(path) != Passes::Not => Self::All,
             () => Self::Untold,

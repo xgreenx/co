@@ -4,6 +4,7 @@ use super::{
     Behind,
     Came,
     INSIDE,
+    MOST,
     Turn,
 };
 use crate::{
@@ -35,7 +36,6 @@ use std::{
     collections::{
         BTreeMap,
         BTreeSet,
-        HashMap,
     },
     rc::Rc,
 };
@@ -101,7 +101,10 @@ pub(crate) struct Site {
 
 impl<'f> Behind<'_, 'f> {
     /// The calls of a body whose answer's case counts. Each has a bit of its own by its place.
-    pub(crate) fn sites(&self, body: usize) -> Vec<Site> {
+    pub(crate) fn sites(&self, body: usize) -> Rc<[Site]> {
+        if let Some(sites) = self.sites.borrow().get(&body) {
+            return Rc::clone(sites);
+        }
         let mut sites = BTreeSet::new();
         for (number, one) in self.steps.iter().enumerate() {
             if one.gave.is_none() {
@@ -117,7 +120,9 @@ impl<'f> Behind<'_, 'f> {
                 }
             }
         }
-        sites.into_iter().collect()
+        let sites: Rc<[Site]> = sites.into_iter().collect();
+        self.sites.borrow_mut().insert(body, Rc::clone(&sites));
+        sites
     }
 
     /// The function of ours that the call at the end of a block runs, where that one does a step whose case is asked for.
@@ -143,14 +148,13 @@ impl<'f> Behind<'_, 'f> {
             // One that runs itself is not followed again.
             return known.clone().unwrap_or_else(|| Rc::new(Helped::open()));
         }
-        let begun = |helps: &HashMap<_, Option<_>>| {
-            helps.values().filter(|one| one.is_none()).count()
-        };
-        if begun(&self.helps.borrow()) >= INSIDE {
+        if self.begun.get() >= INSIDE {
             return Rc::new(Helped::open());
         }
         self.helps.borrow_mut().insert(body, None);
+        self.begun.set(self.begun.get() + 1);
         let helped = Rc::new(self.work_out(body));
+        self.begun.set(self.begun.get() - 1);
         self.helps
             .borrow_mut()
             .insert(body, Some(Rc::clone(&helped)));
@@ -171,10 +175,15 @@ impl<'f> Behind<'_, 'f> {
         let sites = self.sites(body);
         let turns = self.turns(body, &sites);
         let mut exits = BTreeSet::new();
+        let mut differ = vec![0; code.blocks().len()];
         let first = (0, Came::Free(0), Said::Untold);
         let mut seen = BTreeSet::from([first.clone()]);
         let mut todo = vec![first];
         while let Some((block, came, said)) = todo.pop() {
+            differ[block] += 1;
+            if differ[block] > MOST {
+                return Helped::open();
+            }
             let said = code.said(Some((self.program, body)), block).unwrap_or(said);
             let end = Spot {
                 body,

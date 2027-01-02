@@ -14,6 +14,18 @@ use std::collections::{
     BTreeSet,
 };
 
+impl Does {
+    /// The places that do this to what has the path.
+    pub(crate) fn places(self, program: &Program<'_>, path: &str) -> Vec<Spot> {
+        match self {
+            Self::Call => program.callers(path),
+            Self::Make => program.makers(path),
+            Self::Set => program.setters(path),
+            Self::Read => program.readers(path),
+        }
+    }
+}
+
 /// A step with all places of the code that do it.
 pub(crate) struct Deed<'f> {
     pub(crate) does: Does,
@@ -34,12 +46,7 @@ impl<'f> Deed<'f> {
             }
             all
         };
-        let at = by_body(&|path| match does {
-            Does::Call => program.callers(path),
-            Does::Make => program.makers(path),
-            Does::Set => program.setters(path),
-            Does::Read => program.readers(path),
-        });
+        let at = by_body(&|path| does.places(program, path));
         let perhaps = match does {
             Does::Set => by_body(&|path| program.lenders(path)),
             Does::Call | Does::Make | Does::Read => BTreeMap::new(),

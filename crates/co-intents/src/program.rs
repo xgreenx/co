@@ -993,6 +993,24 @@ impl<'f> Program<'f> {
         }
     }
 
+    /// What a constant of ours is worth, where it is one fixed value.
+    pub(crate) fn worth(&self, path: &str) -> Option<&'f str> {
+        let [body] = self.bodies_of(path) else {
+            return None;
+        };
+        let code = &self.bodies[*body];
+        let [(block, at)] = code.given_at(0) else {
+            return None;
+        };
+        let write = code.blocks()[*block].writes.get(*at)?;
+        match (&write.makes, write.of.as_slice()) {
+            (Makes::Same, [Value::Fixed(text)]) if write.to.steps.is_empty() => {
+                Some(text)
+            }
+            _ => None,
+        }
+    }
+
     /// What the rules of the language say of a function.
     pub(crate) fn rules(&self, path: &'f str) -> Rules {
         let mut all = self.rules.borrow_mut();
