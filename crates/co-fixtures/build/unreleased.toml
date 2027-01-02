@@ -288,7 +288,7 @@ switch = { file = "memory.toml", key = "looks.sentences" }
 
 [[feature]]
 name = "memories found by reading all"
-does = "small models read the short form of every text of the memory, and what they name comes to a stronger one, which keeps what bears on the step"
+does = "small models read the short form of every decision and note, and what they name comes to a stronger one, which keeps what bears on the step"
 why = "it costs money at each step of a member for whom the looks are on"
 needs = "a trial that shows that the work gets better by it"
 by = "manager"

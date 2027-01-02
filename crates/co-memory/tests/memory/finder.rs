@@ -777,6 +777,33 @@ fn what_nobody_reads_goes() -> Outcomes {
     Ok(())
 }
 
+/// What an older version found in the company's own texts reaches nobody, and its file goes. Breaks: hand it over once more.
+#[test]
+fn a_stored_rule_reaches_nobody() -> Outcomes {
+    let desk = Desk::open()?;
+    desk.keep(&step(1, "toolu_1"), &["guide.md:3"])?;
+    let folder = desk
+        .home()
+        .cache("co/found")
+        .join(conversation(1).to_string());
+    let files = || -> Outcomes<Vec<PathBuf>> {
+        let files = fs::read_dir(&folder)?.map(|one| one.map(|one| one.path()));
+        Ok(files.collect::<Result<_, _>>()?)
+    };
+    let file = files()?.pop().ok_or("nothing waits")?;
+    let (note, rule) = (r#""kind":"note""#, r#""kind":"rule""#);
+    let text = fs::read_to_string(&file)?;
+    assert!(text.contains(note), "{text}");
+    fs::write(&file, text.replace(note, rule))?;
+
+    let mut reader = Reader::new();
+    desk.waiting(1)
+        .hand(&Thread::Main, Timestamp::now(), &mut reader)?;
+    assert!(reader.got.is_empty(), "{:?}", reader.got);
+    assert!(files()?.is_empty());
+    Ok(())
+}
+
 /// Breaks: read the words of a step from an input that was cut, which is no document any more.
 #[test]
 fn a_long_step_keeps_its_name() {

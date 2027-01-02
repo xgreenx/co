@@ -10,6 +10,7 @@ use super::{
 use co_intents::CrateFacts;
 use std::{
     fs,
+    os::unix::fs::symlink,
     path::Path,
     process::Command,
 };
@@ -174,6 +175,50 @@ fn facts_of_another_form_are_refused() {
 /// A file that is no Rust breaks no build, and its words count as names that were not read. They are kept once for a package.
 #[test]
 fn a_broken_file_beside_a_crate_is_read_by_its_words() {
+    let package = shop();
+    the_library_alone_keeps_words(package.path(), package.path(), "");
+}
+
+/// The system names the folder that the compiler runs in without links, and cargo may name the package with them.
+#[test]
+fn a_package_behind_a_link_is_read_by_its_words() {
+    let package = shop();
+    let links = TempDir::new().expect("a folder");
+    let link = links.path().join("link");
+    symlink(package.path(), &link).expect("a link");
+    the_library_alone_keeps_words(package.path(), &link, "");
+}
+
+/// Cargo names the files of such a member by the link.
+#[test]
+fn a_member_that_is_a_link_is_read_by_its_words() {
+    let package = shop();
+    let workspace = TempDir::new().expect("a folder");
+    symlink(package.path(), workspace.path().join("member")).expect("a link");
+    let links = TempDir::new().expect("a folder");
+    let link = links.path().join("link");
+    symlink(workspace.path(), &link).expect("a link");
+    for named in [workspace.path(), &link] {
+        let member = named.join("member");
+        the_library_alone_keeps_words(workspace.path(), &member, "member/");
+    }
+}
+
+/// Of a member outside the workspace's folder cargo starts the compiler in the member's own, and names its files whole.
+#[test]
+fn a_member_outside_its_workspace_is_read_by_its_words() {
+    let package = shop();
+    let links = TempDir::new().expect("a folder");
+    let link = links.path().join("link");
+    symlink(package.path(), &link).expect("a link");
+    for named in [package.path(), &link] {
+        let before = format!("{}/", named.display());
+        the_library_alone_keeps_words(package.path(), named, &before);
+    }
+}
+
+/// A package with a library, a program and a file that is no Rust.
+fn shop() -> TempDir {
     let package = TempDir::new().expect("a folder");
     let source = package.path().join("src");
     fs::create_dir(&source).expect("a folder");
@@ -185,17 +230,24 @@ fn a_broken_file_beside_a_crate_is_read_by_its_words() {
     ] {
         fs::write(source.join(file), text).expect("a file");
     }
+    package
+}
+
+/// Compiles the shop in the folder `from`, as cargo does for a package that it calls `package` and whose files it names
+/// with `before`, and looks for the words of the file that was not read.
+fn the_library_alone_keeps_words(from: &Path, package: &Path, before: &str) {
     let facts = TempDir::new().expect("a folder");
     for (file, name, crate_type) in [
         ("src/lib.rs", "shop", "lib"),
         ("src/main.rs", "sells", "bin"),
     ] {
         let done = clippy()
-            .args([file, "--crate-name", name, "--crate-type", crate_type])
+            .arg(format!("{before}{file}"))
+            .args(["--crate-name", name, "--crate-type", crate_type])
             .arg("--out-dir")
             .arg(facts.path())
-            .current_dir(package.path())
-            .env("CARGO_MANIFEST_DIR", package.path())
+            .current_dir(from)
+            .env("CARGO_MANIFEST_DIR", package)
             .output()
             .expect("our clippy");
         let said = String::from_utf8_lossy(&done.stderr).into_owned();
@@ -211,8 +263,8 @@ fn a_broken_file_beside_a_crate_is_read_by_its_words() {
     assert_eq!(kept, [("sells", false), ("shop", true)]);
     let check = "check it\nfind call of act\nmust in calls";
     let (code, out, _) = called(facts.path(), check);
-    let unread = "`act` stands in src/broken.rs, which was not read";
-    assert_eq!((code, out.contains(unread)), (Some(3), true), "{out}");
+    let unread = format!("`act` stands in {before}src/broken.rs, which was not read");
+    assert_eq!((code, out.contains(&unread)), (Some(3), true), "{out}");
 }
 
 #[test]

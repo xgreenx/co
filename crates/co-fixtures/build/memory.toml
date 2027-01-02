@@ -18,11 +18,11 @@ pooling = "first"
 # each is off without its line; what turns on here holds at the next step. `situations` holds the words of the step against the
 # situations of each text, and a small model sifts the nearest twenty, so it needs `describes`. So does `sentences`: a small model
 # says in sentences what the member does and comes to next, and three more questions weigh the texts whose situations are nearest to
-# these. `reader` has small models read the short form of every text. The model that `writer` names reads what they find whole and
-# keeps what bears on the work; without that line nobody judges, and the best three are handed over. No look begins once those of the
-# UTC day cost `dollars_a_day`. They search the decisions and the members' notes, and no text of the company or skill. With `clean`
-# they search the notes alone; a note whose source is a decision falls out once that is replaced, ended by hand or past its last day,
-# and one by the judge of finished decisions only once it is replaced.
+# these. `reader` has small models read the short form of every decision and note. The model that `writer` names reads what they
+# find whole and keeps what bears on the work; without that line nobody judges, and the best three are handed over. No look begins
+# once those of the UTC day cost `dollars_a_day`. They search the decisions and the members' notes, and no text of the company or
+# skill. With `clean` they search the notes alone; a note whose source is a decision falls out once that is replaced, ended by
+# hand or past its last day, and one by the judge of finished decisions only once it is replaced.
 [looks]
 clean = false
 situations = false
