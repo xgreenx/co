@@ -2274,6 +2274,196 @@ pub mod untold {
     }
 }
 
+/// Functions that only call each other, and what runs at the first use of a static.
+pub mod unseen {
+    use super::*;
+    use std::{
+        cell::LazyCell,
+        ops::Deref,
+        sync::LazyLock,
+    };
+
+    pub fn later() {}
+
+    pub fn take(_: &str) {}
+
+    pub fn only_by_itself(left: u8) {
+        later();
+        checked("row").ok();
+        if left > 0 {
+            only_by_itself(left - 1);
+        }
+    }
+
+    pub fn one_of_two(left: u8) {
+        later();
+        checked("row").ok();
+        other_of_two(left);
+    }
+
+    fn other_of_two(left: u8) {
+        if left > 0 {
+            one_of_two(left - 1);
+        }
+    }
+
+    pub fn below_a_round(left: u8) {
+        checked("row").ok();
+        in_a_round();
+        if left > 0 {
+            below_a_round(left - 1);
+        }
+    }
+
+    fn in_a_round() {
+        later();
+    }
+
+    pub fn starts_behind() {
+        checked("row").ok();
+        again_behind(1);
+    }
+
+    fn again_behind(left: u8) {
+        later();
+        if left > 0 {
+            again_behind(left - 1);
+        }
+    }
+
+    pub fn starts_before() {
+        again_before(1);
+    }
+
+    fn again_before(left: u8) {
+        later();
+        checked("row").ok();
+        if left > 0 {
+            again_before(left - 1);
+        }
+    }
+
+    pub fn value_by_itself(home: &Home, path: &str, left: u8) {
+        take(path);
+        if left > 0 {
+            value_by_itself(home, &home.path(), left - 1);
+        }
+    }
+
+    pub fn starts_with_path(home: &Home) {
+        value_again(home, &home.path(), 1);
+    }
+
+    fn value_again(home: &Home, path: &str, left: u8) {
+        take(path);
+        if left > 0 {
+            value_again(home, &home.path(), left - 1);
+        }
+    }
+
+    pub fn starts_with_fixed(home: &Home) {
+        value_then(home, "/tmp", 1);
+    }
+
+    fn value_then(home: &Home, path: &str, left: u8) {
+        take(path);
+        if left > 0 {
+            value_then(home, &home.path(), left - 1);
+        }
+    }
+
+    fn first_use() -> u8 {
+        0
+    }
+
+    fn in_a_table() {}
+
+    const TABLE: [fn(); 1] = [in_a_table];
+
+    pub fn run_the_table() {
+        TABLE[0]();
+    }
+
+    fn make() -> u8 {
+        first_use()
+    }
+
+    static BY_CLOSURE: LazyLock<u8> = LazyLock::new(|| first_use());
+    static BY_NAME: LazyLock<u8> = LazyLock::new(make);
+
+    thread_local! {
+        static LOCAL: u8 = first_use();
+        static LAZY_LOCAL: LazyCell<u8> = const { LazyCell::new(make) };
+    }
+
+    pub fn first_by_closure() -> u8 {
+        let n = *BY_CLOSURE;
+        later();
+        n
+    }
+
+    pub fn first_by_name() -> u8 {
+        let n = *BY_NAME;
+        later();
+        n
+    }
+
+    pub fn first_forced() -> u8 {
+        let n = *LazyLock::force(&BY_NAME);
+        later();
+        n
+    }
+
+    pub fn first_local() -> u8 {
+        let n = LOCAL.with(|n| *n);
+        later();
+        n
+    }
+
+    pub fn first_local_cell() -> u8 {
+        let n = LAZY_LOCAL.with(|n| **n);
+        later();
+        n
+    }
+
+    fn read(of: &LazyLock<u8>) -> u8 {
+        **of
+    }
+
+    pub fn first_in_another() -> u8 {
+        let n = read(&BY_NAME);
+        later();
+        n
+    }
+
+    fn read_any<T: Deref<Target = u8>>(of: T) -> u8 {
+        *of
+    }
+
+    pub fn first_by_any() -> u8 {
+        let n = read_any(&*BY_NAME);
+        later();
+        n
+    }
+
+    pub fn first_by_any_lazy() -> u8 {
+        let n = read_any(LazyCell::<u8>::new(|| 1));
+        later();
+        n
+    }
+
+    pub fn first_after() -> u8 {
+        later();
+        *BY_NAME
+    }
+
+    pub fn first_behind_itself() -> u8 {
+        let n = first_use();
+        later();
+        n + *BY_NAME
+    }
+}
+
 /// Where the same code is a program.
 pub fn main() {}
 

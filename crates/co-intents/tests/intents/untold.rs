@@ -96,3 +96,67 @@ fn a_question_mark_behind_one_of_two_ways_is_not_after_the_step() {
         "find way out of one_of_two_fails\nwhere by ?\nmust after call of checked";
     assert_eq!(says(check), told([("one_of_two_fails", Not)]));
 }
+
+/// Of functions that only call each other nothing tells who runs the first one.
+#[test]
+fn what_leads_to_a_round_is_not_known() {
+    let ways = |function: &str| {
+        says(&format!(
+            "find call of later\nwhere in {function}\nmust after call of checked"
+        ))
+    };
+    for (function, is) in [
+        ("only_by_itself", Open),
+        ("one_of_two", Open),
+        ("in_a_round", Holds),
+        ("again_behind", Holds),
+        ("again_before", Not),
+    ] {
+        assert_eq!(ways(function), told([(function, is)]));
+    }
+}
+
+#[test]
+fn what_a_round_is_given_is_not_known() {
+    for (function, is) in [
+        ("value_by_itself", Open),
+        ("value_again", Holds),
+        ("value_then", Not),
+    ] {
+        let check = format!(
+            "find call of take\nwhere in {function}\nmust arg 1 from call of Home::path"
+        );
+        assert_eq!(says(&check), told([(function, is)]));
+    }
+}
+
+/// Whoever uses a static first runs what makes its value.
+#[test]
+fn what_a_static_runs_at_its_first_use_is_not_known() {
+    for (function, every, never) in [
+        ("first_by_closure", Open, Open),
+        ("first_by_name", Open, Open),
+        ("first_forced", Open, Open),
+        ("first_local", Open, Open),
+        ("first_local_cell", Open, Open),
+        ("first_in_another", Open, Open),
+        ("first_by_any", Open, Open),
+        ("first_by_any_lazy", Open, Open),
+        ("first_after", Not, Holds),
+        ("first_behind_itself", Holds, Not),
+    ] {
+        for (must, is) in [("must", every), ("must not", never)] {
+            let check = format!(
+                "find call of later\nwhere in {function}\n{must} after call of first_use"
+            );
+            assert_eq!(says(&check), told([(function, is)]), "{must}");
+        }
+    }
+    // No lazy static runs these: one is called elsewhere, the other lies in a table.
+    for step in ["checked", "in_a_table"] {
+        let check = format!(
+            "find call of later\nwhere in first_by_name\nmust not after call of {step}"
+        );
+        assert_eq!(says(&check), told([("first_by_name", Holds)]), "{step}");
+    }
+}

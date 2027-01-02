@@ -311,6 +311,17 @@ pub(crate) fn looks_in(path: &str) -> Option<Inside> {
     })
 }
 
+/// The types, of whatever crate, whose value is made at its first use by a function that lies in it.
+const MADE_LATE: [&str; 4] = ["Lazy", "LazyCell", "LazyLock", "LocalKey"];
+
+/// Whether a function is of such a type.
+pub(crate) fn is_of_made_late(path: &str) -> bool {
+    called(path).iter().any(|names| match names.as_slice() {
+        [.., of, _] => MADE_LATE.contains(of),
+        _ => false,
+    })
+}
+
 /// Whether what this function of the language answers may hold something else where it fails.
 pub(crate) fn may_fail(path: &str) -> bool {
     among(path, &FAILING)

@@ -63,6 +63,8 @@ pub(crate) struct Code<'f> {
     put: OnceCell<HashMap<usize, BTreeSet<usize>>>,
     perhaps: OnceCell<Vec<(Spot, Place<&'f str>)>>,
     runs: OnceCell<(BTreeSet<Spot>, Option<String>)>,
+    /// Why more may run it than is seen, where only functions that it leads to do.
+    round: OnceCell<Option<String>>,
 }
 
 /// What may lie in a local.
@@ -590,6 +592,7 @@ impl<'f> Program<'f> {
                 perhaps: OnceCell::new(),
                 once: OnceCell::new(),
                 runs: OnceCell::new(),
+                round: OnceCell::new(),
             });
             program.bodies.extend(codes);
             let types = of.types().map(|one| (one.path, one));
@@ -756,9 +759,48 @@ impl<'f> Program<'f> {
     }
 
     /// Where a body is run: its calls, also those by its trait, or where its closure is made; and why there may be more.
-    pub(crate) fn runs_of(&self, body: usize) -> &(BTreeSet<Spot>, Option<String>) {
+    pub(crate) fn runs_of(&self, body: usize) -> (&BTreeSet<Spot>, Option<&String>) {
+        let (runs, unseen) = self.seen_runs_of(body);
+        let round = || {
+            let round = self.bodies[body].round.get_or_init(|| {
+                let name = names::short(self.bodies[body].facts.path);
+                let why = || format!("only what {name} itself leads to runs it");
+                self.is_in_a_round(body).then(why)
+            });
+            round.as_ref()
+        };
+        (runs, unseen.as_ref().or_else(round))
+    }
+
+    fn seen_runs_of(&self, body: usize) -> &(BTreeSet<Spot>, Option<String>) {
         let runs = &self.bodies[body].runs;
         runs.get_or_init(|| self.all_runs_of(body))
+    }
+
+    /// Whether all that leads to a body comes back to it, so that nothing tells who runs the first of them.
+    fn is_in_a_round(&self, body: usize) -> bool {
+        // For each body above it those that it runs on the way.
+        let mut below: HashMap<usize, Vec<usize>> = HashMap::from([(body, Vec::new())]);
+        let mut todo = vec![body];
+        while let Some(one) = todo.pop() {
+            let (runs, unseen) = self.seen_runs_of(one);
+            if runs.is_empty() || unseen.is_some() {
+                return false;
+            }
+            for run in runs {
+                let runs_it = below.entry(run.body).or_insert_with(|| {
+                    todo.push(run.body);
+                    Vec::new()
+                });
+                runs_it.push(one);
+            }
+        }
+        let mut reached = BTreeSet::from([body]);
+        let mut todo = vec![body];
+        while let Some(one) = todo.pop() {
+            todo.extend(below[&one].iter().copied().filter(|to| reached.insert(*to)));
+        }
+        reached.len() == below.len()
     }
 
     fn all_runs_of(&self, body: usize) -> (BTreeSet<Spot>, Option<String>) {
