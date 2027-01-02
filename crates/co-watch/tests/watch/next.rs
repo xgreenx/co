@@ -35,6 +35,7 @@ use co_core::{
     Clock as _,
     Config,
     Decision,
+    Instead,
     MergesWithoutOwner,
     Message,
     PointAnswered,
@@ -122,9 +123,12 @@ use co_github::{
 };
 use co_ledger::decisions::{
     Because,
+    Difference,
     KeptLedger,
     Ledger,
     Mark,
+    On,
+    WordGiven,
 };
 use co_messages::{
     answer::{
@@ -1241,6 +1245,66 @@ fn an_order_without_its_word_is_the_managers_and_its_row_the_leads() {
         "{lead}"
     );
     assert_eq!((other.unworded, other.unplaced), (Vec::new(), Vec::new()));
+}
+
+/// Break: leave out a row with a request whose difference from an order nobody has put to the owner yet.
+#[test]
+fn a_member_sees_the_row_that_rests_for_a_difference_nobody_asked_about() {
+    let desk = Desk::open();
+    desk.hires_the_developer();
+    let plan = "| row | owner | feature | state |\n|---|---|---|---|\n\
+                | Room | dry-developer (took; was free (developer)) | Talk | open |\n";
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan)
+        .expect("the plan");
+    desk.write("developer", takes("Room"));
+    let of = PrRow {
+        url: pull(URL).into(),
+        row: "Room".to_owned(),
+        beside: Vec::new(),
+    };
+    desk.write("developer", of);
+    let order = format!(
+        "{{\"v\":1,\"kind\":\"added\",\"id\":\"P-0001\",\"at\":\"{AT}\",\"said\":\"2026-12-17\",\
+         \"words\":\"Open them.\",\"settles\":\"Pictures open\",\"task\":\"{}\",\"source\":\"chat:1\",\
+         \"supersedes\":\"\",\"wanted\":{{\"features\":[\"{0}/Talk\"]}}}}\n",
+        desk.task
+    );
+    let room: Subtask = format!("{}/Room", desk.task).parse().expect("a row");
+    let word = WordGiven {
+        order: "P-0001".parse().expect("a decision"),
+        places: Vec::new(),
+        otherwise: vec![Difference {
+            id: "P-0001/d1".parse().expect("a difference"),
+            on: On::Sentence("Open them.".to_owned()),
+            instead: Instead {
+                proposed: "a list".to_owned(),
+                why: "they are many".to_owned(),
+            },
+            rows: vec![room.clone()],
+            not_built: false,
+        }],
+        again: Vec::new(),
+        dropped: Vec::new(),
+        rows: Vec::new(),
+        by: "dry-lead".to_owned(),
+        at: AT.parse().expect("a time"),
+    };
+    let word = word.line().line().expect("a line");
+    let log = desk.folder.root().join("decisions");
+    fs::create_dir_all(&log).expect("the ledger's folder");
+    fs::write(log.join("events.jsonl"), format!("{order}{word}\n")).expect("the ledger");
+
+    let next = desk
+        .next("developer", None, &mut NoCarry)
+        .expect("the moves");
+    let [resting] = &next.resting[..] else {
+        panic!("one row: {next}")
+    };
+    assert_eq!(resting.row, room);
+    assert!(
+        resting.wait.contains("is not asked about P-0001/d1 yet"),
+        "{next}"
+    );
 }
 
 /// The manager sees each of the owner's lines in the intake that no decision holds. Breaks: show them to the lead, or

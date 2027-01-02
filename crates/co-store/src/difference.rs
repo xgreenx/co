@@ -62,11 +62,6 @@ impl FromIterator<(DifferenceId, DifferenceState)> for DifferenceStates {
 }
 
 impl DifferenceStates {
-    /// Whether none is known.
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     /// That of `id`.
     pub fn of(&self, id: DifferenceId) -> DifferenceState {
         self.0

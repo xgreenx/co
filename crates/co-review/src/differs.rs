@@ -2,7 +2,10 @@
 //! the owner's points they are, and what whoever took the rows reads of them once their own answer is stored.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     slice,
 };
@@ -72,6 +75,26 @@ pub(crate) struct Differences {
 }
 
 impl Differences {
+    /// These, with those of other rows.
+    fn and(mut self, other: Differences) -> Differences {
+        for one in other.standing {
+            if !self.has(one.difference.id) {
+                self.standing.push(one);
+            }
+        }
+        self.others.extend(other.others);
+        self.worded.extend(other.worded);
+        self.without_doubles()
+    }
+
+    /// These, where none that stands is among the others.
+    fn without_doubles(mut self) -> Differences {
+        let standing: BTreeSet<DifferenceId> =
+            self.standing.iter().map(|one| one.difference.id).collect();
+        self.others.retain(|one| !standing.contains(&one.id));
+        self
+    }
+
     /// Whether `instead` is what `difference` says in place of the order that `point` is of.
     fn is_same(difference: &Difference, point: PointId, instead: &Instead) -> bool {
         difference.id.order == point.decision
@@ -171,37 +194,49 @@ impl fmt::Display for Again {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The differences on `rows` of `task`, as they stand now. The daemon is asked only where there is one.
+    /// The differences on `rows` of `task` together, as they stand now.
     pub(crate) fn differences_on<'r>(
         &self,
         task: &TaskId,
         rows: impl IntoIterator<Item = &'r str>,
     ) -> Result<Differences, CompanyError> {
+        let rows = self.differences_by_row(task, rows)?;
+        Ok(rows
+            .into_values()
+            .fold(Differences::default(), Differences::and))
+    }
+
+    /// The differences on each of `rows` of `task`, by the row's id, as they stand now. The daemon is asked once, and only where
+    /// there is one.
+    pub(crate) fn differences_by_row<'r>(
+        &self,
+        task: &TaskId,
+        rows: impl IntoIterator<Item = &'r str>,
+    ) -> Result<BTreeMap<String, Differences>, CompanyError> {
         let store = self.store.as_ref();
         let words = OrderWords::read(self.config.routing.asks_word, store, store.now())?;
         let plan = store.plan(task.as_str())?;
         let rows: BTreeSet<&str> = rows.into_iter().collect();
         let named = plan.every().iter().filter(|row| rows.contains(row.id()));
-        let mut found = Differences::default();
-        for row in named.map(|row| RowText::of(task, row)) {
-            found.worded.extend(words.worded(&row));
-            for difference in words.standing(&row) {
-                if !found.has(difference.id) {
-                    found.standing.push(Standing {
-                        difference: difference.clone(),
-                        row: row.row.clone(),
-                        state: None,
-                    });
-                }
-            }
-            found.others.extend(words.given_behind(&row).cloned());
-        }
-        let standing: BTreeSet<DifferenceId> =
-            found.standing.iter().map(|one| one.difference.id).collect();
-        found.others.retain(|one| !standing.contains(&one.id));
-        if !found.standing.is_empty() {
+        let on_row = |row: RowText| {
+            let standing = words.standing(&row).into_iter();
+            let standing = standing.map(|difference| Standing {
+                difference: difference.clone(),
+                row: row.row.clone(),
+                state: None,
+            });
+            let on = Differences {
+                standing: standing.collect(),
+                others: words.given_behind(&row).cloned().collect(),
+                worded: words.worded(&row).into_iter().collect(),
+            };
+            (row.row.row, on.without_doubles())
+        };
+        let mut found: BTreeMap<String, Differences> =
+            named.map(|row| on_row(RowText::of(task, row))).collect();
+        if found.values().any(|on| !on.standing.is_empty()) {
             let told = self.questions.of(slice::from_ref(task))?;
-            for one in &mut found.standing {
+            for one in found.values_mut().flat_map(|on| &mut on.standing) {
                 one.state = told
                     .differences()
                     .map(|states| states.of(one.difference.id));

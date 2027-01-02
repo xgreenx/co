@@ -359,11 +359,8 @@ impl Company<'_> {
             return Ok(None);
         }
         let task: TaskId = built.task.parse().map_err(Refusal::of)?;
-        let mut differences = BTreeMap::new();
-        for row in &built.rows {
-            let on = self.differences_on(&task, [row.as_str()])?;
-            differences.insert(row.clone(), on);
-        }
+        let rows = built.rows.iter().map(String::as_str);
+        let differences = self.differences_by_row(&task, rows)?;
         let mut designed = BTreeMap::new();
         for (row, design) in &built.designed {
             let mut said = self.points_designed(&built.task, design)?;

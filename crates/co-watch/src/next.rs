@@ -1341,25 +1341,22 @@ struct Around<'s> {
 impl Around<'_> {
     /// The open rows of `tasks` that `member` took, that no request is for and that wait for nothing, by the answers of
     /// `questions`; then those, with a request or without, that wait for their member's question to the owner alone.
-    fn own(
+    fn own<T: Tasks + ?Sized>(
         &self,
         tasks: &[Arc<Task>],
         member: &str,
         questions: &TaskQuestions,
-        words: &impl OrderWord,
+        words: &OrderWords<'_, &Ledger, T>,
     ) -> Result<(Vec<Subtask>, Vec<Resting>), StoreError> {
         let (mut own, mut resting) = (Vec::new(), Vec::new());
         let Some(member) = self.roster.by_session(member) else {
             return Ok((own, resting));
         };
-        // One that was given is told with the questions.
-        let differs = questions
-            .differences()
-            .is_some_and(|states| !states.is_empty());
+        let may_hold = words.holds_rows();
         let has_none =
             |task: &Task, row: &str| task.requests_of(row, Of::Any).next().is_none();
         let may_rest = |task: &Task, row: &str| {
-            differs || task.points_changed().any(|(changed, ..)| changed == row)
+            may_hold || task.points_changed().any(|(changed, ..)| changed == row)
         };
         // The plans are read only where one may be open: an ended row's take stands in the log too.
         let may_name = |task: &&Arc<Task>| {
