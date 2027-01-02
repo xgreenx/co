@@ -8,7 +8,7 @@ use std::{
     },
 };
 
-use co_intents::facts::LeftOut;
+use co_facts::flow::LeftOut;
 use rustc_ast::{
     Arm,
     AssocItem,
@@ -59,7 +59,7 @@ use rustc_span::{
     sym,
 };
 
-use crate::bodies::Reader;
+use super::bodies::Reader;
 
 impl Reader<'_> {
     /// Takes in what `file` holds and the crate has not.

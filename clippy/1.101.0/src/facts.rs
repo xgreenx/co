@@ -30,6 +30,7 @@ use co_facts::{
     Paths,
     Use,
     Variant,
+    flow::Flow,
 };
 use rustc_attr_ir::{
     Attribute,
@@ -130,8 +131,8 @@ const TOLD: [&str; 7] = [
 
 /// The compiler's answers to whom an item uses.
 pub(crate) trait Reads<'tcx> {
-    /// Leaves the facts of the crate beside what the compiler makes of it.
-    fn leave_facts(self) -> io::Result<()>;
+    /// Leaves the facts of the crate beside what the compiler makes of it, with what became of its `flow`.
+    fn leave_facts(self, flow: Option<Flow>) -> io::Result<()>;
 
     /// The folder below the build's `incremental` from which the compiler takes up its work on the crate.
     fn incremental(self) -> Option<String>;
@@ -319,7 +320,7 @@ fn kind_of(kind: DefKind) -> Option<Kind> {
 }
 
 impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
-    fn leave_facts(self) -> io::Result<()> {
+    fn leave_facts(self, flow: Option<Flow>) -> io::Result<()> {
         let mut uses: HashMap<LocalDefId, BTreeSet<Used>> = HashMap::new();
         let mut loops: HashMap<LocalDefId, Vec<Turn>> = HashMap::new();
         let mut standard: HashMap<LocalDefId, HashSet<DefId>> = HashMap::new();
@@ -448,6 +449,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             runs: written.runs,
             files: written.files,
             items,
+            flow,
         };
         let path = self.output_filenames(()).with_extension(ENDING);
         fs::write(path, facts.written()?)

@@ -89,8 +89,12 @@ impl Unseen {
     }
 }
 
-impl CrateFacts {
+trait Misses {
     /// Why no crate read this file of the package.
+    fn why(&self, file: &str, modules: &BTreeMap<&str, Why>) -> Why;
+}
+
+impl Misses for CrateFacts {
     fn why(&self, file: &str, modules: &BTreeMap<&str, Why>) -> Why {
         let below = Path::new(file).strip_prefix(self.package()).ok();
         let first = below.and_then(|below| below.components().next());

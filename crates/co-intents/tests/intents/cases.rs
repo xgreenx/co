@@ -1,4 +1,4 @@
-//! Code that the tests' checks are asked of. `cases.hex` holds the compiler's facts of it.
+//! Code that the tests' checks are asked of.
 
 use std::cell::RefCell;
 
@@ -3270,4 +3270,35 @@ pub fn on_this_system() -> u32 {
 mod tests {
     #[test]
     fn it_works() {}
+}
+
+/// Calls of an async function for which nobody waits, or somebody does behind `seen` or before it.
+pub mod futures {
+    pub async fn save() {}
+
+    async fn other() {}
+
+    pub fn seen() {}
+
+    pub async fn never() {
+        let _work = save();
+        other().await;
+        seen();
+    }
+
+    pub async fn behind() {
+        let work = save();
+        seen();
+        work.await;
+    }
+
+    pub async fn before() {
+        save().await;
+        seen();
+    }
+
+    pub fn dropped() {
+        drop(save());
+        seen();
+    }
 }

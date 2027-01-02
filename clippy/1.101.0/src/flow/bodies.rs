@@ -9,7 +9,7 @@ use std::{
     mem,
 };
 
-use co_intents::facts::{
+use co_facts::flow::{
     Block,
     Body,
     Call,
@@ -276,7 +276,7 @@ pub(crate) struct Reader<'tcx> {
     /// What stands behind the crate's own paths.
     apart: Option<String>,
     /// The enums of others that the code branches by.
-    foreign: HashMap<DefId, AdtDef<'tcx>>,
+    pub(crate) foreign: HashSet<DefId>,
     /// The compiler takes long to print a path, and a crate names one again and again.
     paths: HashMap<DefId, Name>,
     /// The paths of fields, each by its struct or variant and its number.
@@ -296,7 +296,7 @@ impl<'tcx> Reader<'tcx> {
             tcx,
             draft,
             apart,
-            foreign: HashMap::new(),
+            foreign: HashSet::new(),
             paths: HashMap::new(),
             fields: HashMap::new(),
             plain: HashMap::new(),
@@ -367,8 +367,11 @@ impl<'tcx> Reader<'tcx> {
         at.map_or(0, |at| u32::try_from(at.line + 1).unwrap_or(u32::MAX))
     }
 
-    /// Takes in the code of each function and closure.
-    pub(crate) fn bodies(&mut self) {
+    /// Takes in the code of each function and closure, and in place of each that is `written` already that one.
+    pub(crate) fn bodies(
+        &mut self,
+        mut written: HashMap<LocalDefId, (Body<Name>, Inside<Name>)>,
+    ) {
         let tcx = self.tcx;
         let is_read = |id| {
             matches!(
@@ -382,12 +385,12 @@ impl<'tcx> Reader<'tcx> {
         // Nearly all of the time goes into this, also where the crate itself has not changed: cargo's `incremental` folder
         // does not keep it, and `ensure_ok` would build nothing there.
         tcx.par_hir_body_owners(|id| {
-            if is_read(id) && !tcx.is_constant(id) {
+            if is_read(id) && !tcx.is_constant(id) && !written.contains_key(&id) {
                 let _ = tcx.mir_drops_elaborated_and_const_checked(id);
             }
         });
         for id in tcx.hir_body_owners().filter(|id| is_read(*id)) {
-            let body = self.body(id);
+            let body = written.remove(&id).unwrap_or_else(|| self.body(id));
             self.draft.bodies.push(body);
         }
     }
@@ -412,6 +415,50 @@ impl<'tcx> Reader<'tcx> {
         self.inside(id, kind, &steal.borrow())
     }
 
+    /// What `body` holds, the code of the async function or block `id` as it is written. Whoever waits for it reads what it
+    /// answers out of a `Poll::Ready`, which the compiler puts around it only as it makes a state machine of it.
+    pub(crate) fn awaited(
+        &mut self,
+        id: LocalDefId,
+        body: &mir::Body<'tcx>,
+    ) -> (Body<Name>, Inside<Name>) {
+        let (head, mut inside) = self.inside(id, Kind::Async, body);
+        let ready = self.tcx.lang_items().poll_ready_variant();
+        if let Some(ready) = ready.filter(|_| self.tcx.coroutine_is_async(id.to_def_id()))
+        {
+            let ready = self.path(ready);
+            let whole = |local| Place {
+                local,
+                steps: Vec::new(),
+            };
+            let answer = inside.locals.len();
+            let holds = inside.locals.first().is_none_or(|one| one.holds);
+            inside.locals.push(Local {
+                name: None,
+                may_change: false,
+                holds,
+            });
+            for (block, read) in inside.blocks.iter_mut().zip(body.basic_blocks.iter()) {
+                if !matches!(block.end, End::Return) {
+                    continue;
+                }
+                let line = self.line(read.terminator().source_info.span);
+                let mut write = |to, makes, of| {
+                    block.writes.push(Write {
+                        to: whole(to),
+                        makes,
+                        of: vec![Value::Place(whole(of))],
+                        line,
+                    });
+                };
+                write(answer, Makes::Same, 0);
+                write(0, Makes::Made(ready), answer);
+            }
+        }
+        (head, inside)
+    }
+
+    /// What `body`, the code of `id`, holds.
     fn inside(
         &mut self,
         id: LocalDefId,
@@ -994,7 +1041,7 @@ impl<'tcx> Reader<'tcx> {
                 let makes = match place.ty(body, self.tcx).ty.kind() {
                     ty::Adt(adt, _) => {
                         if !adt.did().is_local() {
-                            self.foreign.insert(adt.did(), *adt);
+                            self.foreign.insert(adt.did());
                         }
                         Makes::VariantOf(self.path(adt.did()))
                     }
@@ -1043,10 +1090,10 @@ impl<'tcx> Reader<'tcx> {
                 self.of_type(tcx.adt_def(id));
             }
         }
-        let mut foreign: Vec<_> = mem::take(&mut self.foreign).into_values().collect();
-        foreign.sort_by_key(|adt| self.path_of(adt.did()));
-        for adt in foreign {
-            self.of_type(adt);
+        let mut foreign: Vec<_> = mem::take(&mut self.foreign).into_iter().collect();
+        foreign.sort_by_key(|id| self.path_of(*id));
+        for id in foreign {
+            self.of_type(tcx.adt_def(id));
         }
     }
 

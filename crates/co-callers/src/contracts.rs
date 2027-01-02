@@ -303,6 +303,8 @@ impl Reader for Contracts<'_> {
             shapes: None,
             tests: None,
             remarks: None,
+            flows: None,
+            staged: None,
             source: Source::default(),
         };
         let mut refused = Vec::new();

@@ -15,7 +15,7 @@ use rustc_span::{
     def_id::LOCAL_CRATE,
 };
 
-use crate::bodies::Reader;
+use super::bodies::Reader;
 
 impl Reader<'_> {
     /// Takes in the crate's files, what it leaves out of them, and the other files of its package.

@@ -37,11 +37,13 @@
 //!
 //! Once a function is handed on, whatever runs one that the code does not name there may run it: a function out of a
 //! field or a list, behind `dyn`, in a `Drop`, an operator, an iterator, a future or a value made at its first use. A
-//! question about `after` is then not known behind it. Three ways are not seen, and an answer does not count them:
+//! question about `after` is then not known behind it. Nor is it behind a call of an async function of ours: that makes a
+//! future, and the facts do not tell whether somebody waited for it. Four ways are not seen, and an answer does not count them:
 //!
 //! - what a panic hook, a signal handler or `atexit` runs
 //! - what a thread that was started elsewhere runs meanwhile
 //! - a function in a private field of another crate's type, where the type does not show it
+//! - that an async function of another crate runs only where somebody waits for it: its call counts as its run
 
 #![deny(dead_code)]
 #![deny(missing_docs)]

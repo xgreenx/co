@@ -127,7 +127,7 @@ fn answer(drafts: Vec<Draft>, check: &str, bound: Bound) -> Answer {
     let folder = TempDir::new().expect("a folder");
     for (at, draft) in drafts.into_iter().enumerate() {
         let bytes = draft.written().expect("facts");
-        fs::write(folder.path().join(format!("{at}.facts")), bytes).expect("a file");
+        fs::write(folder.path().join(format!("{at}.flow")), bytes).expect("a file");
     }
     let facts = CrateFacts::read(folder.path()).expect("facts");
     let program = Program::new(&facts);

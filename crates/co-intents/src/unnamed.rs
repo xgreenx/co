@@ -133,10 +133,3 @@ impl<'f> Program<'f> {
         call.by.as_ref().is_some_and(unnamed) || args.any(|(_, arg)| unnamed(arg))
     }
 }
-
-impl<T> Call<T> {
-    /// Whether whoever has the argument with this number, from 0, may run something that lies in it.
-    pub(crate) fn may_run(&self, at: usize) -> bool {
-        self.run.contains(&at) || self.hidden.contains(&at)
-    }
-}

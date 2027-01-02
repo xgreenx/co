@@ -153,9 +153,13 @@ struct Frame {
     given: Given,
 }
 
-impl Place<&str> {
+trait Rounds {
     /// The same place, where a step into a field that comes again counts once: a type that holds itself is taken for one
     /// at each depth, or a way into it would have no end.
+    fn without_rounds(self) -> Self;
+}
+
+impl Rounds for Place<&str> {
     fn without_rounds(mut self) -> Self {
         let mut at = 0;
         while let Some(step) = self.steps.get(at) {

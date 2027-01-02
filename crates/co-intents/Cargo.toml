@@ -8,7 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]
-layer = 0
+layer = 1
 
 [lib]
 test = false
@@ -21,11 +21,8 @@ test = false
 bench = false
 
 [dependencies]
-# crc32fast: whether a file of facts is as it was written.
-crc32fast.workspace = true
+co-facts.workspace = true
 indexmap.workspace = true
-serde.workspace = true
-postcard.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
