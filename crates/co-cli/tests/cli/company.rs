@@ -29,7 +29,6 @@ use std::{
         Permissions,
     },
     io::{
-        self,
         Read as _,
         Write,
     },
@@ -348,32 +347,7 @@ const QUESTIONS: &str = "# Questions\n\n## Q1 Should the courier pay?\n\
 - **Answer**:\n\n## Q2 Which paper?\n- **Situation**: two papers.\n- **Choice**: one.\n- **Example**: Plain.\n\
 - **Answer (OWNER, 2026-12-17)**: Plain.\n";
 
-/// A clone as its own files tell of it.
-pub(crate) trait ClonedFrom {
-    /// Lays one here with `files`, whose origin is the repository `origin` on GitHub, or which has none.
-    fn cloned_from(&self, origin: Option<&str>, files: &[&str]) -> io::Result<()>;
-}
-
-impl ClonedFrom for PathBuf {
-    fn cloned_from(&self, origin: Option<&str>, files: &[&str]) -> io::Result<()> {
-        let config = origin.map(|origin| {
-            format!("[remote \"origin\"]\n\turl = https://github.com/{origin}.git\n")
-        });
-        let config = config.unwrap_or_default();
-        let own = [
-            (".git/HEAD", "ref: refs/heads/main\n"),
-            (".git/config", &config),
-        ];
-        for (file, text) in files.iter().map(|file| (*file, "")).chain(own) {
-            let file = self.join(file);
-            fs::create_dir_all(file.parent().unwrap_or(self))?;
-            fs::write(file, text)?;
-        }
-        Ok(())
-    }
-}
-
-/// What `co take` prints last, whatever the row.
+/// What `co take` says of questions, whatever the row.
 fn ask_first() -> String {
     format!(
         "Ask whoever the row needs before code; {OWNER}'s questions go through the manager.\n"

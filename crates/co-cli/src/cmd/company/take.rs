@@ -382,7 +382,8 @@ impl Command for TakeArgs {
             took: &took,
             now: &now,
         };
-        told.prints(&co, out)?.is_told();
+        let (own_words, _) = told.prints(&co, out)?;
+        own_words.is_told();
         // They come as a message.
         if let Err(why) =
             ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER)
@@ -406,7 +407,7 @@ pub(crate) struct OpenedRow {
     pub(crate) call: ShownCall,
     /// The open requests of these.
     pub(crate) requests: Vec<PullRequestRef>,
-    /// The command that prints the code of their files; none where the member has no clone with them.
+    /// What prints the code of their files; none where they name none.
     pub(crate) code: Option<RowCode>,
 }
 
@@ -431,7 +432,7 @@ impl TakeArgs {
             took: &took,
             now: &[],
         };
-        told.prints(&co, &mut out)?;
+        let (_, code) = told.prints(&co, &mut out)?;
         let call = ShownCall {
             command: format!("co take {} {}", of.task, of.row),
             printed: String::from_utf8(out).map_err(Refusal::of)?,
@@ -441,7 +442,7 @@ impl TakeArgs {
         Ok(Some(OpenedRow {
             call,
             requests: requests.collect(),
-            code: told.code(&co)?,
+            code,
         }))
     }
 
@@ -475,12 +476,13 @@ struct Told<'t> {
 }
 
 impl Told<'_> {
-    /// Prints it, and writes nothing down: what the owner said is noted once the conversation holds it.
+    /// Prints it, and writes nothing down: what the owner said is noted once the conversation holds it. What prints the code of
+    /// the rows' files stands last, and is given too.
     fn prints(
         &self,
         co: &company::Company<'_>,
         out: &mut dyn Output,
-    ) -> Result<ToldOnce, Refusal> {
+    ) -> Result<(ToldOnce, Option<RowCode>), Refusal> {
         let Told {
             place,
             store,
@@ -613,20 +615,12 @@ impl Told<'_> {
                 ))?,
             }
         }
-        if let Some(code) = self.code(co)? {
-            out.print(format_args!("The code of these files: `{code}`\n"))?;
+        let rows = [row].into_iter().chain(&took.joined);
+        let code = RowCode::of((task, rows), &open, place.home()?.co());
+        if let Some(code) = &code {
+            out.print(format_args!("The code of these files: {code}\n"))?;
         }
-        Ok(own_words)
-    }
-
-    /// The command that prints the code of the files that its rows name; none where its member has no clone with them.
-    fn code(&self, co: &company::Company<'_>) -> Result<Option<RowCode>, Refusal> {
-        let Some(member) = self.roster.by_session(&co.session.id) else {
-            return Ok(None);
-        };
-        let Took { task, row, .. } = self.took;
-        let rows = [row].into_iter().chain(&self.took.joined);
-        Ok(RowCode::of((task, rows), &member.name, self.place.home()?))
+        Ok((own_words, code))
     }
 }
 

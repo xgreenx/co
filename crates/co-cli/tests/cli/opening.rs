@@ -34,7 +34,6 @@ use co_core::{
     HookRoom,
     PrRow,
     Refusal,
-    Repo,
     ReposAdded,
     TakeSaid,
     Taken,
@@ -106,7 +105,6 @@ use co_watch::conversations::exchange::{
 use serde::de::IgnoredAny;
 
 use crate::{
-    company::ClonedFrom as _,
     exchanged::{
         BEGAN,
         Case,
@@ -438,12 +436,6 @@ fn a_row_is_opened_with_all_that_came_for_it() -> Outcome {
         let case = Case::open()?;
         case.piece_waits(keeps)?;
         case.decides("the page is blue", "Page")?;
-        let home = Home::at(case.home.path());
-        let clone = home
-            .work()
-            .join("dry-developer")
-            .join(REPO.parse::<Repo>()?.name());
-        clone.cloned_from(Some(REPO), &["src/page.ts"])?;
         let opener = case.opener(&"C-0001".parse()?)?;
         let action: Action = format!("developer/work/{}/Page", case.task).parse()?;
         let staff = || case.folder.store().read_log("staff");
@@ -476,8 +468,9 @@ fn a_row_is_opened_with_all_that_came_for_it() -> Outcome {
         assert_eq!(commands, ran[..known]);
         assert_eq!(opened.left, ran[known..]);
         let code = opened.marks.code.as_ref().ok_or("no code is named")?;
-        assert!(code.ends_with(" code src/page.ts"), "{code}");
-        assert!(printed.contains(&format!("`{code}`\n")), "{printed}");
+        let command = format!(" code --at {REPO}@HEAD src/page.ts`");
+        assert!(code.ends_with(&command), "{code}");
+        assert!(printed.contains(&format!("{code}\n")), "{printed}");
         if keeps {
             let stands = &opened.calls[1].printed;
             assert!(stands.contains("checks: failed: `ci`"), "{stands}");

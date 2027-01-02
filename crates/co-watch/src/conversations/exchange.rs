@@ -238,7 +238,7 @@ pub struct Marks {
     /// The commit of the pull request whose review they print; none where `co code` can't read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<Sha>,
-    /// The command that prints the code of the files that a row names; none where its member has no clone with them.
+    /// What prints the code of the files that a row names; none where it names none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
 }
@@ -1546,8 +1546,7 @@ impl<C: Chats> Exchange<C> {
             ),
         };
         let code = opened.and_then(|laid| laid.marks.code.as_ref());
-        let code =
-            code.map(|code| format!(", first with the code of its files: `{code}`"));
+        let code = code.map(|code| format!(", first with the code of its files: {code}"));
         let code = code.unwrap_or_default();
         let action = &one.action;
         let next = match &action.act {

@@ -582,7 +582,7 @@ fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
     let ran = format!("`{take}`, `{stands}` was run for you");
     let prints = format!("`{take}` prints");
     let unknown = "co pr state acme/shop#8";
-    let code = "cd ~/shop && co code bell.rs";
+    let code = "`co code --at acme/shop@HEAD bell.rs`";
     for (commands, says) in [(&[rules][..], &prints), (&[rules, take, stands], &ran)] {
         let mut case = Case::open()?;
         fs::write(case.build.path().join("begins.jsonl"), begins)?;
@@ -611,7 +611,7 @@ fn a_chat_that_comes_to_a_row_is_told_what_was_run_for_it() -> Outcome {
             assert_eq!(is_left, commands.contains(&take), "{}", tell.text);
             let has_code = tell
                 .text
-                .contains(&format!("the code of its files: `{code}`"));
+                .contains(&format!("the code of its files: {code}"));
             assert_eq!(has_code, commands.contains(&take), "{}", tell.text);
             assert!(!tell.text.contains("stranger"), "{}", tell.text);
         }

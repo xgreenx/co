@@ -1,4 +1,4 @@
-//! The command that prints the code a row begins on, in its member's own clone.
+//! The command that prints the code a row begins on.
 
 use std::{
     fmt,
@@ -10,10 +10,10 @@ use std::{
 };
 
 use co_core::{
-    GitDir,
-    Home,
     Repo,
+    Sha,
 };
+use co_review::state::OpenRequest;
 use co_store::{
     Row,
     task::Task,
@@ -21,81 +21,89 @@ use co_store::{
 
 use crate::cmd::init::quoted;
 
-/// The files and folders of a member's clone that its rows name.
+/// How many paths are named; the rest are counted.
+const NAMED: usize = 12;
+/// What GitHub calls the newest commit of a repository's default branch, whatever the name of that is.
+const NEWEST: &str = "HEAD";
+
+/// The files and folders of a repository that rows name, at the commit that their work goes on from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RowCode {
-    /// The co that its member runs.
+    /// The co that the rows' member runs.
     co: PathBuf,
-    /// The clone.
-    clone: PathBuf,
-    /// Their paths there, each once, as the rows name them.
+    repo: Repo,
+    /// The head of the rows' open request; none where the default branch is read.
+    head: Option<Sha>,
+    /// Their paths, each once, a folder before a pattern with a `/` at its end.
     paths: Vec<String>,
 }
 
 impl RowCode {
-    /// Those that `rows` of `task` name, in the clone that the member `name` keeps below its folder of work under the name of
-    /// the repository: the first repository with such a clone that holds one of them, since a call reads one clone. None where
-    /// there is no such clone, or where it holds nothing that they name.
+    /// Those that `rows` of `task` name in the first repository of their files cells, since a call reads one, at the head of
+    /// the one of their requests `open` there. None where they name no path.
     pub(crate) fn of<'r>(
         (task, rows): (&Task, impl IntoIterator<Item = &'r Row>),
-        name: &str,
-        home: &Home,
+        open: &[OpenRequest],
+        co: PathBuf,
     ) -> Option<RowCode> {
-        let mut named: Vec<(Repo, Vec<String>)> = Vec::new();
+        let mut first: Option<Repo> = None;
+        let mut paths: Vec<String> = Vec::new();
         for row in rows {
             let repos = task.works_in(row);
             for (within, path) in row.paths_in(&repos) {
+                let Some(path) = Self::typed(&path) else {
+                    continue;
+                };
                 let mut repos = repos.iter();
                 let Some(repo) =
                     repos.find(|repo| within.as_deref() == Some(repo.name()))
                 else {
                     continue;
                 };
-                match named.iter_mut().find(|(one, _)| one == repo) {
-                    Some((_, paths)) => paths.push(path),
-                    None => named.push((repo.clone(), vec![path])),
-                }
-            }
-        }
-        named.into_iter().find_map(|(repo, named)| {
-            let git = GitDir::of(&home.work().join(name).join(repo.name()))?;
-            let clone = git.checkout();
-            if git.github_origin().as_ref() != Some(&repo) {
-                return None;
-            }
-            let mut paths: Vec<String> = Vec::new();
-            for path in named.iter().filter_map(|path| Self::there(path, clone)) {
-                if !paths.contains(&path) {
+                let is_first = first.get_or_insert_with(|| repo.clone()) == repo;
+                if is_first && !paths.contains(&path) {
                     paths.push(path);
                 }
             }
-            (!paths.is_empty()).then(|| RowCode {
-                co: home.co(),
-                clone: clone.to_owned(),
-                paths,
-            })
+        }
+        let repo = first?;
+        let mut there = open.iter().filter(|one| one.request.repo == repo);
+        let head = there.find_map(|one| one.head.clone());
+        Some(RowCode {
+            co,
+            repo,
+            head,
+            paths,
         })
     }
 
-    /// The path `named` in `clone`, where that holds it; of a pattern that ends a path, such as `src/**`, the folder before it.
-    fn there(named: &str, clone: &Path) -> Option<String> {
-        let (folder, last) = named.rsplit_once('/').unwrap_or(("", named));
-        let path = if last.contains('*') { folder } else { named };
-        let is_plain = Path::new(path)
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)));
-        let is_option = path.starts_with('-');
-        (!path.is_empty() && is_plain && !is_option && clone.join(path).exists())
-            .then(|| path.to_owned())
+    /// The path `named` as `co code` takes it: without the dot that ends a sentence, and of a pattern the folder before it,
+    /// whose `/` tells it from the name of a function. None for a pattern below no folder, and for what is no path within a
+    /// repository.
+    fn typed(named: &str) -> Option<String> {
+        let named = named.trim_end_matches('.');
+        let path = match named.split_once('*') {
+            Some((before, _)) => &before[..=before.rfind('/')?],
+            None => named,
+        };
+        let mut parts = Path::new(path).components();
+        let is_within = parts.all(|part| matches!(part, Component::Normal(_)));
+        (is_within && !path.starts_with('-')).then(|| path.to_owned())
     }
 }
 
 impl fmt::Display for RowCode {
-    /// The line as a shell takes it.
+    /// The command as a shell takes it, and how many paths it leaves out.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "cd {} && {} code", quoted(&self.clone), quoted(&self.co))?;
-        self.paths
-            .iter()
-            .try_for_each(|path| write!(f, " {}", quoted(Path::new(path))))
+        let at = self.head.as_ref().map_or(NEWEST, Sha::as_str);
+        write!(f, "`{} code --at {}@{at}", quoted(&self.co), self.repo)?;
+        for path in self.paths.iter().take(NAMED) {
+            write!(f, " {}", quoted(Path::new(path)))?;
+        }
+        f.write_str("`")?;
+        match self.paths.len().saturating_sub(NAMED) {
+            0 => Ok(()),
+            more => write!(f, ", and {more} more that the row names"),
+        }
     }
 }
