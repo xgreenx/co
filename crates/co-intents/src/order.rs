@@ -190,7 +190,7 @@ impl<'p, 'f> Order<'p, 'f> {
 
     /// What the ways to `spot` say of whether one of them ran before: in its function, and where that leaves it open, in
     /// whatever runs the function, each place once.
-    pub(crate) fn before(&self, spot: Spot) -> Ways {
+    pub(crate) fn before(&self, spot: Spot) -> Ways<'p> {
         let program = self.program;
         let mut all = Ways::default();
         let mut seen = BTreeSet::from([spot]);
@@ -201,23 +201,24 @@ impl<'p, 'f> Order<'p, 'f> {
             if !goes_on {
                 continue;
             }
-            let name = short(&program.bodies[spot.body].facts.path);
+            let path = &program.bodies[spot.body].facts.path;
             let closure = program.bodies[spot.body].is_closure();
             let (runs, unseen) = program.runs_of(spot.body);
             if runs.is_empty() && unseen.is_none() {
-                all.add(Ways::no(format!("nothing that leads to {name} runs it")));
+                all.add(Ways::no(move || {
+                    format!("nothing that leads to {} runs it", short(path))
+                }));
             }
             if let Some(why) = unseen {
-                all.add(Ways::open(why));
+                all.add(Ways::open(move || why.clone()));
             }
             for run in runs {
                 // A closure runs later than it is made: what runs in between is not told.
                 let later = closure && self.here(run).1 && self.is_run_in(run.body);
                 if later {
-                    all.add(Ways::open(format!(
-                        "the closure made at {} may run later",
-                        program.told(run)
-                    )));
+                    all.add(Ways::open(move || {
+                        format!("the closure made at {} may run later", program.told(run))
+                    }));
                 } else if seen.insert(run) {
                     todo.push(run);
                 }
@@ -236,7 +237,7 @@ impl<'p, 'f> Order<'p, 'f> {
     }
 
     /// What the ways from the start of its function to `spot` say, and whether one of them says nothing.
-    fn here(&self, spot: Spot) -> (Ways, bool) {
+    fn here(&self, spot: Spot) -> (Ways<'p>, bool) {
         let code = &self.program.bodies[spot.body];
         let steps = self.steps(spot.body);
         let leads = |block: &usize| code.behind(*block)[spot.block];
@@ -247,14 +248,18 @@ impl<'p, 'f> Order<'p, 'f> {
                 at: code.blocks()[block].writes.len(),
                 ..spot
             };
-            ways.add(Ways::yes(format!("it runs at {}", self.program.told(at))));
+            let program = self.program;
+            ways.add(Ways::yes(move || {
+                format!("it runs at {}", program.told(at))
+            }));
         }
         if !code.reached(&[0], &steps.sure)[spot.block] {
             return (ways, false);
         }
         let perhaps: Vec<_> = steps.maybe.iter().filter(|(at, _)| leads(at)).collect();
         if let Some((_, why)) = perhaps.first() {
-            ways.add(Ways::open(why.as_str()));
+            let why = (*why).clone();
+            ways.add(Ways::open(move || why.clone()));
         }
         let mut stops = steps.sure.clone();
         stops.extend(perhaps.iter().map(|(block, _)| **block));
