@@ -754,7 +754,8 @@ fn what_lies_at_a_piece_is_found_by_its_place() {
         let places: Vec<String> =
             keys.map(|key| key.expect("an action").place()).collect();
         let lines = room.read(|mailroom| mailroom.lines_at(&places));
-        let read: Result<Vec<Sent>, _> = lines.iter().map(Line::message).collect();
+        let read: Result<Vec<Sent>, _> =
+            lines.iter().map(|(line, _)| line.message()).collect();
         ids(&read.expect("a read"))
     };
     for room in [&room, &log.opened()] {

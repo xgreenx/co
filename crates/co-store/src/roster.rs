@@ -639,6 +639,8 @@ pub struct Roster {
     pub folders: BTreeMap<String, String>,
     /// By session, what its chat has for a summary now.
     pub lent: BTreeMap<String, Lent>,
+    /// By action, each time that is over in which its conversation lay in a chat for a summary alone, with that chat's session.
+    loans: BTreeMap<Action, Vec<(String, Range<Timestamp>)>>,
     /// The prompts that lifted a hold or a stop.
     pub lifts: BTreeSet<String>,
     /// The prompts and words that let rows go on under a hold: none of them lifts the hold itself.
@@ -857,12 +859,16 @@ impl Roster {
                 self.folders
                     .insert(lent.session.clone(), lent.folder.clone());
                 // A person's stop came along with the conversation, given to whoever ran it then.
-                match lent.actions.is_empty() {
-                    true => drop(self.lent.remove(&lent.session)),
-                    false => {
-                        self.laid.insert(lent.session.clone(), lent.at);
-                        self.lent.insert(lent.session.clone(), lent);
+                if let Some(before) = self.lent.remove(&lent.session) {
+                    let loan = Timestamp::from(before.at)..Timestamp::from(lent.at);
+                    for action in before.actions {
+                        let loan = (before.session.clone(), loan.clone());
+                        self.loans.entry(action).or_default().push(loan);
                     }
+                }
+                if !lent.actions.is_empty() {
+                    self.laid.insert(lent.session.clone(), lent.at);
+                    self.lent.insert(lent.session.clone(), lent);
                 }
             }
             Change::Revoked { at, entry, words } => {

@@ -708,6 +708,26 @@ fn a_press_hands_a_comment_that_nobody_read_to_the_lead_once() {
     }
 }
 
+/// A hook may have brought the comment to who works there, which the log does not say yet. Breaks: leave them to answer beside the
+/// lead; or ask them for something.
+#[test]
+fn who_works_at_a_piece_hears_that_its_comment_went_to_the_lead() {
+    let post = Post::new();
+    post.desk.room.runs(&[(OVEN, ME)]);
+    let comment = post.say(1, at_row("T-0001", "Oven"))[0].clone();
+    let word = comment.word().expect("its number");
+    post.say(2, Word::ToLead { word });
+    let told = post.desk.room.read(|mailroom| {
+        let unread = mailroom.inbox(ME).unread().cloned();
+        unread.collect::<Vec<_>>()
+    });
+    let [told] = &told[..] else {
+        panic!("one notice: {told:?}")
+    };
+    assert!(told.notice && told.text.contains(&format!("has lead-1 answer {word} now")));
+    assert_eq!((post.asked(ME), post.asked(LEAD).len()), (vec![], 1));
+}
+
 /// Breaks: look whether it is unread before the append alone, and a comment that somebody reads meanwhile has two who
 /// answer; say nothing of why a press did nothing; refuse the same press again that was carried
 /// out; or refuse for good one whose comment has not gone out yet.

@@ -17,6 +17,7 @@ use crate::{
     Lenient,
     MemberName,
     OneLine as _,
+    PullRequestRef,
     Refuses,
     TaskId,
     TooLong,
@@ -79,6 +80,25 @@ impl His {
 }
 
 impl Details {
+    /// The pull requests that something asks the owner about, each once: its `own`, then those that its words `what` or the
+    /// owner's part in `details` link. One that only its reasons link is none of them.
+    pub fn requests(
+        own: impl IntoIterator<Item = PullRequestRef>,
+        what: &str,
+        details: Option<&Details>,
+    ) -> Vec<PullRequestRef> {
+        let acts = details.into_iter().flat_map(|details| &details.act);
+        let words = [what].into_iter().chain(acts.map(String::as_str));
+        let linked = words.flat_map(PullRequestRef::linked);
+        let mut requests = Vec::new();
+        for pr in own.into_iter().chain(linked) {
+            if !requests.contains(&pr) {
+                requests.push(pr);
+            }
+        }
+        requests
+    }
+
     /// Each text they hold: what a member wrote, and each task, row and member they name.
     pub fn texts(&self) -> impl Iterator<Item = &str> {
         // Every field is named: a new one does not build before its texts are here.

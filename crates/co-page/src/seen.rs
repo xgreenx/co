@@ -94,7 +94,7 @@ impl Upto {
     }
 
     /// Whether `place` lies above all that the owner was shown of `task` as a whole and at each of `rows`.
-    fn passes<'r>(
+    pub(crate) fn passes<'r>(
         &self,
         task: &TaskId,
         rows: impl IntoIterator<Item = &'r RowName>,
