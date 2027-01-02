@@ -113,7 +113,7 @@ pub(crate) enum Limit<'f> {
     /// One of these constants.
     Constants(BTreeSet<&'f str>),
     /// What one of these functions answers, or what lies in one of these fields.
-    Step(Deed<'f>),
+    Steps(Vec<Deed<'f>>),
 }
 
 /// The number that a constant is, as the compiler prints it: `16_usize`.
@@ -125,19 +125,22 @@ fn number(text: &str) -> Option<i128> {
 impl<'f> Limit<'f> {
     /// Whether a call answers the limit.
     pub(crate) fn is_answer(&self, call: &Call<&str>) -> bool {
-        matches!(self, Self::Step(deed) if deed.is_called(call))
+        matches!(self, Self::Steps(deeds) if deeds.iter().any(|deed| deed.is_called(call)))
     }
 
     /// Whether the limit lies in a place.
     pub(crate) fn lies_in(&self, place: &Place<&'f str>) -> bool {
-        let Self::Step(deed) = self else {
+        let Self::Steps(deeds) = self else {
             return false;
         };
         let last = Place {
             local: 0,
             steps: place.steps.last().cloned().into_iter().collect(),
         };
-        deed.does == Does::Read && last.field().is_some_and(|one| deed.of.contains(one))
+        let field = last.field();
+        deeds.iter().any(|deed| {
+            deed.does == Does::Read && field.is_some_and(|one| deed.of.contains(one))
+        })
     }
 
     /// How a value that the code fixes stands to it.
@@ -152,7 +155,7 @@ impl<'f> Limit<'f> {
         let consts = match self {
             Self::Fixed => return Stands::So(Sides::SAME),
             Self::Constants(consts) => consts,
-            Self::Step(_) => return Stands::Untold,
+            Self::Steps(_) => return Stands::Untold,
         };
         if path.is_some_and(|path| consts.contains(path)) {
             return Stands::So(Sides::SAME);

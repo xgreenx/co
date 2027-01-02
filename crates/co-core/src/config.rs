@@ -659,9 +659,14 @@ impl Build {
         let own = role
             .and_then(|role| roles.role.get(role))
             .and_then(|prompt| prompt.compact_at);
-        Ok(roles.compact_at.map(|window| Compaction {
-            window,
-            at: own.unwrap_or(window),
+        Ok(roles.compact_at.map(|window| {
+            let at = own.unwrap_or(window);
+            let review = roles.review_compact_at.unwrap_or(window);
+            Compaction {
+                window,
+                at,
+                review: review.max(at),
+            }
         }))
     }
 

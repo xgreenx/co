@@ -40,4 +40,7 @@ pub mod typed;
 
 pub use added::Added;
 pub use content::Content;
-pub use context::Call;
+pub use context::{
+    Call,
+    ContextSize,
+};

@@ -20,6 +20,7 @@ use super::{
     OwnerCell,
     RowState,
     Wait,
+    WordLack,
 };
 use crate::{
     called::called,
@@ -242,6 +243,13 @@ impl Next {
                 lists: true,
             },
             Next::Come(wait @ Wait::State(_)) => whole(wait.to_string()),
+            Next::Come(Wait::Word { lacks, .. }) => {
+                whole(match lacks.iter().all(WordLack::is_the_owners) {
+                    true => "waits for your answer on what it does otherwise than you said",
+                    false => "waits until its lead has said what it does otherwise than you said",
+                }
+                .to_owned())
+            }
             Next::Build(step) => whole(format!(
                 "is being written, step {} of {}",
                 step.number, step.all
@@ -269,6 +277,9 @@ impl Next {
                 );
             }
             Next::Come(Wait::For(_)) => "it waited for",
+            Next::Come(Wait::Word { .. }) => {
+                "it waited for what it does otherwise than you said"
+            }
             Next::Begin(_) => "nobody had begun it",
             Next::Write => "it was being written",
             Next::Finish => "it was a draft, not finished yet",

@@ -49,9 +49,12 @@ use co_ledger::{
         KeptLedger,
         Ledger,
         Message,
+        Place,
+        Placed,
         RowName,
         Spoken,
         Tie,
+        WordGiven,
     },
 };
 use co_messages::{
@@ -123,6 +126,7 @@ use co_page::{
         End,
         Entry,
         LateRow,
+        NoWork,
         Reads,
         Settled,
         Stands,
@@ -151,7 +155,10 @@ use crate::{
         Page,
         at,
     },
-    decisions::cart,
+    decisions::{
+        cart,
+        no_word,
+    },
     members::{
         Staff,
         row,
@@ -730,6 +737,47 @@ fn a_decision_stands_at_the_words_of_its_moment_or_brings_them() {
         ]
     );
     assert_eq!((talk.next, talk.hidden), (None, 0));
+}
+
+/// Breaks: leave out a sentence that got no work, or why; or show one that a further decision takes as one without work.
+#[test]
+fn a_decision_names_the_sentences_that_get_no_work() {
+    let said = Said::open();
+    let intake = saying("2026-12-17T09:30Z", "Yes, red. Thanks. And big.");
+    said.page.write("T-0001", "intake.md", &intake);
+    said.page.says([cart()]);
+    let placed = [
+        ("Yes, red.", Place::Settled),
+        ("Thanks.", Place::NoWish),
+        ("And big.", Place::Follows),
+    ];
+    let places = placed.map(|(sentence, place)| Placed {
+        sentence: sentence.to_owned(),
+        place,
+        left: vec![sentence.to_owned()],
+    });
+    said.page.word(WordGiven {
+        places: places.into(),
+        ..no_word()
+    });
+
+    let talk = said.of("T-0001");
+
+    let Some(What::Said { settled, .. }) = talk.entries.last().map(|entry| &entry.what)
+    else {
+        panic!("a saying")
+    };
+    let [Settled { without_work, .. }] = &settled[..] else {
+        panic!("one decision")
+    };
+    let without: Vec<_> = without_work
+        .iter()
+        .map(|one| (one.text.as_str(), one.why))
+        .collect();
+    assert_eq!(
+        without,
+        [("Yes, red.", NoWork::Settled), ("Thanks.", NoWork::NoWish)]
+    );
 }
 
 /// Break: show a decision that was replaced as one that holds, or one whose replacement the page may not show.

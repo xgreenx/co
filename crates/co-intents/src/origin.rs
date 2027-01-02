@@ -159,6 +159,24 @@ impl<'f> Source<'f> {
             ..Self::default()
         }
     }
+
+    /// Takes in what another names.
+    pub(crate) fn join(&mut self, other: Self) {
+        let Self {
+            calls,
+            makes,
+            reads,
+            sets,
+            consts,
+            fixed,
+        } = other;
+        self.calls.extend(calls);
+        self.makes.extend(makes);
+        self.reads.extend(reads);
+        self.sets.extend(sets);
+        self.consts.extend(consts);
+        self.fixed |= fixed;
+    }
 }
 
 impl Source<'_> {
@@ -283,20 +301,7 @@ impl<'p, 'f> Origin<'p, 'f> {
 
     /// Takes in what another source names.
     pub(crate) fn join(&mut self, other: Self) {
-        let Source {
-            calls,
-            makes,
-            reads,
-            sets,
-            consts,
-            fixed,
-        } = other.source;
-        self.source.calls.extend(calls);
-        self.source.makes.extend(makes);
-        self.source.reads.extend(reads);
-        self.source.sets.extend(sets);
-        self.source.consts.extend(consts);
-        self.source.fixed |= fixed;
+        self.source.join(other.source);
     }
 
     /// The ways of `thing` as it is at `spot`.

@@ -7,6 +7,7 @@ use std::{
 };
 
 use co_core::{
+    Build,
     Refusal,
     TaskId,
 };
@@ -45,14 +46,15 @@ pub(crate) struct Lineup {
 }
 
 impl Lineup {
-    /// That of `tasks`, with their questions as `told` tells them.
+    /// That of `tasks`, with their questions as `told` tells them and the settings of `build`.
     pub(crate) fn of(
         store: &ReadStore,
         orders: Orders,
         tasks: &[Arc<Task>],
         told: &TaskQuestions,
+        build: &Build,
     ) -> Result<Lineup, Refusal> {
-        let now = RowsNow::told(store, tasks, told)?;
+        let now = RowsNow::told(store, tasks, told, build)?;
         let open = || tasks.iter().filter(|task| task.open());
         let mut rows = HashMap::new();
         for task in open() {

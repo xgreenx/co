@@ -39,6 +39,7 @@ use crate::{
     conclusion::Conclusion,
     config::Group,
     details::Details,
+    difference::DifferenceId,
     ids::TaskId,
     named,
     orbit::Orbit,
@@ -610,6 +611,9 @@ pub struct PointAnswered {
     /// The question that asks the owner whether it may be changed so; none for another answer, and until he is asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<QuestionId>,
+    /// The difference from the owner's order that the change is, which asks him by itself; none for another answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difference: Option<DifferenceId>,
 }
 
 /// A row of the task's plan ended.

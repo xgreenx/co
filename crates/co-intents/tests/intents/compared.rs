@@ -104,6 +104,13 @@ fn each_side_is_told_from_the_others() {
         told([("field_itself", Holds)])
     );
     assert_eq!(
+        of(
+            "field_itself",
+            "at most call of limit or read of Limits.most"
+        ),
+        told([("field_itself", Holds)])
+    );
+    assert_eq!(
         of("field_itself", "less than read of Limits.most"),
         told([("field_itself", Not)])
     );

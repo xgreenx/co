@@ -398,6 +398,7 @@ fn a_piece_that_rests_has_no_time_that_anybody_can_tell() {
             .parse()
             .expect("an answer"),
         asked: None,
+        difference: None,
     };
     asks.log("T-0001", 5, "local_dev", otherwise.into());
     assert_eq!(at_least(&asks, &taken, &behind), [true, true]);

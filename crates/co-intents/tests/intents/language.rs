@@ -27,7 +27,7 @@ fn a_wrong_word_is_named_with_its_place() {
     );
     assert_eq!(
         misread("check it\nfind calls of a"),
-        "line 2, column 6: `call of`, `make of`, `set of`, `read of`, `way out of`, `match on`, `crash` or `fn` is \
+        "line 2, column 6: `call of`, `make of`, `set of`, `read of`, a group, `way out of`, `match on`, `crash` or `fn` is \
          expected, not `calls`; did you mean `call`?"
     );
     assert_eq!(

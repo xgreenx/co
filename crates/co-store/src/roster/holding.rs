@@ -410,6 +410,17 @@ impl Roster {
         self.told_of(session, conversation).0
     }
 
+    /// What the content knows that lies under the name `conversation` in the chat of `session`: of one that is lent to it for a
+    /// summary what is summed up, else what its own conversation knows.
+    pub fn lies_in(&self, session: &str, conversation: &str) -> &[Action] {
+        let running = self.running.get(session);
+        let runs = running.is_some_and(|running| running.conversation == conversation);
+        match self.lent.get(session).filter(|_| runs) {
+            Some(lent) => &lent.actions,
+            None => self.known_to(session, conversation),
+        }
+    }
+
     /// All that `conversation` knows in the chat of `session`, and whether the daemon began it: by its own newest line, where
     /// [`Roster::content`] goes by the newest of all that one action keeps.
     pub fn told_of(&self, session: &str, conversation: &str) -> (&[Action], bool) {

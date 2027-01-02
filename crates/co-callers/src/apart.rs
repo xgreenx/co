@@ -21,10 +21,13 @@ mod walk;
 pub use alone::Alone;
 pub use by_name::{
     Around,
+    CompiledLines,
     Listed,
     Meant,
     NearTests,
+    Nearest,
     OnLines,
+    Written,
 };
 pub use change::{
     Change,

@@ -69,6 +69,26 @@ fn the_exit_code_tells_whether_all_hold() {
     );
 }
 
+#[test]
+fn a_list_of_groups_is_read_from_a_file() {
+    let folder = facts();
+    let lists = TempDir::new().expect("a folder");
+    let list = lists.path().join("groups");
+    let list = list.to_str().expect("a path");
+    let check = "check it\nfind made\nmust not in act\n";
+    fs::write(list, "group made\nmake of Record\n").expect("the list");
+    let called = |options: &[&str]| called_with(options, folder.path(), check);
+    assert_eq!(called(&["--groups", list]).0, Some(0));
+    assert_eq!(called(&[]).0, Some(2));
+    fs::write(list, "made\n").expect("the list");
+    let (code, _, err) = called(&["--groups", list]);
+    assert_eq!(code, Some(2));
+    assert!(
+        err.starts_with(&format!("{list}: line 1, column 1: ")),
+        "{err}"
+    );
+}
+
 /// Nothing was asked, so nothing holds.
 #[test]
 fn a_file_without_a_check_is_refused() {

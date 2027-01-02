@@ -3,6 +3,7 @@
 
 mod change;
 mod compared;
+mod groups;
 mod language;
 mod library;
 mod made;

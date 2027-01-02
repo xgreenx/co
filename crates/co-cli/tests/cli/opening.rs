@@ -267,7 +267,8 @@ impl LaysAgain for Prints {
 
 /// A reviewer's conversation is compacted. Breaks: give nothing for an open review, or something for another conversation or a
 /// review that is over; keep a start without a look, or one that leaves no room, which is compacted again at once; take what
-/// the model read after its first answer for the start; or lay a review that has no room and not say what to run.
+/// the model read after its first answer for the start; lay a review that has no room and not say what to run; or measure a
+/// conversation of a review by the size of work.
 #[test]
 fn a_compacted_conversation_gets_its_open_review_again() -> Outcome {
     let case = Case::open()?;
@@ -282,7 +283,7 @@ fn a_compacted_conversation_gets_its_open_review_again() -> Outcome {
         change: pull(URL).into(),
         said: "yours".to_owned(),
         reads: Scope::Whole,
-        action: Some(action),
+        action: Some(action.clone()),
         moves: false,
     };
     let asks =
@@ -347,7 +348,8 @@ fn a_compacted_conversation_gets_its_open_review_again() -> Outcome {
         assert_eq!(asked.last(), Some(&BTreeSet::new()));
         Ok(())
     };
-    whole(&format!("{laid}\n{}", Case::call(390_000)))?;
+    let long = format!("{laid}\n{}", Case::call(390_000));
+    whole(&long)?;
     whole(&format!("{other}\n{}", Case::call(60_000)))?;
     whole(&format!("{}{laid}\n", Case::call(60_000)))?;
 
@@ -360,6 +362,16 @@ fn a_compacted_conversation_gets_its_open_review_again() -> Outcome {
     assert_eq!(unread.calls, Vec::new());
     let run = format!("Run `co pr take {URL}` before your next step");
     assert!(unread.says.contains(&run), "{}", unread.says);
+
+    case.begins_for(&action)?;
+    case.holds(&long)?;
+    let (kept, _) = relaid(10, RUNS)?;
+    let keeps = kept.ok_or("a review")?.keeps;
+    assert_eq!(
+        keeps.as_deref(),
+        Some("toolu_1n0"),
+        "a review has more room"
+    );
     Ok(())
 }
 
@@ -900,7 +912,7 @@ fn a_review_lies_behind_the_rules_that_its_reader_works_by() -> Outcome {
     Ok(())
 }
 
-/// Claude Code shortens the chat at 400,000 tokens, and a text takes 400 of them for 1,000 bytes. Breaks: say of a review that fits that
+/// A chat that reviews is shortened at 600,000 tokens, and a text takes 400 of them for 1,000 bytes. Breaks: say of a review that fits that
 /// it does not; take bytes for tokens; leave out what the chat holds, or what each begins with where no call tells; or say it of a row.
 #[test]
 fn a_review_that_fills_its_chat_says_how_large_it_is() -> Outcome {
@@ -927,19 +939,19 @@ fn a_review_that_fills_its_chat_says_how_large_it_is() -> Outcome {
         Some(Crowded {
             laid,
             held,
-            most: 400_000,
+            most: 600_000,
         })
     };
-    assert_eq!(crowded(&review, 147_500, Some(300_000))?, None);
-    assert_eq!(crowded(&row, 150_000, Some(300_000))?, None, "a row");
+    assert_eq!(crowded(&review, 147_500, Some(480_000))?, None);
+    assert_eq!(crowded(&row, 150_000, Some(480_000))?, None, "a row");
     assert_eq!(
-        crowded(&review, 150_000, Some(300_000))?,
-        says(60_000, 300_000)
+        crowded(&review, 150_000, Some(480_000))?,
+        says(60_000, 480_000)
     );
-    assert_eq!(crowded(&review, 772_500, None)?, None);
+    assert_eq!(crowded(&review, 1_222_500, None)?, None);
     assert_eq!(
-        crowded(&review, 775_000, None)?,
-        says(310_000, Crowded::BEGINS)
+        crowded(&review, 1_225_000, None)?,
+        says(490_000, Crowded::BEGINS)
     );
     Ok(())
 }

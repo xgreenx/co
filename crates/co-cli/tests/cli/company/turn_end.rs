@@ -305,7 +305,51 @@ fn a_manager_whom_only_a_task_names_keeps_its_longer_conversation() {
     );
     let ran = case.co("manager", &["hook", "compact"], &input);
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-    assert!(ran.out.contains("is compacted at 600000"), "{}", ran.out);
+    assert!(
+        ran.out.contains("is compacted once a call read 600000"),
+        "{}",
+        ran.out
+    );
+}
+
+/// Breaks: shorten a conversation of a review where one of work is; hold one of work as long; shorten it where the daemon does not
+/// say what it holds; or name no next piece to a member whose review has room for more.
+#[test]
+fn a_conversation_that_holds_a_review_is_compacted_later() {
+    let case = Case::new();
+    let transcript = case.home.path().join("dev-9.jsonl");
+    case.hire("dev-9", "developer");
+    let role =
+        Lines::of(&Home::at(case.home.path())).renew("claude-dev-9", Some("developer"));
+    role.expect("its role");
+    let hook = |event: &str, args: &[&str]| {
+        let input = format!(
+            r#"{{"hook_event_name": "{event}", "session_id": "claude-dev-9", "transcript_path": {transcript:?}}}"#
+        );
+        let ran = case.co("dev-9", args, &input);
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        ran.out
+    };
+    let waits = |tokens: u64| {
+        let usage = format!(r#"{{"usage":{{"input_tokens":{tokens}}}}}"#);
+        let call = format!("{{\"type\":\"assistant\",\"message\":{usage}}}\n");
+        fs::write(&transcript, call).expect("a transcript");
+        let said = hook("PreCompact", &["hook", "compact"]);
+        assert!(
+            said.is_empty() || said.contains("compacted once a call read 600000"),
+            "{said}"
+        );
+        !said.is_empty()
+    };
+    let names_piece = || hook("Stop", &["hook", "stop"]).contains(PIECE);
+    assert!(waits(390_000), "no daemon says what it holds");
+    let post = case.daemon();
+    assert!(!waits(390_000), "it works on a row");
+    assert!(!names_piece(), "it is nearly full");
+    post.1.lock().expect("the queue").reviews = Some("claude-dev-9".to_owned());
+    assert!(!waits(600_000), "it has the size of a review");
+    assert!(waits(390_000), "it reviews");
+    assert!(names_piece(), "it has room");
 }
 
 /// Break: start the marks over at each start, and a chat that comes back to its conversation is told all of it again.

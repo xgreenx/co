@@ -6,7 +6,7 @@
 //! wait moves on. `hook prompt` adds the member's unread messages beside its next prompt, `hook post` to its next tool
 //! result, and `hook failed` to that of a call that failed, where it also says when a command's output lost its end.
 //! A call with `--last` that went through ends the turn there: `hook post` asks what `hook stop` would.
-//! `hook compact` puts a compaction off until the conversation has the size of its member's role.
+//! `hook compact` puts a compaction off until the conversation has the size of its member's role, or of the review that it holds.
 //! `hook write` refuses a write into Claude Code's own memory folders.
 //! `hook triggers` prints where the plain trigger rules of `build/triggers.toml` fire in a conversation's transcript.
 //! `hook settings` prints the settings that call them, and `hook clones` git's settings for the clones of the
@@ -117,6 +117,10 @@ use crate::{
     Open,
     cmd::{
         hook::{
+            answers::{
+                BringHook,
+                BroughtHook,
+            },
             compact::{
                 CompactHook,
                 Fullness,
@@ -182,14 +186,21 @@ pub enum Hook {
     /// a command's long output it gives its two ends and the path of a file with all of it; a review that `co pr take`
     /// printed in the call stays whole. Where the call was the turn's last act, `--last`, and went through, it ends the turn,
     /// or adds what the Stop hook would hold it for. The answer that `co code` kept in the call goes whole behind its output, a
-    /// subagent's too. Else nothing.
+    /// subagent's too, where the session's mod did not bring it before. Else nothing.
     Post(PostHook),
+    /// For the session's mod, behind a command and at the start of a turn: reads the call on standard input, as `hook post` does,
+    /// with the files that the mod holds and the tokens that the conversation has left, and prints as a list of `file` and `text`
+    /// each answer of `co code` that waits for its reader, whole.
+    Bring(BringHook),
+    /// For the session's mod, once a request of the model carried answers: reads their `files` on standard input and notes that
+    /// the conversation holds them.
+    Brought(BroughtHook),
     /// Claude Code's PostToolUseFailure hook: reads its input on standard input and, when a failed command's output
     /// may have lost its end to what Claude Code keeps of one, says so beside it, and adds the caller's unread messages as
     /// `hook post` does; else nothing.
     Failed(FailedHook),
     /// Claude Code's PreCompact hook: reads its input on standard input and, while the conversation is under the size
-    /// that `build/roles.toml` names for its member's role, prints a block that puts the compaction off; else nothing.
+    /// that `build/roles.toml` names for its member's role, or for a review that it holds, prints a block that puts the compaction off; else nothing.
     Compact(CompactHook),
     /// Claude Code's UserPromptSubmit hook: `hook post`'s answer, as text added beside the prompt. A co without this
     /// name records no message as posted: Claude Code refuses a prompt's text that names a tool's event.
@@ -222,6 +233,8 @@ impl Command for HookArgs {
         match self {
             HookArgs::Hook(Hook::Stop(stop)) => stop.run(ctx),
             HookArgs::Hook(Hook::Post(post) | Hook::Prompt(post)) => post.run(ctx),
+            HookArgs::Hook(Hook::Bring(bring)) => bring.run(ctx),
+            HookArgs::Hook(Hook::Brought(brought)) => brought.run(ctx),
             HookArgs::Hook(Hook::Failed(failed)) => failed.run(ctx),
             HookArgs::Hook(Hook::Compact(compact)) => compact.run(ctx),
             HookArgs::Hook(Hook::Write(write)) => write.run(ctx),
@@ -686,7 +699,7 @@ impl StopInput {
         daemon: &impl Daemon,
         by: EndsBy<'_>,
     ) -> Option<String> {
-        let full = self.is_nearly_full(ctx).unwrap_or_else(|error| {
+        let full = self.is_nearly_full(ctx, by).unwrap_or_else(|error| {
             tracing::warn!(%error, "co hook stop: how full the conversation is was not read");
             true
         });
@@ -716,7 +729,7 @@ impl StopInput {
     }
 
     /// Whether the conversation is compacted soon; not where nothing says at which size, or how large it is.
-    fn is_nearly_full(&self, ctx: &Context<'_>) -> Result<bool, Refusal> {
+    fn is_nearly_full(&self, ctx: &Context<'_>, by: EndsBy<'_>) -> Result<bool, Refusal> {
         let conversation = self
             .session_id
             .as_deref()
@@ -725,7 +738,7 @@ impl StopInput {
         else {
             return Ok(false);
         };
-        let full = Fullness::of(ctx, &conversation, path.clone())?;
+        let full = Fullness::of(ctx, &conversation, path.clone(), by.deadline())?;
         Ok(full.is_some_and(|full| full.compaction.is_near(full.tokens)))
     }
 

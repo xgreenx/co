@@ -577,7 +577,7 @@ impl Stop {
     }
 
     /// Who lifts it.
-    pub(crate) fn mover(&self) -> Mover {
+    pub fn mover(&self) -> Mover {
         self.by.clone().unwrap_or_else(|| self.kind.mover())
     }
 

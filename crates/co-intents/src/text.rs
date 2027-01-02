@@ -5,6 +5,7 @@ use crate::{
     compared::Sides,
     facts::Misfit,
     fate::Fate,
+    groups::Groups,
     names::near,
     truth::Asked,
 };
@@ -34,7 +35,7 @@ pub enum Wrong {
         /// What does; empty at the line's end.
         found: String,
         /// The word that is nearest to it, where one is near.
-        meant: Option<&'static str>,
+        meant: Option<String>,
     },
     /// A line of a check stands before the first `check`.
     #[error("a check begins with a line `check` and its name")]
@@ -51,6 +52,26 @@ pub enum Wrong {
     /// Only a call gives a case.
     #[error("only a call gives a case: `after call of F gave Ok`")]
     Caseless,
+    /// A way comes through functions alone.
+    #[error(
+        "a way comes through functions alone, and the group `{0}` has other steps too"
+    )]
+    Uncalled(String),
+    /// A step stands in a list of groups before the first `group`.
+    #[error("a step of a list stands behind a line `group` and its name")]
+    Ungrouped,
+    /// A group has no step.
+    #[error("the group has no step: what does its name stand for?")]
+    Stepless,
+    /// Two groups have this name.
+    #[error("the list has a group `{0}` already")]
+    Twice(String),
+    /// A group's name holds a word that it cannot.
+    #[error(
+        "`{0}` can't stand there in a group's name: that has words of letters, digits, `-` and `_`, begins with none that begins a line's \
+         part, such as `call`, and holds no `or`, `gave` and `here`"
+    )]
+    Taken(String),
     /// It is asked of a place that has no such thing.
     #[error("`{asked}` is asked of `{of}` alone")]
     Unfit {
@@ -73,7 +94,7 @@ impl fmt::Display for Quoted<'_> {
     }
 }
 
-struct Meant<'a>(&'a Option<&'static str>);
+struct Meant<'a>(&'a Option<String>);
 
 impl fmt::Display for Meant<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -104,7 +125,7 @@ pub(crate) struct Name {
 }
 
 /// What a step does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Does {
     Call,
     Make,
@@ -118,13 +139,22 @@ pub(crate) struct Step {
     pub(crate) does: Does,
     /// The path of a field is written as `T.f`, and stands here as `T::f`.
     pub(crate) name: Name,
+    /// The group that it is of, where the check says that one.
+    pub(crate) group: Option<Name>,
+}
+
+impl Step {
+    /// What the check says for it.
+    pub(crate) fn said(&self) -> &Name {
+        self.group.as_ref().unwrap_or(&self.name)
+    }
 }
 
 /// The places that a check is about.
 #[derive(Debug)]
 pub(crate) enum Find {
-    /// Where the code does this.
-    Steps(Step),
+    /// Where the code does one of these.
+    Steps(Vec<Step>),
     /// Where a function's answer is set.
     WaysOut(Name),
     /// Where the code branches by an enum's variants.
@@ -153,20 +183,20 @@ pub(crate) struct Condition {
 /// What is asked of the ways to a place.
 #[derive(Debug)]
 pub(crate) enum Ask {
-    /// The step was done before, by this case of its answer where one is given.
+    /// One of the steps was done before, by this case of its answer where one is given.
     After {
-        step: Step,
+        steps: Vec<Step>,
         gave: Option<Case>,
         /// Whether the function itself has to do it.
         here: bool,
     },
-    /// The step is done behind it.
+    /// One of the steps is done behind it.
     Then {
-        step: Step,
+        steps: Vec<Step>,
         here: bool,
     },
-    /// The way comes through this function.
-    In(Name),
+    /// The way comes through a function that one of these names.
+    In(Vec<Step>),
     /// It stands in a file whose path begins so.
     Below(Name),
     InLoop,
@@ -188,7 +218,7 @@ pub(crate) enum Ask {
 /// What a value is made of.
 #[derive(Debug)]
 pub(crate) enum From {
-    Step(Step),
+    Steps(Vec<Step>),
     Constant(Name),
     Fixed,
 }
@@ -203,10 +233,15 @@ impl Line {
 impl Check {
     /// The checks of a text. What stands behind a `#` is left out.
     pub fn read(text: &str) -> Result<Vec<Self>, Misread> {
+        Self::read_with(text, &Groups::default())
+    }
+
+    /// The same, where the name of one of these groups may stand in the place of a step.
+    pub fn read_with(text: &str, groups: &Groups) -> Result<Vec<Self>, Misread> {
         let mut checks = Vec::new();
         let mut open: Option<Draft> = None;
         for (at, line) in text.lines().enumerate() {
-            let mut words = Words::of(at + 1, line);
+            let mut words = Words::of(at + 1, line, groups);
             let Some(first) = words.next() else { continue };
             if first.said == "check" {
                 if let Some(draft) = open.take() {
@@ -298,7 +333,7 @@ impl Ask {
                 "arg",
                 "call of`, `make of`, `set of` and `crash",
                 match find {
-                    Find::Steps(step) => step.does != Does::Read,
+                    Find::Steps(steps) => steps.iter().all(|one| one.does != Does::Read),
                     Find::Crashes(_) => true,
                     Find::WaysOut(_) | Find::Matches(_) | Find::Functions(_) => false,
                 },
@@ -310,7 +345,7 @@ impl Ask {
                     Fate::HandedOn => "result handed on",
                 },
                 "call of",
-                matches!(find, Find::Steps(step) if step.does == Does::Call),
+                matches!(find, Find::Steps(steps) if steps.iter().all(|one| one.does == Does::Call)),
             ),
             Self::NamesCases(None) => (
                 "names every case",
@@ -331,7 +366,7 @@ impl Ask {
 }
 
 impl Name {
-    fn wrong(&self, wrong: Wrong) -> Misread {
+    pub(crate) fn wrong(&self, wrong: Wrong) -> Misread {
         Misread {
             line: self.line,
             column: self.column,
@@ -340,7 +375,7 @@ impl Name {
     }
 
     /// Another word belongs here, one of `words` for example.
-    fn unexpected(&self, expected: &'static str, words: &[&'static str]) -> Misread {
+    fn unexpected(&self, expected: &'static str, words: &[&str]) -> Misread {
         let other = OTHERS.iter().find(|(said, _)| *said == self.said);
         self.wrong(Wrong::Word {
             expected,
@@ -348,7 +383,8 @@ impl Name {
             meant: other
                 .map(|(_, word)| *word)
                 .filter(|word| words.contains(word))
-                .or_else(|| near(&self.said, words.iter().copied()).first().copied()),
+                .or_else(|| near(&self.said, words.iter().copied()).first().copied())
+                .map(str::to_owned),
         })
     }
 }
@@ -381,16 +417,22 @@ fn case_of(said: &str) -> Option<Case> {
 }
 
 /// The words of a line that are still to be read.
-struct Words<'t> {
+pub(crate) struct Words<'t> {
     line: usize,
     text: &'t str,
     at: usize,
+    groups: &'t Groups,
 }
 
 impl<'t> Words<'t> {
-    fn of(line: usize, text: &'t str) -> Self {
+    pub(crate) fn of(line: usize, text: &'t str, groups: &'t Groups) -> Self {
         let text = text.split('#').next().unwrap_or_default().trim_end();
-        Self { line, text, at: 0 }
+        Self {
+            line,
+            text,
+            at: 0,
+            groups,
+        }
     }
 
     fn column(&self, at: usize) -> usize {
@@ -398,7 +440,7 @@ impl<'t> Words<'t> {
     }
 
     /// The next word, which stays to be read.
-    fn peek(&self) -> Option<(Name, usize)> {
+    pub(crate) fn peek(&self) -> Option<(Name, usize)> {
         let rest = &self.text[self.at..];
         let from = self.at + (rest.len() - rest.trim_start().len());
         let said = self.text[from..].split_whitespace().next()?;
@@ -410,7 +452,7 @@ impl<'t> Words<'t> {
         Some((name, from + said.len()))
     }
 
-    fn next(&mut self) -> Option<Name> {
+    pub(crate) fn next(&mut self) -> Option<Name> {
         let (name, end) = self.peek()?;
         self.at = end;
         Some(name)
@@ -421,7 +463,7 @@ impl<'t> Words<'t> {
     }
 
     /// Why the line ends too early.
-    fn nothing(&self, expected: &'static str) -> Misread {
+    pub(crate) fn nothing(&self, expected: &'static str) -> Misread {
         Misread {
             line: self.line,
             column: self.column(self.text.len()),
@@ -452,7 +494,7 @@ impl<'t> Words<'t> {
         self.want("a name such as `Store::write`")
     }
 
-    fn end(mut self) -> Result<(), Misread> {
+    pub(crate) fn end(mut self) -> Result<(), Misread> {
         match self.next() {
             Some(word) => Err(word.unexpected("the end of the line or `or`", &[])),
             None => Ok(()),
@@ -461,11 +503,14 @@ impl<'t> Words<'t> {
 
     /// Whether the next word is this one, which is read then.
     fn takes(&mut self, word: &str) -> bool {
-        let next = self.peek().filter(|(name, _)| name.said == word);
-        if let Some((_, end)) = &next {
-            self.at = *end;
-        }
-        next.is_some()
+        self.takes_named(word).is_some()
+    }
+
+    /// The next word where it is this one, which is read then.
+    pub(crate) fn takes_named(&mut self, word: &str) -> Option<Name> {
+        let (name, end) = self.peek().filter(|(name, _)| name.said == word)?;
+        self.at = end;
+        Some(name)
     }
 
     /// A step, whose first word is read.
@@ -483,27 +528,92 @@ impl<'t> Words<'t> {
                 name
             }
         };
-        Ok(Step { does, name })
+        Ok(Step {
+            does,
+            name,
+            group: None,
+        })
     }
 
-    /// The step that begins with this word, where one does.
-    fn steps_by(&mut self, first: &Name) -> Option<Result<Step, Misread>> {
+    /// The steps of the group whose name stands here, the longest where several do.
+    fn group(&mut self) -> Option<Vec<Step>> {
+        let (mut name, _) = self.peek()?;
+        let start = self.at;
+        let mut words: Vec<String> = Vec::new();
+        let mut found = None;
+        while let Some(word) = self.next() {
+            words.push(word.said);
+            let said = words.join(" ");
+            if let Some(steps) = self.groups.steps(&said) {
+                found = Some((self.at, said, steps));
+            }
+        }
+        self.at = start;
+        let (end, said, steps) = found?;
+        self.at = end;
+        name.said = said;
+        let steps = steps.iter().cloned().map(|step| Step {
+            group: Some(name.clone()),
+            ..step
+        });
+        Some(steps.collect())
+    }
+
+    /// The step or the group that stands here, where one does.
+    fn step_or_group(&mut self) -> Result<Option<Vec<Step>>, Misread> {
+        if let Some(steps) = self.group() {
+            return Ok(Some(steps));
+        }
+        let Some((first, end)) = self.peek() else {
+            return Ok(None);
+        };
         let does = match first.said.as_str() {
             "call" => Does::Call,
             "make" => Does::Make,
             "set" => Does::Set,
             "read" => Does::Read,
-            _ => return None,
+            _ => return Ok(None),
         };
-        Some(self.step(does))
+        self.at = end;
+        Ok(Some(vec![self.step(does)?]))
+    }
+
+    /// The same with all that follow behind an `or`. What else stands behind one is left to be read.
+    fn steps(&mut self) -> Result<Option<Vec<Step>>, Misread> {
+        let Some(mut all) = self.step_or_group()? else {
+            return Ok(None);
+        };
+        loop {
+            let before = self.at;
+            let more = match self.takes("or") {
+                true => self.step_or_group()?,
+                false => None,
+            };
+            let Some(more) = more else {
+                self.at = before;
+                return Ok(Some(all));
+            };
+            all.extend(more);
+        }
+    }
+
+    /// What is wrong with `word`, where a step, a group or one of `words` belongs.
+    fn no_step(
+        &self,
+        word: &Name,
+        expected: &'static str,
+        words: &[&'static str],
+    ) -> Misread {
+        let words: Vec<&str> = words.iter().copied().chain(self.groups.names()).collect();
+        word.unexpected(expected, &words)
     }
 
     fn find(&mut self) -> Result<Find, Misread> {
-        let expected = "`call of`, `make of`, `set of`, `read of`, `way out of`, `match on`, `crash` or `fn`";
-        let first = self.want(expected)?;
-        if let Some(step) = self.steps_by(&first) {
-            return Ok(Find::Steps(step?));
+        let expected = "`call of`, `make of`, `set of`, `read of`, a group, `way out of`, `match on`, `crash` or `fn`";
+        if let Some(steps) = self.steps()? {
+            return Ok(Find::Steps(steps));
         }
+        let first = self.want(expected)?;
         if first.said == "crash" {
             return self.crash();
         }
@@ -514,7 +624,7 @@ impl<'t> Words<'t> {
             _ => {
                 let words =
                     ["call", "make", "set", "read", "way", "match", "crash", "fn"];
-                return Err(first.unexpected(expected, &words));
+                return Err(self.no_step(&first, expected, &words));
             }
         };
         if let Some(rest) = rest {
@@ -564,13 +674,17 @@ impl<'t> Words<'t> {
             self.all(second, expected)?;
         }
         let limit = self.from()?;
-        match &limit {
-            From::Step(step) if matches!(step.does, Does::Make | Does::Set) => {
-                let expected = "`call of`, `read of`, `const` or `a fixed value`";
-                Err(step.name.unexpected(expected, &[]))
-            }
-            _ => Ok(Ask::Compared(which, Some((sides, limit)))),
+        let wrong = match &limit {
+            From::Steps(steps) => steps
+                .iter()
+                .find(|step| matches!(step.does, Does::Make | Does::Set)),
+            From::Constant(_) | From::Fixed => None,
+        };
+        if let Some(step) = wrong {
+            let expected = "`call of`, `read of`, `const` or `a fixed value`";
+            return Err(step.name.unexpected(expected, &[]));
         }
+        Ok(Ask::Compared(which, Some((sides, limit))))
     }
 
     /// One condition, or several with `or` between them.
@@ -594,9 +708,9 @@ impl<'t> Words<'t> {
         let first = self.want(expected)?;
         let ask = match first.said.as_str() {
             "after" => {
-                let step = self.a_step()?;
+                let steps = self.a_step()?;
                 let gave = match self.takes("gave") {
-                    true if step.does != Does::Call => {
+                    true if steps.iter().any(|one| one.does != Does::Call) => {
                         return Err(first.wrong(Wrong::Caseless));
                     }
                     true => {
@@ -608,23 +722,39 @@ impl<'t> Words<'t> {
                     false => None,
                 };
                 let here = self.takes("here");
-                Ask::After { step, gave, here }
+                Ask::After { steps, gave, here }
             }
             "then" => {
-                let step = self.a_step()?;
+                let steps = self.a_step()?;
                 let here = self.takes("here");
-                Ask::Then { step, here }
+                Ask::Then { steps, here }
             }
             "in" => {
-                let place =
-                    self.want("a function, a folder such as `crates/x/`, or `a loop`")?;
+                if let Some(steps) = self.group() {
+                    let other = steps.iter().find(|one| one.does != Does::Call);
+                    if let Some(other) = other.map(Step::said) {
+                        return Err(other.wrong(Wrong::Uncalled(other.said.clone())));
+                    }
+                    return Ok(Condition {
+                        how,
+                        ask: Ask::In(steps),
+                        at,
+                    });
+                }
+                let place = self.want(
+                    "a function, a group, a folder such as `crates/x/`, or `a loop`",
+                )?;
                 match place.said.as_str() {
                     "a" => {
                         self.all("loop", "`loop`")?;
                         Ask::InLoop
                     }
                     path if path.contains('/') => Ask::Below(place),
-                    _ => Ask::In(place),
+                    _ => Ask::In(vec![Step {
+                        does: Does::Call,
+                        name: place,
+                        group: None,
+                    }]),
                 }
             }
             "arg" => {
@@ -668,21 +798,22 @@ impl<'t> Words<'t> {
         Ok(Condition { how, ask, at })
     }
 
-    fn a_step(&mut self) -> Result<Step, Misread> {
-        let expected = "`call of`, `make of`, `set of` or `read of`";
+    /// The steps that have to stand here.
+    pub(crate) fn a_step(&mut self) -> Result<Vec<Step>, Misread> {
+        let expected = "`call of`, `make of`, `set of`, `read of` or a group";
+        if let Some(steps) = self.steps()? {
+            return Ok(steps);
+        }
         let first = self.want(expected)?;
-        self.steps_by(&first).unwrap_or_else(|| {
-            Err(first.unexpected(expected, &["call", "make", "set", "read"]))
-        })
+        Err(self.no_step(&first, expected, &["call", "make", "set", "read"]))
     }
 
     fn from(&mut self) -> Result<From, Misread> {
-        let expected =
-            "`call of`, `make of`, `set of`, `read of`, `const` or `a fixed value`";
-        let first = self.want(expected)?;
-        if let Some(step) = self.steps_by(&first) {
-            return Ok(From::Step(step?));
+        let expected = "`call of`, `make of`, `set of`, `read of`, a group, `const` or `a fixed value`";
+        if let Some(steps) = self.steps()? {
+            return Ok(From::Steps(steps));
         }
+        let first = self.want(expected)?;
         match first.said.as_str() {
             "const" => Ok(From::Constant(
                 self.want("a constant such as `Duration::MAX`")?,
@@ -693,7 +824,7 @@ impl<'t> Words<'t> {
             }
             _ => {
                 let words = ["call", "make", "set", "read", "const", "a"];
-                Err(first.unexpected(expected, &words))
+                Err(self.no_step(&first, expected, &words))
             }
         }
     }

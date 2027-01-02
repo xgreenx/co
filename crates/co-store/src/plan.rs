@@ -1,6 +1,7 @@
 //! The rows of a task's `plan.md` tables: each row's label, owner cell and state.
 
 mod label;
+mod lacks;
 mod mover;
 mod one_row;
 mod owner;
@@ -48,6 +49,10 @@ pub(crate) use label::sentences_of;
 pub use label::{
     Label,
     unmarked,
+};
+pub use lacks::{
+    OrderWord,
+    WordLack,
 };
 pub use mover::{
     Comes,
