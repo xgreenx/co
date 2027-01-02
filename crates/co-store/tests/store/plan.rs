@@ -274,6 +274,11 @@ fn each_path_stands_in_the_repository_named_before_it() {
         " a.rs, ai-site b.rs, ai-site docs/c.md, bakery d.rs, shop src/**"
     );
     assert_eq!(
+        paths(&two, "AI-Site: `docs/`, `src/deep/`"),
+        "ai-site docs/, ai-site src/deep",
+        "folders"
+    );
+    assert_eq!(
         paths(&two[..1], "`a.rs`; bakery: `b.rs`"),
         "ai-site a.rs, ai-site b.rs"
     );

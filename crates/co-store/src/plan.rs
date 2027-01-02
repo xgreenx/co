@@ -140,9 +140,10 @@ static FENCE: LazyLock<Regex> = pattern!(r"^\s{0,3}(`{3,}|~{3,})");
 static LINK: LazyLock<Regex> = pattern!(r"\[[^\]]*\]\([^)]*\)|<?https?://[^\s>]+>?");
 /// A path or glob in a files cell, `build/co/task.py` or `docs/*.md`, or a file name with its extension.
 static PATHS: LazyLock<Regex> = pattern!(r"[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-z]\w*");
-/// What a files cell names in turn: a repository before its colon, `owner/name: ` or `name: `, else a path of [`PATHS`].
+/// What a files cell names in turn: a repository before its colon, `owner/name: ` or `name: `, else a path of [`PATHS`] or a folder
+/// at the top, `build/`.
 static IN_TURN: LazyLock<Regex> = pattern!(
-    r"(?<repo>[\w.-]+(?:/[\w.-]+)?):(?:\s|$)|[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-z]\w*"
+    r"(?<repo>[\w.-]+(?:/[\w.-]+)?):(?:\s|$)|[\w.*-]+(?:/[\w.*-]+)+|[\w.*-]+/|[\w-]+\.[A-Za-z]\w*"
 );
 /// What the files cell of a row whose whole work is to review a request begins with; the request's link follows.
 const REVIEW: &str = "review ";
@@ -494,7 +495,7 @@ impl Row {
                 .is_some_and(|(_, name)| !name.contains('.'));
             if known(said) || other {
                 within = Some(name(said));
-            } else if PATHS.is_match(said) {
+            } else if said.ends_with('/') || PATHS.is_match(said) {
                 paths.push((within.clone(), said.to_owned()));
             }
         }
