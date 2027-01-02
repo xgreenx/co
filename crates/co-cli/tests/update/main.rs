@@ -6049,6 +6049,7 @@ impl Versions {
             Does::Goes => {}
             Does::Builds => return way.builds_own(out),
             Does::Tests => return way.tests_fence(out),
+            Does::AsksTests => return way.asks_tests(out),
         }
         // The daemon calls no other.
         let by_itself = self.by_itself && to == "next";
@@ -6249,6 +6250,8 @@ enum Does {
     Builds,
     /// It runs the tests for macOS alone.
     Tests,
+    /// It has the daemon run them.
+    AsksTests,
 }
 
 impl Versions {
@@ -6743,6 +6746,42 @@ fn the_tests_of_a_fence_run_once_at_the_newest_commit_that_passed() {
         versions.commits[1],
         "the later ones did not pass"
     );
+}
+
+/// Breaks: have the call that asks run them itself; pass over a commit that they ran at before; run them at each call after one
+/// was asked for; forget an ask whose tests gave way; or take one where no daemon runs them.
+#[test]
+fn tests_of_a_fence_that_somebody_asks_for_run_again_at_one_commit() {
+    let versions = Versions::without_releases([true; 3]);
+    let asks = || {
+        let mut out = Vec::new();
+        versions
+            .calls("next", (None, None), Does::AsksTests, &mut out)
+            .map(|()| String::from_utf8(out).expect("its output"))
+    };
+    let settings = versions.checkout.root.join("build/version.toml");
+    let held = fs::read_to_string(&settings).expect("the settings");
+    fs::write(&settings, held.replace("here = true\n", "")).expect("the settings");
+    let refused = asks().expect_err("this machine builds no version");
+    assert!(refused.to_string().contains("version.toml"), "{refused}");
+    fs::write(&settings, held).expect("the settings");
+    versions.fences();
+    versions.here.taken();
+
+    let said = asks().expect("an ask");
+    let folder = versions.checkout._folder.path().join("co-update/versions");
+    for file in ["fence-tests.json", "fence-tests.txt"] {
+        let file = folder.join(file).display().to_string();
+        assert!(said.contains(&file), "{said}");
+    }
+    assert_eq!(versions.here.taken(), [""; 0], "the call starts none");
+    versions.here.fails.lock().whole().push(Unbuilt::GivesWay);
+    versions.fences();
+    versions.here.taken();
+    for runs in [1, 0] {
+        versions.fences();
+        assert_eq!(versions.here.taken().len(), runs);
+    }
 }
 
 /// Each commit passes its checks and changes one file. Breaks: run them for each commit; pass by a change of a test for macOS

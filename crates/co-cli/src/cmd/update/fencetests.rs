@@ -21,6 +21,7 @@ use co_core::{
 };
 use co_github::Commit;
 use co_watch::fencetests::{
+    Asked,
     End,
     LastCall,
 };
@@ -62,8 +63,34 @@ impl Way<'_> {
         Proofs::folder_in(builds).join(LOG)
     }
 
-    /// Runs the tests of the newest commit whose checks passed and writes what came of them, unless no change
-    /// since they ran touches them, or another call goes on.
+    /// Has the daemon run them anew, also at a commit that they ran at before, and says where their result will stand. They
+    /// start sandboxes, which start in no session.
+    pub fn asks_tests(&self, out: &mut dyn Write) -> Result<(), Refusal> {
+        if !self.daemon()?.is_some_and(|next| next.here) {
+            return Err(Refusal::new(
+                "no daemon runs the tests for macOS alone here: `build/version.toml` has this machine build no version",
+            ));
+        }
+        let folder = self.folder();
+        fs::create_dir_all(&folder)
+            .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+        let file = Way::fence_tests_end(&self.update.builds);
+        let asked = Asked {
+            at: Timestamp::now(),
+        };
+        asked
+            .keep(&file)
+            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
+        out.print(format_args!(
+            "The daemon runs the tests for macOS alone, at the newest commit of main whose checks passed: this call starts \
+             none. `co run list` shows them.\nHow they end: {}\nWhat they say: {}\n",
+            file.display(),
+            LastCall::said(&file).display()
+        ))
+    }
+
+    /// Runs the tests of the newest commit whose checks passed and writes what came of them, unless another call goes on, or
+    /// no change since they ran touches them and nobody asked for them.
     pub fn tests_fence(&self, out: &mut dyn Write) -> Result<(), Refusal> {
         let folder = self.folder();
         let unmade = |e| Refusal::new(format!("{}: {e}", folder.display()));
@@ -74,7 +101,9 @@ impl Way<'_> {
         let file = Way::fence_tests_end(&self.update.builds);
         let unkept = |e| Refusal::new(format!("{}: {e}", file.display()));
         let last = LastCall::read(&file).map_err(unkept)?.map(|last| last.end);
+        let asked = Asked::open(&file).map_err(unkept)?;
         let (ran, waits) = match last {
+            Some(End::Ran { .. }) if asked.is_some() => (None, None),
             Some(End::Ran { commit, .. }) => (Some(commit), None),
             Some(End::GaveWay { since }) => (None, Some(since)),
             Some(End::NotRun { .. }) | None => (None, None),
@@ -95,7 +124,11 @@ impl Way<'_> {
             at: Timestamp::now(),
             end,
         };
-        last.keep(&file).map_err(unkept)
+        last.keep(&file).map_err(unkept)?;
+        match (&last.end, asked) {
+            (End::Ran { .. }, Some(asked)) => asked.meet(&file).map_err(unkept),
+            _ => Ok(()),
+        }
     }
 
     /// What came of the tests, at the commit `found`; none where no change touches them since they `ran`, whatever came of

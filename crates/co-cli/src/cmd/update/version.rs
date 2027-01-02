@@ -32,7 +32,9 @@ use co_core::{
     CommandRunner as _,
     Done,
     IfThere as _,
+    Pid,
     Positions,
+    Proc,
     PullRequestRef,
     Refusal,
     Replace as _,
@@ -201,9 +203,9 @@ pub struct VersionArgs {
     /// way.
     #[arg(long, hide = true, requires = "by_itself")]
     pub builds: bool,
-    /// With `next --by-itself`, as the daemon calls it: runs the tests for macOS alone, of the newest commit whose checks
-    /// passed, and brings no version.
-    #[arg(long, hide = true, requires = "by_itself", conflicts_with = "builds")]
+    /// With `next`: has the daemon run the tests for macOS alone, of the newest commit whose checks passed, also where they
+    /// ran at it before. It brings no version, and says where their result will stand.
+    #[arg(long, conflicts_with_all = ["builds", "seen", "done", "again", "row"])]
     pub fence_tests: bool,
     /// The row of a task that its request is for, such as T-0001/Menu: the call that opens the request links it there, with
     /// its caller as the author, and prints the questions on it.
@@ -561,7 +563,16 @@ impl CliCommand for VersionArgs {
         if self.builds {
             way.builds_own(ctx.out)?;
         } else if self.fence_tests {
-            way.tests_fence(ctx.out)?;
+            if self.to != To::Next {
+                return Err(Refusal::new("--fence-tests is for `co version next`"));
+            }
+            // The daemon's own call; the same words in a session start sandboxes inside it.
+            let in_session = || Pid::own().ancestors().iter().any(Proc::is_claude);
+            if self.by_itself && !in_session() {
+                way.tests_fence(ctx.out)?;
+            } else {
+                way.asks_tests(ctx.out)?;
+            }
         } else if self.by_itself {
             way.reports(&self, ctx.out)?;
         } else {
