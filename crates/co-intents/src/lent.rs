@@ -92,18 +92,18 @@ impl Code<'_> {
                     Makes::Borrow => self.locals()[to].may_change,
                     _ => self.may_lend(to),
                 };
-                lends.then_some(to).into_iter().collect()
+                if !lends {
+                    return Vec::new();
+                }
+                let put = self.puts_at((used.block, used.at), None, lender);
+                put.into_iter().chain([to]).collect()
             }
             (By::Arg(arg), End::Call(call)) => {
                 let result = call.result.local;
-                let lent = self.lent().iter().filter(|lent| {
-                    lent.block == used.block
-                        && lent.arg != arg
-                        && Some(lent.place.local) != lender
-                        && self.locals()[lent.place.local].holds
-                });
-                let put = lent.map(|lent| lent.place.local);
-                put.chain(self.may_lend(result).then_some(result)).collect()
+                let put = self.puts_at((used.block, used.at), Some(arg), lender);
+                put.into_iter()
+                    .chain(self.may_lend(result).then_some(result))
+                    .collect()
             }
             (By::Arg(_) | By::Switch, _) => Vec::new(),
         }

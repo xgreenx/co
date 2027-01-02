@@ -35,6 +35,11 @@ use crate::{
         Rules,
         last,
     },
+    put::{
+        Marks,
+        Put,
+        Puts,
+    },
 };
 use co_facts::flow::stands_apart;
 use std::{
@@ -116,13 +121,12 @@ struct Kept<'f> {
     borrowed: OnceCell<HashMap<usize, Place<&'f str>>>,
     once: OnceCell<Vec<Option<(usize, usize)>>>,
     given: OnceCell<Groups<(usize, usize)>>,
-    /// The calls that are lent a local.
-    put: OnceCell<HashMap<usize, BTreeSet<usize>>>,
+    put: OnceCell<Put>,
     perhaps: OnceCell<HashMap<usize, Vec<Perhaps<'f>>>>,
     /// Whether the call at the end of each block runs a function of ours, as far as its name tells.
     ours: OnceCell<Vec<bool>>,
     /// What may lie in each local that was asked about.
-    held: RefCell<HashMap<usize, Rc<Held<'f>>>>,
+    held: OnceCell<Vec<OnceCell<Rc<Held<'f>>>>>,
     runs: OnceCell<(BTreeSet<Spot>, Option<String>)>,
     /// Why more may run it than is seen, where only functions that it leads to do.
     round: OnceCell<Option<String>>,
@@ -200,6 +204,17 @@ struct Lends<'c, 'f> {
 }
 
 impl<'f> Held<'f> {
+    /// Takes in all that another local holds.
+    fn take_all(&mut self, other: &Self, taken: bool) {
+        self.runs.extend(&other.runs);
+        if !taken {
+            self.answered.extend(&other.answered);
+            self.kept.extend(&other.kept);
+            self.given |= other.given;
+            self.untold |= other.untold;
+        }
+    }
+
     /// Takes in what a value may run, and answers the place where it is one. `taken` is said of a [`Way`].
     fn take<'v>(
         &mut self,
@@ -229,7 +244,7 @@ impl<'f> Held<'f> {
 }
 
 /// A local on the way to what another one holds.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy)]
 struct Way {
     local: usize,
     /// Whether it went into a closure, or into a function of ours, whose answer is looked at by itself.
@@ -545,34 +560,9 @@ impl<'f> Code<'f> {
         all.of(local)
     }
 
-    /// What the calls are given beside a local that is lent to them: it may lie in that local then.
-    fn put_into(&self, local: usize) -> impl Iterator<Item = &Value<&'f str>> {
-        let put = self.kept().put.get_or_init(|| {
-            let mut put: HashMap<usize, BTreeSet<usize>> = HashMap::new();
-            for lent in self.lent() {
-                put.entry(lent.place.local).or_default().insert(lent.block);
-            }
-            put
-        });
-        let blocks = put.get(&local).into_iter().flatten();
-        blocks
-            .flat_map(|block| match &self.blocks()[*block].end {
-                End::Call(call) => call.args.as_slice(),
-                End::Switch { .. }
-                | End::Drop { .. }
-                | End::Go(_)
-                | End::Return
-                | End::Dead => &[],
-            })
-            .filter(move |value| match value {
-                Value::Place(place) => {
-                    self.borrows().get(&place.local).map(|of| of.local) != Some(local)
-                }
-                Value::Function(_)
-                | Value::Fixed(_)
-                | Value::Named(_)
-                | Value::Untold(_) => true,
-            })
+    /// What is put into each local by what leads to it.
+    pub(crate) fn all_put(&self) -> &Put {
+        self.kept().put.get_or_init(|| self.find_put())
     }
 
     /// Whether a local is given something once; what is written through it where it is a borrow gives it nothing.
@@ -586,15 +576,14 @@ impl<'f> Code<'f> {
 
     /// What may lie in a local, through all that it is given.
     pub(crate) fn held(&self, local: usize) -> Rc<Held<'f>> {
-        if let Some(held) = self.kept().held.borrow().get(&local) {
-            return Rc::clone(held);
-        }
-        let held = Rc::new(self.all_held(local));
-        self.kept()
-            .held
-            .borrow_mut()
-            .insert(local, Rc::clone(&held));
-        held
+        let held = self.helds()[local].get_or_init(|| Rc::new(self.all_held(local)));
+        Rc::clone(held)
+    }
+
+    /// The same of each local, where it was asked for.
+    fn helds(&self) -> &[OnceCell<Rc<Held<'f>>>] {
+        let held = &self.kept().held;
+        held.get_or_init(|| vec![OnceCell::new(); self.locals().len()])
     }
 
     fn all_held(&self, local: usize) -> Held<'f> {
@@ -603,34 +592,47 @@ impl<'f> Code<'f> {
             local,
             taken: false,
         };
-        let mut seen = BTreeSet::from([first]);
+        // Of each local, whether it was seen untaken and taken.
+        let mut seen = vec![[false; 2]; self.locals().len()];
+        seen[local][0] = true;
+        // What is put somewhere is looked at once for all that it may lie in.
+        let mut put = [Marks::default(), Marks::default()];
         let mut todo = vec![first];
         while let Some(way) = todo.pop() {
             held.given |= !way.taken && (1..=self.facts.args).contains(&way.local);
-            let given = self.given_at(way.local).iter().map(|at| (*at, way.taken));
-            let given: Vec<_> = given
-                .flat_map(|(at, taken)| {
-                    let (values, closure) = self.holding(&mut held, at, way);
-                    values.iter().map(move |value| (value, taken || closure))
-                })
-                .collect();
-            let put = self.locals()[way.local].holds;
-            let put = put.then(|| self.put_into(way.local)).into_iter().flatten();
-            for (value, taken) in given.into_iter().chain(put.map(|one| (one, way.taken)))
-            {
-                let Some(place) = held.take(value, taken) else {
-                    continue;
+            let made = self.given_at(way.local).iter();
+            let made = made.map(|(block, at)| Puts::Made(*block, *at));
+            let put = &mut put[usize::from(way.taken)];
+            for one in made.chain(self.put_into(way.local, put)) {
+                let (values, closure, by) = match one {
+                    Puts::Made(block, at) => {
+                        let (values, closure) = self.holding(&mut held, (block, at), way);
+                        (values, closure, None)
+                    }
+                    Puts::Given(block, by) => (self.args_of(block), false, Some(by)),
                 };
-                let next = Way {
-                    local: place.local,
-                    taken,
-                };
-                let more = Way {
-                    taken: false,
-                    ..next
-                };
-                if !seen.contains(&more) && seen.insert(next) {
-                    todo.push(next);
+                let taken = way.taken || closure;
+                for (arg, value) in values.iter().enumerate() {
+                    if by == Some(arg) {
+                        continue;
+                    }
+                    let Some(Place { local, .. }) = held.take(value, taken) else {
+                        continue;
+                    };
+                    // What was seen untaken told all that it tells taken.
+                    let seen = &mut seen[*local];
+                    if seen[0] || seen[usize::from(taken)] {
+                        continue;
+                    }
+                    seen[usize::from(taken)] = true;
+                    if let Some(known) = self.helds()[*local].get() {
+                        held.take_all(known, taken);
+                    } else {
+                        todo.push(Way {
+                            local: *local,
+                            taken,
+                        });
+                    }
                 }
             }
         }
@@ -670,8 +672,8 @@ impl<'f> Code<'f> {
                     held.answered.insert(call.real);
                 }
                 // Of what a body is given it makes an iterator: whoever calls the body sees what that runs.
-                let goes_on = names::fits("IntoIterator::into_iter", call.to);
-                held.untold |= !way.taken && call.dynamic && !goes_on;
+                let goes_on = || names::fits("IntoIterator::into_iter", call.to);
+                held.untold |= !way.taken && call.dynamic && !goes_on();
                 (&call.args, ours)
             }
             (
@@ -737,56 +739,79 @@ impl<'f> Code<'f> {
     /// The places that whoever has a local may change, in their order.
     fn lent_through<'c>(
         &'c self,
-        local: usize,
+        first: usize,
         lends: &mut HashMap<usize, Lends<'c, 'f>>,
     ) -> Vec<Rc<Place<&'f str>>> {
         let mut places = BTreeSet::new();
-        let mut seen = HashSet::from([local]);
-        let mut todo = vec![local];
+        let mut seen = HashSet::from([first]);
+        let mut put = Marks::default();
+        let mut todo = vec![first];
         while let Some(local) = todo.pop() {
-            let lends = lends.entry(local).or_insert_with(|| self.lends_by(local));
-            places.extend(lends.places.iter().copied());
-            let new = lends.through.iter().filter(|local| seen.insert(**local));
-            todo.extend(new);
+            let by_name = lends.entry(local).or_insert_with(|| {
+                let mut lends = Lends::default();
+                for at in self.given_at(local) {
+                    self.lends_by(*at, &mut lends);
+                }
+                lends
+            });
+            let mut by_others = Lends::default();
+            for one in self.put_into(local, &mut put) {
+                match one {
+                    Puts::Made(block, at) => self.lends_by((block, at), &mut by_others),
+                    Puts::Given(block, by) => {
+                        by_others
+                            .through
+                            .extend(self.holders(self.beside(block, by)));
+                    }
+                }
+            }
+            for lends in [&*by_name, &by_others] {
+                places.extend(lends.places.iter().copied());
+                let new = lends.through.iter().filter(|local| seen.insert(**local));
+                todo.extend(new);
+            }
         }
-        places.into_iter().cloned().map(Rc::new).collect()
+        let others = places.into_iter().filter(|place| place.local != first);
+        others.cloned().map(Rc::new).collect()
     }
 
-    /// What a local is given that may be changed through it.
-    fn lends_by(&self, local: usize) -> Lends<'_, 'f> {
-        let mut lends = Lends::default();
-        let mut through = BTreeSet::new();
-        let mut take = |value: &Value<&'f str>| {
-            if let Value::Place(place) = value
-                && self.locals()[place.local].holds
-            {
-                through.insert(place.local);
+    /// Takes in what may be changed through what is made at a place.
+    fn lends_by<'c>(&'c self, (block, at): (usize, usize), lends: &mut Lends<'c, 'f>) {
+        let block = &self.blocks()[block];
+        let Some(write) = block.writes.get(at) else {
+            if let End::Call(call) = &block.end {
+                lends.through.extend(self.holders(&call.args));
             }
+            return;
         };
-        for (block, at) in self.given_at(local) {
-            let block = &self.blocks()[*block];
-            if let Some(write) = block.writes.get(*at) {
-                if let [Value::Place(of)] = write.of.as_slice()
-                    && self.changes(&write.to)
-                    && match write.makes {
-                        Makes::Borrow => true,
-                        // A borrow that lies in what the body is given lends what it leads to, also as a copy.
-                        Makes::Same => (1..=self.facts.args).contains(&of.local),
-                        _ => false,
-                    }
-                {
-                    lends.places.push(of);
-                }
-                write.of.iter().for_each(&mut take);
-            } else if let End::Call(call) = &block.end {
-                call.args.iter().for_each(&mut take);
+        // Of a part the facts do not tell whether it is a borrow to change something by.
+        if let [Value::Place(of)] = write.of.as_slice()
+            && (!write.to.steps.is_empty() || self.changes(&write.to))
+            && match write.makes {
+                Makes::Borrow => true,
+                // A borrow that lies in what the body is given lends what it leads to, also as a copy.
+                Makes::Same => (1..=self.facts.args).contains(&of.local),
+                _ => false,
             }
+        {
+            lends.places.push(of);
         }
-        if self.locals()[local].holds {
-            self.put_into(local).for_each(&mut take);
-        }
-        lends.through = through.into_iter().collect();
-        lends
+        lends.through.extend(self.holders(&write.of));
+    }
+
+    /// The locals among these values that may hold a borrow.
+    fn holders<'c>(
+        &'c self,
+        values: impl IntoIterator<Item = &'c Value<&'f str>>,
+    ) -> impl Iterator<Item = usize> {
+        values.into_iter().filter_map(|value| match value {
+            Value::Place(place) => {
+                self.locals()[place.local].holds.then_some(place.local)
+            }
+            Value::Function(_) | Value::Fixed(_) | Value::Named(_) | Value::Untold(_) => {
+                None
+            }
+        })
     }
 
     /// Whether the call at the end of a block runs a function of ours, as far as its name tells.
@@ -807,41 +832,65 @@ impl<'f> Code<'f> {
     }
 
     /// What each borrow in this body that may change something borrows, where that is one place.
-    fn borrows(&self) -> &HashMap<usize, Place<&'f str>> {
+    pub(crate) fn borrows(&self) -> &HashMap<usize, Place<&'f str>> {
         self.kept().borrowed.get_or_init(|| self.all_borrows())
     }
 
     fn all_borrows(&self) -> HashMap<usize, Place<&'f str>> {
+        // A borrow that is lent itself may be given another place by whoever has that.
+        let lent = self
+            .writes()
+            .filter_map(|(_, _, write)| match write.of.as_slice() {
+                [Value::Place(of)]
+                    if write.makes == Makes::Borrow
+                        && of.steps.is_empty()
+                        && self.changes(&write.to) =>
+                {
+                    Some(of.local)
+                }
+                _ => None,
+            });
+        let lent: HashSet<usize> = lent.collect();
         let mut first = HashMap::new();
         for (_, _, write) in self.writes() {
             if let (Makes::Borrow | Makes::Same, [Value::Place(from)]) =
                 (&write.makes, write.of.as_slice())
                 && self.changes(&write.to)
                 && write.to.local > self.facts.args
+                && !lent.contains(&write.to.local)
                 && self.is_given_once(write.to.local)
             {
                 first.entry(write.to.local).or_insert_with(|| from.clone());
             }
         }
-        let last = first.iter().filter_map(|(local, from)| {
-            let mut place = from.clone();
-            // Each borrow is written once, so a second look at one ends the way.
-            for _ in 0..=first.len() {
-                let Some(from) = first.get(&place.local) else {
-                    if self.leads_elsewhere(&place) {
-                        return None;
-                    }
+        let last = first
+            .iter()
+            .filter_map(|(local, from)| Some((*local, self.last_lent(from, &first)?)));
+        last.collect()
+    }
+
+    /// The place that a borrow of `from` borrows in the end, where that is one: `first` has what each borrow borrows by itself.
+    fn last_lent(
+        &self,
+        from: &Place<&'f str>,
+        first: &HashMap<usize, Place<&'f str>>,
+    ) -> Option<Place<&'f str>> {
+        let mut place = from.clone();
+        // Each borrow is written once, so a second look at one ends the way.
+        for _ in 0..=first.len() {
+            match first.get(&place.local) {
+                Some(from) => place = from.lending(&place.steps),
+                None if self.leads_elsewhere(&place) => return None,
+                None => {
                     // A borrow of what a borrow points to lends the same.
                     if place.steps == [Step::Behind] {
                         place.steps.clear();
                     }
-                    return Some((*local, place));
-                };
-                place = from.lending(&place.steps);
+                    return Some(place);
+                }
             }
-            None
-        });
-        last.collect()
+        }
+        None
     }
 
     /// Whether a borrow on the way to `place` is given another value, so that the place is not always the same.

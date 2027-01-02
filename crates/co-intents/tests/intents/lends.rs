@@ -2,6 +2,7 @@
 
 use super::{
     Says::{
+        self,
         Holds,
         Not,
         Open,
@@ -11,24 +12,41 @@ use super::{
     written,
 };
 use co_intents::{
+    Answer,
     Check,
     CrateFacts,
     Program,
 };
-use std::fs;
+use std::{
+    fs,
+    sync::LazyLock,
+};
 use tempfile::TempDir;
+
+static LENT: LazyLock<Vec<u8>> = LazyLock::new(|| written("lent", "lib"));
+
+/// What is said of the places of `check` in the functions of one module, over the facts of `lent.rs`.
+fn says(module: &str, check: &str) -> Vec<(String, Says)> {
+    let folder = TempDir::new().expect("a folder");
+    fs::write(folder.path().join("lent.flow"), &*LENT).expect("facts");
+    let facts = CrateFacts::read(folder.path()).expect("facts");
+    let checks = Check::read(&format!("check it\n{check}")).expect("a check");
+    let answer = checks[0].run(&Program::new(&facts)).expect("an answer");
+    let places = answer.places.into_iter();
+    let places = places
+        .filter(|place| place.function.rsplit("::").nth(1) == Some(module))
+        .collect();
+    says_of(Answer { places, ..answer })
+}
 
 /// Break: read what lies behind a borrow as it was when that was made.
 #[test]
 fn a_read_through_a_borrow_sees_what_was_last_written() {
-    let folder = TempDir::new().expect("a folder");
-    fs::write(folder.path().join("lent.flow"), written("lent", "lib")).expect("facts");
-    let facts = CrateFacts::read(folder.path()).expect("facts");
-    let check = "check it\nfind call of write\nmust arg path from call of lent::path";
-    let checks = Check::read(check).expect("a check");
-    let answer = checks[0].run(&Program::new(&facts)).expect("an answer");
     assert_eq!(
-        says_of(answer),
+        says(
+            "lent",
+            "find call of write\nmust arg path from call of lent::path"
+        ),
         told([
             ("by_a_call", Open),
             ("by_a_write", Not),
@@ -38,6 +56,7 @@ fn a_read_through_a_borrow_sees_what_was_last_written() {
             ("by_a_borrow_of_the_borrow", Open),
             ("by_another_place", Holds),
             ("by_another_place", Open),
+            ("by_a_borrow_that_a_borrow_gave_another_place", Not),
             ("in_a_field", Open),
             ("written_in_a_field", Not),
             ("writes_it", Open),
@@ -58,6 +77,43 @@ fn a_read_through_a_borrow_sees_what_was_last_written() {
             ("only_lent_in_a_field", Holds),
             ("changed_behind", Holds),
             ("changed_before", Holds),
+        ])
+    );
+}
+
+/// Break: file what is put somewhere through a borrow or a pointer under that alone.
+#[test]
+fn a_borrow_that_was_put_somewhere_changes_what_it_leads_to() {
+    let all = says(
+        "put",
+        "find call of write\nmust arg path from call of lent::path",
+    );
+    let yes = all.iter().filter(|(_, says)| *says == Holds);
+    let yes: Vec<_> = yes.map(|(function, _)| function.as_str()).collect();
+    assert_eq!(
+        (yes, all.len()),
+        (
+            vec!["and_read_before", "of_another", "by_shared_borrows"],
+            20
+        ),
+        "{all:?}"
+    );
+}
+
+/// Break: the same for a function that runs later.
+#[test]
+fn a_function_that_was_put_somewhere_may_run() {
+    assert_eq!(
+        says("runs", "find call of act\nmust not after call of done"),
+        told([
+            ("a_function_in_a_vec", Open),
+            ("a_closure_in_a_vec", Not),
+            ("a_boxed_closure_in_a_vec", Open),
+            ("a_closure_by_a_borrow", Open),
+            ("a_function_by_a_borrow", Open),
+            ("a_function_by_a_borrow", Open),
+            ("a_function_by_a_call", Open),
+            ("none_of_them", Holds),
         ])
     );
 }

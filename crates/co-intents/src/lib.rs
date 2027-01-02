@@ -54,6 +54,7 @@ mod names;
 mod order;
 mod origin;
 mod program;
+mod put;
 mod run;
 mod text;
 mod truth;
