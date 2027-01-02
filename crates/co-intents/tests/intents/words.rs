@@ -458,6 +458,8 @@ fn a_case_is_followed_into_helpers() {
         ("helped_where_more_fails", Open),
         ("helped_by_one_that_runs_itself", Open),
         ("helped_by_a_changed_answer", Open),
+        // What it knows already is `Some` too, behind an `ok()`.
+        ("helped_by_a_known_one", Open),
     ] {
         let check = format!(
             "find call of Db::act\nwhere in {function}\nmust after call of Db::commit gave Ok"
