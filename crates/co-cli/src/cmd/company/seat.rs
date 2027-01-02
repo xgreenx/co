@@ -246,15 +246,13 @@ impl Earlier {
             return Ok(earlier);
         };
         earlier.looks = looks;
-        let printed = earlier.looks.last().is_some_and(|last| last.head == *head);
-        earlier.printed = printed;
+        earlier.printed = earlier.looks.last().is_some_and(|last| last.head == *head);
         let seen = Seen::of(place.home()?, &conversation).compacted_to(stays);
         for look in earlier.looks.iter().rev() {
             match seen.holds(look) {
                 Ok(()) => {
                     earlier.look = Some(look.clone());
                     earlier.lost.clear();
-                    earlier.printed = printed;
                     break;
                 }
                 Err(why) => {

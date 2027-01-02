@@ -2675,6 +2675,37 @@ fn the_review_that_a_member_reads_is_told_by_its_seat() {
     assert_eq!(held(&seats, LEAD), Some(pull(URL).into()));
 }
 
+/// A reviewer's chat is compacted once its verdict is given, and it finds a fault then. Breaks: refuse it the change, which its second
+/// verdict needs; give it a seat or an ask for that; or give the change to who judged nothing, or a push has it read again.
+#[test]
+fn who_judged_a_change_may_read_it_once_more() {
+    for decision in [Decision::Approve, Decision::Changes] {
+        let mut seats = Seats::of(READY);
+        seats.second("dry-second", Presence::Idle);
+        seats.called();
+        seats.take(FIRST, Some(URL)).unwrap();
+        seats.verdict(FIRST, "developer", decision);
+        seats.called();
+        for _ in 0..2 {
+            let taken = seats.taken(FIRST, Some(URL)).unwrap();
+            assert!(taken.said.contains("is recorded"), "{}", taken.said);
+            assert_eq!(
+                (taken.reads, taken.action),
+                (
+                    Scope::Whole,
+                    Some(Action::review("developer", pull(URL).into()))
+                )
+            );
+        }
+        assert_eq!(seats.open(FIRST), 0, "nothing is asked of it");
+        seats.take(SECOND, Some(URL)).unwrap_err();
+        seats.github(Told { sha: NEXT, ..READY });
+        seats.called();
+        let anew = seats.taken(FIRST, Some(URL)).unwrap();
+        assert!(!anew.said.contains("is recorded"), "{}", anew.said);
+    }
+}
+
 /// Break: tell who alone can fill a seat that others get it after a time.
 #[test]
 fn who_alone_can_fill_a_seat_is_told_of_no_time() {

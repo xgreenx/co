@@ -1023,7 +1023,7 @@ fn a_review_tells_its_checks_and_where_its_code_lies() -> Result<(), Box<dyn Err
             action: Some(action.clone()),
             moves: false,
         };
-        let Opened { calls, marks, .. } = reader.takes(came, taken, &[])?;
+        let Opened { calls, marks, .. } = reader.takes(came, taken, (&[], None))?.0;
         assert_eq!(marks.head.is_some(), is_indexed);
         let printed: String = calls.iter().map(|call| call.printed.as_str()).collect();
         let left_out =
@@ -1380,7 +1380,7 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
         moves: false,
     };
     let folder = folder.to_str().ok_or("a path")?;
-    let opened = reader.takes(came(folder), taken.clone(), &[])?;
+    let opened = reader.takes(came(folder), taken.clone(), (&[], None))?.0;
     let calls = opened.calls;
     let [first, .., last] = &calls[..] else {
         return Err(format!("{} calls", calls.len()).into());
@@ -1409,7 +1409,7 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
         action: &leads,
         ..came(folder)
     };
-    let led = reader.takes(came_to_lead, led, &[])?.calls;
+    let led = reader.takes(came_to_lead, led, (&[], None))?.0.calls;
     let led: String = led.iter().map(|call| call.printed.as_str()).collect();
     let alone = "The change stands here without the code around it: `co code --at ";
     assert!(led.contains(alone) && led.contains("+line 8999 of it\n"));
@@ -1421,7 +1421,7 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     assert!(own.contains("+line 0 of it\n"), "{own}");
     let Opened {
         calls: more, marks, ..
-    } = reader.takes(came(folder), taken.clone(), &[])?;
+    } = reader.takes(came(folder), taken.clone(), (&[], None))?.0;
     let again: String = more.iter().map(|call| call.printed.as_str()).collect();
     assert!(again.contains("+line 0 of it\n") && again.contains("+line 8999 of it\n"));
 
@@ -1455,7 +1455,7 @@ fn a_review_is_opened_as_its_reader_would_take_it() -> Result<(), Box<dyn Error>
     );
 
     fs::write(case.tools.path().join("gh"), "#!/bin/sh\nexit 1\n")?;
-    assert_eq!(reader.takes(came(folder), taken, &[])?.calls, []);
+    assert_eq!(reader.takes(came(folder), taken, (&[], None))?.0.calls, []);
     Ok(())
 }
 
@@ -1491,7 +1491,7 @@ fn a_review_is_laid_again_by_what_its_chat_keeps() -> Result<(), Box<dyn Error>>
             action: Some(action.clone()),
             moves: false,
         };
-        let (opened, rests) = reader.takes_again(came, taken, (&[], stays))?;
+        let (opened, rests) = reader.takes(came, taken, (&[], stays))?;
         let calls = opened.calls.iter();
         let text: String = calls.map(|call| call.printed.as_str()).collect();
         Ok((text, rests, opened.marks))
@@ -1600,7 +1600,7 @@ fn a_coworkers_new_words_stand_before_the_change_once_it_is_read_again()
         };
         Ok(reader.lands(came, &calls)?)
     };
-    let first = reader.takes(came, taken(), &[])?;
+    let first = reader.takes(came, taken(), (&[], None))?.0;
     let text = laid(&first);
     assert!(text.contains("1+two"), "{text}{:?}", case.gh_calls());
     assert!(!text.contains("Shall we reuse the lock?"), "{text}");
@@ -1614,7 +1614,7 @@ fn a_coworkers_new_words_stand_before_the_change_once_it_is_read_again()
 
     case.gh(&checkout.commit("a.txt", "two\nthree\n"), &base);
     case.tells_words(&["Shall we reuse the lock?", "It is mended now."])?;
-    let again = reader.takes(came, taken(), &[])?;
+    let again = reader.takes(came, taken(), (&[], None))?.0;
     let text = laid(&again);
     let new = text.find("## What is new on the request");
     let [asked, mended, change] =
@@ -1623,13 +1623,13 @@ fn a_coworkers_new_words_stand_before_the_change_once_it_is_read_again()
     assert!(new.is_some() && new < asked, "{text}");
     assert!(asked < mended && mended < change, "{text}");
 
-    let unlaid = laid(&reader.takes(came, taken(), &[])?);
+    let unlaid = laid(&reader.takes(came, taken(), (&[], None))?.0);
     assert!(unlaid.contains("It is mended now."), "{unlaid}");
     lands(again)?;
     // The chat is compacted: what it keeps of them is not laid again, and all else is.
     let kept: BTreeSet<String> = Note::headings(&text).map(mark).collect();
     for (stays, stands) in [(BTreeSet::new(), false), (kept, true)] {
-        let (relaid, _) = reader.takes_again(came, taken(), (&[], Some(&stays)))?;
+        let (relaid, _) = reader.takes(came, taken(), (&[], Some(&stays)))?;
         let relaid = laid(&relaid);
         for words in ["Shall we reuse the lock?", "It is mended now."] {
             assert_eq!(relaid.contains(words), !stands, "{relaid}");

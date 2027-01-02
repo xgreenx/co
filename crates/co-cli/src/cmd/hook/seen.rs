@@ -127,7 +127,7 @@ pub(crate) struct Seen {
     conversation: Conversation,
     /// Who of it, whose transcript tells of a compaction.
     thread: Thread,
-    /// The marks of the parts of reviews that its transcript shows since the last compaction, read once.
+    /// The marks of what its transcript shows of reviews since the last compaction, read once.
     shows: OnceCell<BTreeSet<String>>,
     /// Of a conversation that is compacted now, the marks of what it keeps: nothing else tells of it before that is over.
     stays: Option<BTreeSet<String>>,
@@ -200,10 +200,25 @@ impl Seen {
 
     /// Those of `texts` that stand in the conversation still, by [`Seen::told`].
     pub(crate) fn has(&self, texts: &[String]) -> Result<BTreeSet<String>, Lost> {
+        Ok(self.still(Seen::looks_of(texts))?.into_iter().collect())
+    }
+
+    /// Those of what people wrote on a request, by their `headings`, that stand there still: also where its transcript alone
+    /// shows them, which is read for it.
+    pub(crate) fn has_words(
+        &self,
+        headings: &[String],
+    ) -> Result<BTreeSet<String>, Lost> {
+        let has = self.in_sight(Seen::looks_of(headings))?;
+        Ok(has.into_iter().collect())
+    }
+
+    /// Each of `texts` with its mark.
+    fn looks_of(texts: &[String]) -> Vec<(Vec<BTreeSet<String>>, String)> {
         let looks = texts
             .iter()
             .map(|text| (vec![BTreeSet::from([mark(text)])], text.clone()));
-        Ok(self.still(looks.collect())?.into_iter().collect())
+        looks.collect()
     }
 
     /// What is noted of the memory `id` once the reader has it. The notes of a conversation are its subagents' too.
@@ -264,7 +279,7 @@ impl Seen {
                 tracing::debug!(%error, "what a conversation has in view does not read");
                 InView::default()
             });
-            SeenPart::marks_of(&view.answers)
+            SeenPart::kept_in(&view.answers)
         })
     }
 

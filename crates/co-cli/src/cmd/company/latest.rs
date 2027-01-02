@@ -229,7 +229,7 @@ impl Latest {
         });
         if let Some(seen) = &seen {
             let all: Vec<String> = told.iter().map(|one| one.heading.clone()).collect();
-            let has = seen.has(&all).unwrap_or_else(|error| {
+            let has = seen.has_words(&all).unwrap_or_else(|error| {
                 tracing::warn!(%error, "what the conversation has of them is not known");
                 BTreeSet::new()
             });

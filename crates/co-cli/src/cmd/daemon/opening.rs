@@ -190,18 +190,9 @@ pub struct Reader {
 
 impl Reader {
     /// What the take prints in the chat that `came` to the review `taken`, with the asks `owed` at it.
+    /// And whether that tells only what is new to who has the look before. For a chat that is compacted now, `stays` has the marks
+    /// of what it keeps.
     pub fn takes(
-        &self,
-        came: Came<'_>,
-        taken: Taken,
-        owed: &[Owed],
-    ) -> Result<Opened, Refusal> {
-        Ok(self.takes_again(came, taken, (owed, None))?.0)
-    }
-
-    /// The same, and whether it tells only what is new to who has the look before. For a chat that is compacted now, `stays` has
-    /// the marks of the parts of reviews that it keeps.
-    pub fn takes_again(
         &self,
         came: Came<'_>,
         taken: Taken,
@@ -372,7 +363,7 @@ impl TakesReviews {
         let owed = at.map(|at| self.runs.answer(&asking, at)).transpose()?;
         let owed = owed.unwrap_or_default();
         self.seat.during(asking, came.conversation.to_owned(), || {
-            self.reader.takes_again(came, taken, (&owed, stays))
+            self.reader.takes(came, taken, (&owed, stays))
         })
     }
 }
