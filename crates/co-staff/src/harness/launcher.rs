@@ -1448,12 +1448,17 @@ impl Launcher<'_> {
         }
     }
 
-    /// Stops the running process's group: SIGTERM, then SIGKILL once `stop` passed with no exit. A fault that the check of its
-    /// service found meanwhile halts the member once it ended.
+    /// Stops the running process. A fault that the check of its service found meanwhile halts the member once it ended.
     fn stop_turn(&mut self) {
-        let Some(running) = &mut self.running else {
-            return
-        };
+        if let Some(why) = self.end_turn() {
+            self.unsound(&why);
+        }
+    }
+
+    /// Ends the running process's group: SIGTERM, then SIGKILL once `stop` passed with no exit. It gives the fault that the check
+    /// of its service found meanwhile.
+    fn end_turn(&mut self) -> Option<String> {
+        let running = self.running.as_mut()?;
         running.stopped = true;
         running.stopping.store(true, Ordering::Release);
         let (run, pid) = (running.run, running.pid);
@@ -1468,10 +1473,7 @@ impl Launcher<'_> {
                 match event {
                     Event::Exited(exited, status) if exited == run => {
                         self.exited(status);
-                        if let Some(why) = fault {
-                            self.unsound(&why);
-                        }
-                        return;
+                        return fault;
                     }
                     Event::TurnGuard(checked, Guard::Open(why)) if checked == run => {
                         fault = Some(why);
@@ -1491,9 +1493,10 @@ impl Launcher<'_> {
         tracing::warn!(
             member = %self.launch.member,
             pid,
-            "co_staff::harness::launcher::Launcher::stop_turn: the process group outlived its SIGKILL"
+            "co_staff::harness::launcher::Launcher::end_turn: the process group outlived its SIGKILL"
         );
         self.exited(Err(io::Error::from(io::ErrorKind::TimedOut)));
+        fault
     }
 
     /// Whether the co build the launcher started on was replaced.
