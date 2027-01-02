@@ -56,7 +56,7 @@ struct Input<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     held: Option<&'a [PathBuf]>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    left: Option<usize>,
+    window: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     files: Option<&'a [PathBuf]>,
 }
@@ -141,6 +141,8 @@ struct Chat<'w> {
     world: &'w World,
     name: &'w str,
     shown: &'w str,
+    /// The conversation whose answers the session's mod says that it brings; empty for none.
+    carries: &'w str,
 }
 
 impl<'w> Chat<'w> {
@@ -151,6 +153,7 @@ impl<'w> Chat<'w> {
             world,
             name: Asks::NAME,
             shown: "30000",
+            carries: "",
         };
         chat.prompted()?;
         Ok(chat)
@@ -159,7 +162,8 @@ impl<'w> Chat<'w> {
     fn command(&self, mut command: Command) -> Command {
         command
             .env("CLAUDE_CODE_SESSION_ID", self.name)
-            .env("CO_OUTPUT_SHOWN", self.shown);
+            .env("CO_OUTPUT_SHOWN", self.shown)
+            .env("CO_CARRIES", self.carries);
         command
     }
 
@@ -245,12 +249,12 @@ impl<'w> Chat<'w> {
         Ok(said.hook_specific_output)
     }
 
-    /// What the mod of the session gets behind a call of `line`, where it holds `held` and the conversation has `left` tokens.
+    /// What the mod of the session gets behind a call of `line`, where it holds `held` and the conversation may hold `window` tokens.
     fn brings(
         &self,
         line: &str,
         agent_id: Option<&str>,
-        (held, left): (&[PathBuf], usize),
+        (held, window): (&[PathBuf], usize),
     ) -> Outcome<Vec<Brought>> {
         let input = Input {
             agent_id,
@@ -259,7 +263,7 @@ impl<'w> Chat<'w> {
             tool_use_id: "toolu_1",
             tool_input: Typed { command: line },
             held: Some(held),
-            left: Some(left),
+            window: Some(window),
             ..Input::default()
         };
         Ok(serde_json::from_slice(&self.says("bring", input)?)?)
@@ -391,6 +395,7 @@ fn an_answer_that_no_hook_brings_is_printed() -> Outcome {
         world: &world,
         name: Asks::NAME,
         shown: "30000",
+        carries: "",
     };
     let ran = early.runs(line)?;
     assert!(ran.stdout.contains(STOP), "{ran}");
@@ -488,42 +493,31 @@ fn an_answer_without_room_waits_for_the_next_call() -> Outcome {
     Ok(())
 }
 
-/// Breaks: cut an answer that is longer than the session shows of any call, or lose a part of it; let a later answer go before its
-/// last part; or take it for read before that.
+/// Breaks: let an answer that is longer than the session shows of any call wait for one, and all later ones behind it; cut it
+/// without the file that holds the rest; or take what was cut for read.
 #[test]
-fn an_answer_longer_than_any_call_shows_comes_in_parts() -> Outcome {
+fn an_answer_longer_than_any_call_shows_blocks_no_other() -> Outcome {
     let world = with_long(60_000)?;
     let chat = Chat::open(&world)?;
-    let line = "\"$CO\" code long; \"$CO\" code stop";
+    let line = "\"$CO\" code --around long; \"$CO\" code stop";
     chat.runs(line)?;
-    let mut parts = vec![chat.behind(line, "", None)?.updated_tool_output.stdout];
-    assert!(parts[0].contains("`co code`, part 1 of 3. The others come"));
-    chat.runs("\"$CO\" code long")?;
-    for number in [2, 3] {
-        let part = chat.behind("ls", "", None)?.updated_tool_output.stdout;
-        assert!(part.contains(&format!("part {number} of 3:")), "{part}");
-        parts.push(part);
-    }
-    let all = parts.iter().flat_map(|part| part.split(|sign| sign != 'x'));
-    let signs = all.map(str::len).filter(|long| *long > 1);
-    assert_eq!(signs.sum::<usize>(), 60_000);
-    for part in &parts {
-        assert!(part.len() <= 30_000, "{} bytes", part.len());
-    }
-    assert!(!parts[1].contains(STOP), "{}", parts[1]);
-    assert!(parts[2].contains(STOP), "{}", parts[2]);
+    let told = chat.behind(line, "", None)?.updated_tool_output.stdout;
+    assert!(told.contains(STOP), "{told}");
+    assert!(told.contains("fn long()"), "{told}");
+    let (_, file) = told
+        .split_once("more characters; all of the output: ")
+        .ok_or("no word of the rest")?;
+    let (file, _) = file.split_once(']').ok_or("no path")?;
+    let whole = fs::read_to_string(file)?;
+    assert!(whole.contains(&"x".repeat(60_000)), "{file}");
+    let twice = chat.behind("ls", "", None)?.updated_tool_output.stdout;
+    assert_eq!(twice, "");
 
-    // What was asked before the last part came stands whole again, and what is asked behind it does not.
-    while !chat
-        .behind("ls", "", None)?
-        .updated_tool_output
-        .stdout
-        .is_empty()
-    {}
-    let line = "\"$CO\" code long";
+    let line = "\"$CO\" code --around long";
     chat.runs(line)?;
     let again = chat.behind(line, "", None)?.updated_tool_output.stdout;
-    assert!(again.contains("still the same as above"), "{again}");
+    assert!(again.contains("fn long()"), "{again}");
+    assert!(!again.contains("still the same as above"), "{again}");
     Ok(())
 }
 
@@ -531,24 +525,27 @@ fn an_answer_longer_than_any_call_shows_comes_in_parts() -> Outcome {
 #[test]
 fn first_lines_that_were_cut_come_again() -> Outcome {
     const LAST: &str = "Nor was `win/`.";
-    let world = World::new()?;
+    let world = with_long(60_000)?;
     let gap = format!(
         "The code below `{}/` was not read. {LAST}",
-        "m".repeat(40_000)
+        "m".repeat(3_000)
     );
     world.keeps_with_gap(&LONG.each_ref().map(Of::written), &gap)?;
     let chat = Chat::open(&world)?;
-    let line = "\"$CO\" code stop";
+    let line = "\"$CO\" code --around long; \"$CO\" code stop";
     chat.runs(line)?;
-    let first = chat.behind(line, "", None)?.updated_tool_output.stdout;
-    assert!(!first.contains(LAST), "{first}");
-    let rest = chat.behind("ls", "", None)?.updated_tool_output.stdout;
-    assert!(rest.contains(LAST) && rest.contains(STOP), "{rest}");
+    let told = chat.behind(line, "", None)?.updated_tool_output.stdout;
+    let (cut, stop) = told
+        .split_once("more characters; all of the output: ")
+        .ok_or("nothing is cut")?;
+    assert!(!cut.contains(LAST), "{cut}");
+    assert!(stop.contains(LAST) && stop.contains(STOP), "{stop}");
 
     let line = "\"$CO\" code last";
     chat.runs(line)?;
-    let anew = chat.behind(line, "", None)?.updated_tool_output.stdout;
-    assert!(anew.contains("part 1 of 2"), "{anew}");
+    let known = chat.behind(line, "", None)?.updated_tool_output.stdout;
+    assert!(known.contains("fn last() {}"), "{known}");
+    assert!(!known.contains(LAST), "{known}");
     Ok(())
 }
 
@@ -754,7 +751,10 @@ fn what_an_answer_begins_with_is_told_once() -> Outcome {
 #[test]
 fn the_mod_of_a_session_brings_an_answer_of_any_length() -> Outcome {
     let world = with_long(400_000)?;
-    let chat = Chat::open(&world)?;
+    let chat = Chat {
+        carries: Asks::NAME,
+        ..Chat::open(&world)?
+    };
     let line = "\"$CO\" code long | tail -1";
     chat.runs(line)?;
     let first = chat.brings(line, None, (&[], 600_000))?;
@@ -790,7 +790,10 @@ fn the_mod_of_a_session_brings_an_answer_of_any_length() -> Outcome {
 #[test]
 fn the_mod_brings_no_answer_past_the_conversation() -> Outcome {
     let world = with_long(400_000)?;
-    let chat = Chat::open(&world)?;
+    let chat = Chat {
+        carries: Asks::NAME,
+        ..Chat::open(&world)?
+    };
     let line = "\"$CO\" code long; \"$CO\" code stop";
     chat.runs(line)?;
     assert!(chat.brings("ls", Some("b2"), (&[], 100_000))?.is_empty());
@@ -814,5 +817,44 @@ fn the_mod_brings_no_answer_past_the_conversation() -> Outcome {
     let main = world.clone.join("src/main.rs");
     chat.carried(&[main.clone()])?;
     assert!(main.exists());
+    Ok(())
+}
+
+/// Breaks: let a hook bring what the mod of its session does, as an answer from the background behind another tool; take the word of
+/// the session around it for its own; print the answer where no hook ran yet; or lose who reads what goes on in the background.
+#[test]
+fn a_hook_leaves_the_answers_to_the_mod_of_its_session() -> Outcome {
+    let world = World::new()?;
+    Asks(&world).goes_on("{}")?;
+    let chat = Chat {
+        world: &world,
+        name: Asks::NAME,
+        shown: "30000",
+        carries: Asks::NAME,
+    };
+    let line = "\"$CO\" code stop";
+    let ran = chat.runs(line)?;
+    assert!(ran.stdout.starts_with(FOLLOWS), "{ran}");
+    let gone = Response {
+        background_task_id: Some("b1"),
+        ..Response::default()
+    };
+    assert_eq!(
+        chat.answered(line, None, gone)?.updated_tool_output.stdout,
+        ""
+    );
+    assert_eq!(chat.failed(line)?.additional_context, "");
+    assert_eq!(chat.prompted()?.additional_context, "");
+    let told = chat.brings("ls", None, (&[], 600_000))?;
+    assert!(told[0].text.contains(STOP), "{}", told[0].text);
+    chat.carried(&[told[0].file.clone()])?;
+
+    let within = Chat {
+        carries: "5f1c-a7",
+        ..chat
+    };
+    within.runs(line)?;
+    let told = within.behind(line, "", None)?.updated_tool_output.stdout;
+    assert!(told.contains("still the same as above"), "{told}");
     Ok(())
 }

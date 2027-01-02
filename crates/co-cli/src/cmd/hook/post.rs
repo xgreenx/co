@@ -757,7 +757,11 @@ impl PostHook {
             Ok(None) => {
                 let input = serde_json::from_str::<PostInput>(text).ok();
                 taker = input.zip(Home::of_env().ok()).and_then(|(input, home)| {
-                    Taker::of((&input, call.as_ref()), &home, ctx.company.now())
+                    Taker::of(
+                        (&input, call.as_ref()),
+                        (&home, ctx.company.env()),
+                        ctx.company.now(),
+                    )
                 });
                 if let Some(taker) = &mut taker {
                     let shown = Printed::of(ctx.company.env());
@@ -824,7 +828,8 @@ impl PostHook {
                 roomy = Roomy::of(text, answered.as_ref(), shown);
                 let now = ctx.company.now();
                 let is_over = additions.is_over(input.began(now));
-                taker = Taker::of((&input, call.as_ref()), &home, now);
+                taker =
+                    Taker::of((&input, call.as_ref()), (&home, ctx.company.env()), now);
                 if let Some(taker) = taker.as_mut().filter(|_| roomy.is_some()) {
                     taker.takes(is_over, (&mut added, &mut roomy));
                 }

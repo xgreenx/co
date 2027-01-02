@@ -1,6 +1,6 @@
 //! The answers of `co code` on their way into a conversation. The command keeps its answer here and prints one line. The mod of
 //! the session then puts the whole answer behind the call as a row of its own, by `co hook bring`. In a session without that mod
-//! the hook behind the call puts it behind what the call printed, in parts where it is longer than one call shows. So no pipe of the call cuts it. A subagent has the
+//! the hook behind the call puts it behind what the call printed, and of one that is longer than a call shows its two ends. So no pipe of the call cuts it. A subagent has the
 //! variables and the processes of its session, so the command tells its call by the line that its shell runs, and the hook, which
 //! hears that line too, says whose call it was.
 
@@ -12,7 +12,6 @@ use std::{
         self,
         Read as _,
     },
-    mem,
     path::{
         Path,
         PathBuf,
@@ -23,6 +22,7 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    Env,
     Home,
     HookRoom,
     IfThere as _,
@@ -48,7 +48,10 @@ use crate::{
     Context,
     cmd::hook::{
         call::ToolCall,
-        long::Roomy,
+        long::{
+            Long,
+            Roomy,
+        },
         post::{
             Conversation,
             GAP,
@@ -84,12 +87,17 @@ const STAYS: Duration = Duration::from_secs(24 * 60 * 60);
 /// The characters of a hook's text that stay free for the line which says that an answer waits.
 const RESERVE: usize = 300;
 
+/// The variable by which the mod of a session says that it brings the answers: it holds the id of the conversation.
+pub(crate) const CARRIES: &str = "CO_CARRIES";
 /// The tokens of a conversation that an answer leaves free, for what stands beside it and the reply.
 const FREE: usize = 30_000;
 /// The fewest characters that stand for two tokens in code with the numbers of its lines.
 const FOR_TWO: usize = 5;
 /// The most bytes of answers that one list for the mod holds: it reads 4 MiB of what a command prints.
 const READ: usize = 4_000_000;
+
+/// What stands before an answer.
+const HEAD: &str = "The answer of `co code`:";
 
 /// What `co code` prints in the place of its answer.
 pub(crate) const FOLLOWS: &str = "The answer of `co code` follows whole behind this call, whatever the line cuts. A file or a \
@@ -171,57 +179,24 @@ struct Answer {
     look: Option<String>,
     /// What stands behind the first lines.
     text: String,
-    /// Which part of an answer it is, where that came in parts.
-    #[serde(default)]
-    part: Option<Part>,
 }
 
 impl Answer {
-    /// The line before it.
-    fn head(&self) -> String {
-        match self.part {
-            None => "The answer of `co code`:".to_owned(),
-            Some(Part { number: 1, of }) => format!(
-                "The answer of `co code`, part 1 of {of}. The others come by themselves, each behind your next call:"
-            ),
-            Some(Part { number, of }) => {
-                format!("The answer of `co code`, part {number} of {of}:")
-            }
-        }
-    }
-
-    /// The marks of what its reader has with it, by what they have `seen`. Each part has one of its own, and all of the answer
-    /// counts as read with the last part, where the conversation holds the others still.
-    fn marks(&self, seen: &Seen) -> Vec<String> {
+    /// The marks of what its reader has with it.
+    fn marks(&self) -> Vec<String> {
         let known = (!self.begins.text.is_empty()).then(|| mark(&self.begins.known_as));
-        let (Some(look), Some(Part { number, of })) = (&self.look, self.part) else {
-            return self.look.iter().cloned().chain(known).collect();
-        };
-        let name = |number: usize| format!("{look}, part {number}");
-        let others: Vec<String> = (1..of).map(name).collect();
-        let has_all =
-            number == of && seen.has(&others).is_ok_and(|has| has.len() == others.len());
-        let own = [mark(&name(number))].into_iter().chain(known);
-        own.chain(has_all.then(|| look.clone())).collect()
+        self.look.iter().cloned().chain(known).collect()
     }
-}
-
-/// Which part of an answer, from 1.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-struct Part {
-    number: usize,
-    of: usize,
 }
 
 /// What became of an answer that was put behind a call.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Put {
     /// It stands there.
     In,
     /// It has no room beside what this call showed.
     Full,
-    /// No call of this session has room for all of it, but one for each of these.
-    Parts(Vec<String>),
-    /// The model can't read it beside what the conversation holds.
+    /// No call of this session has room for it, or the model can't read it beside what the conversation holds.
     TooLong,
 }
 
@@ -252,9 +227,17 @@ impl Answers {
         }
     }
 
-    /// The call behind which a hook takes what this process answers; none where nothing says that one does.
-    pub(crate) fn call(&self) -> Option<Ran> {
-        self.folder.is_dir().then(Ran::above).flatten()
+    /// The call behind which the mod of the session or a hook takes what this process answers, which has the variables `env`; none
+    /// where nothing says that one does.
+    pub(crate) fn call(&self, env: &Env) -> Option<Ran> {
+        let is_taken = self.has_mod(env) || self.folder.is_dir();
+        is_taken.then(Ran::above).flatten()
+    }
+
+    /// Whether the mod of this very session says that it brings them: a session within another one has the variables of that.
+    fn has_mod(&self, env: &Env) -> bool {
+        let says = env.0.get(OsStr::new(CARRIES));
+        says.is_some_and(|says| Some(says.as_os_str()) == self.folder.file_name())
     }
 
     /// Keeps the answer to the call that `ran` at `now`: its first lines, `text` behind them, and the mark of the `look` that its
@@ -277,7 +260,6 @@ impl Answers {
             begins,
             look,
             text: text.trim_matches('\n').to_owned(),
-            part: None,
         };
         Answers::write(&self.folder.join(name), &answer)
     }
@@ -308,11 +290,21 @@ impl Answers {
         Ok(paths)
     }
 
-    /// Whether the mod of the session has put one into the conversation that no request of the model carried yet.
+    /// Whether the mod of the session has put one into the conversation itself that no request of the model carried yet. One that it
+    /// put into a subagent's holds back nothing here.
     pub(crate) fn are_coming(&self) -> bool {
+        let is_taken = |path: &PathBuf| {
+            let taker = Answers::taken_by(path).filter(|taker| *taker != Pid::own());
+            taker.is_some_and(|taker| taker.read().is_some())
+        };
         let files = self.files().unwrap_or_default();
-        let mut takers = files.iter().filter_map(|path| Answers::taken_by(path));
-        takers.any(|taker| taker != Pid::own() && taker.read().is_some())
+        let mut taken = files.iter().filter(|path| is_taken(path));
+        taken.any(|path| {
+            let answer = Answers::read::<Answer>(path).ok().flatten();
+            answer.is_some_and(
+                |answer| matches!(answer.whose, Whose::Owed(thread) if thread == Thread::Main),
+            )
+        })
     }
 
     /// When the answer in `path` was kept.
@@ -358,6 +350,8 @@ pub(crate) struct Taker {
     goes_on: Option<Timestamp>,
     /// What the hook brings.
     brings: Vec<Brings>,
+    /// Whether the mod of the session brings them, so that a hook takes none.
+    has_mod: bool,
     /// The process in whose name it takes them: this hook, or the session whose mod brings them.
     by: Pid,
     /// Those that the mod holds already.
@@ -375,14 +369,16 @@ impl Taker {
     /// That of the hook's `input` at `now`, whose tool call is `call`; none for a mod's call, which no model reads.
     pub(crate) fn of(
         (input, call): (&PostInput, Option<&ToolCall>),
-        home: &Home,
+        (home, env): (&Home, &Env),
         now: Timestamp,
     ) -> Option<Taker> {
         let (conversation, thread) = input.reader()?;
         let line = call.and_then(|call| call.tool_input.command.as_deref());
         let answered = call.and_then(|call| call.tool_response.as_ref());
+        let answers = Answers::of(home, &conversation);
         Some(Taker {
-            answers: Answers::of(home, &conversation),
+            has_mod: answers.has_mod(env),
+            answers,
             seen: (thread == Thread::Main).then(|| Seen::of(home, &conversation)),
             thread,
             line: line.map(Line::of),
@@ -398,7 +394,7 @@ impl Taker {
 
     /// Puts each answer that waits for its reader behind the output, where `roomy` holds one, else beside the call, in their
     /// order and as far as there is room. The others come with a later call, and nobody reads one behind a call whose turn `is_over`.
-    /// One that is longer than any call shows comes in parts, each with a call.
+    /// Of one that is longer than any call shows its two ends stand there, around the path of a file that holds all.
     pub(crate) fn takes(
         &mut self,
         is_over: bool,
@@ -410,13 +406,11 @@ impl Taker {
         };
         let mut beside = HookRoom::hook().less(taken(added) + RESERVE);
         let mut texts = Vec::new();
-        let put = |head: &str, answer: &str| {
-            let text = format!("{head}\n{answer}");
+        let put = |answer: &str| {
+            let text = format!("{HEAD}\n{answer}");
             match roomy {
                 _ if is_over => Put::Full,
-                Some(roomy) if roomy.is_past_all(&text) => {
-                    Put::Parts(roomy.parts(answer, RESERVE))
-                }
+                Some(roomy) if roomy.is_past_all(&text) => Put::TooLong,
                 Some(roomy) => match roomy.take(text) {
                     true => Put::In,
                     false => Put::Full,
@@ -429,7 +423,7 @@ impl Taker {
                 None => Put::Full,
             }
         };
-        let left = self.taken(put).unwrap_or_else(|error| {
+        let left = self.taken(put, Long::ends).unwrap_or_else(|error| {
             tracing::warn!(%error, "co hook: an answer of co code stays where it waits");
             0
         });
@@ -444,8 +438,13 @@ impl Taker {
         }
     }
 
-    /// Takes those that `put` has room for. How many it had none for that waited for this call.
-    fn taken(&mut self, mut put: impl FnMut(&str, &str) -> Put) -> io::Result<usize> {
+    /// Takes those that `put` has room for; of one that is too long what `cut` tells of it stands there, with the file that holds
+    /// all. How many it had no room for that waited for this call.
+    fn taken(
+        &mut self,
+        mut put: impl FnMut(&str) -> Put,
+        cut: impl Fn(&str, &Path) -> String,
+    ) -> io::Result<usize> {
         let Answers { folder } = &self.answers;
         if !folder.is_dir() {
             folder.make_own()?;
@@ -457,6 +456,9 @@ impl Taker {
                 by: self.thread.clone(),
                 at,
             })?;
+        }
+        if self.has_mod && self.by == Pid::own() {
+            return Ok(0);
         }
         let waiting = self.answers.waiting(self.by, &self.held)?;
         if waiting.is_empty() {
@@ -481,52 +483,32 @@ impl Taker {
             let whole = format!("{}\n{}", answer.begins.text, answer.text);
             let mut became = match is_full {
                 true => Put::Full,
-                false => put(&answer.head(), &whole),
+                false => put(&whole),
             };
-            match became {
-                Put::In | Put::Full => {}
-                Put::Parts(parts) => {
-                    self.part(&path, &mut answer, parts)?;
-                    Answers::write(&file, &answer)?;
-                    let text = format!("{}\n{}", answer.begins.text, answer.text);
-                    became = put(&answer.head(), &text);
+            if became == Put::TooLong {
+                // It would keep back all that come after it.
+                let all = path.with_extension(WHOLE);
+                Kept(&all).replace(whole.as_bytes())?;
+                let text = cut(&whole, &all);
+                became = put(&text);
+                // The cut may have taken a part of the first lines too.
+                if !text.starts_with(&answer.begins.text) {
+                    answer.begins = Begins::default();
                 }
-                Put::TooLong => {
-                    let all = path.with_extension(WHOLE);
-                    Kept(&all).replace(whole.as_bytes())?;
-                    answer = Answer {
-                        begins: Begins::default(),
-                        look: None,
-                        text: format!(
-                            "Nothing of it stands here: it has {} characters, more than this conversation has room for, and with it \
-                             no request would go through any more. Ask for less at once. All of it: {}",
-                            whole.chars().count(),
-                            all.display()
-                        ),
-                        part: None,
-                        whose: answer.whose,
-                    };
-                    became = put(&answer.head(), &answer.text);
-                }
+                (answer.look, answer.text) = (None, text);
             }
-            // What comes after parts waits behind them.
-            let goes_on = answer.part.is_some_and(|part| part.number < part.of);
-            let is_in = matches!(became, Put::In);
-            is_full = !is_in || goes_on;
-            if is_in {
+            is_full = became != Put::In;
+            if !is_full {
                 if !answer.begins.text.is_empty() {
                     told.insert(answer.begins.known_as.clone());
                 }
-                let marks = self.seen.as_ref().map(|seen| answer.marks(seen));
+                let marks = answer.marks();
                 if self.by != Pid::own() {
                     // Another process notes that it is read, and it may be a later session that brings it.
                     let whose = Whose::Owed(self.thread.clone());
                     Answers::write(&file, &Answer { whose, ..answer })?;
                 }
-                self.brings.push(Brings {
-                    file,
-                    marks: marks.unwrap_or_default(),
-                });
+                self.brings.push(Brings { file, marks });
                 continue;
             }
             left += usize::from(matches!(answer.whose, Whose::Ran(_)));
@@ -538,45 +520,6 @@ impl Taker {
             fs::remove_file(file)?;
         }
         Ok(left)
-    }
-
-    /// Makes `answer`, which waited in `path`, the first of its `parts`; each other one waits for a call of its own.
-    fn part(
-        &self,
-        path: &Path,
-        answer: &mut Answer,
-        parts: Vec<String>,
-    ) -> io::Result<()> {
-        let of = parts.len();
-        let stem = path.file_stem().and_then(OsStr::to_str).unwrap_or_default();
-        // A part that is cut again stands for no whole answer.
-        let look = answer.look.take().filter(|_| answer.part.is_none());
-        let begins = mem::take(&mut answer.begins);
-        for (number, text) in (1..).zip(parts) {
-            let part = Some(Part { number, of });
-            if number == 1 {
-                (answer.text, answer.part, answer.look) = (text, part, look.clone());
-                // The cut may have taken a part of the first lines too.
-                if let Some(rest) = answer.text.strip_prefix(&begins.text) {
-                    answer.text = rest.to_owned();
-                    answer.begins = Begins {
-                        known_as: begins.known_as.clone(),
-                        text: begins.text.clone(),
-                    };
-                }
-                continue;
-            }
-            let owed = Answer {
-                whose: Whose::Owed(self.thread.clone()),
-                begins: Begins::default(),
-                look: look.clone(),
-                text,
-                part,
-            };
-            let name = format!("{stem}-{number:04}.{FILE}");
-            Answers::write(&self.answers.folder.join(name), &owed)?;
-        }
-        Ok(())
     }
 
     /// Whether the conversation has read the first lines that are `known_as` this; never of a subagent, nor where it is not known.
@@ -650,9 +593,25 @@ struct Asks {
     /// The files of the answers that it put into the conversation and that no request carried yet.
     #[serde(default)]
     held: Vec<PathBuf>,
-    /// The tokens that the conversation has left; none where that is not known.
+    /// The characters of these.
     #[serde(default)]
-    left: Option<usize>,
+    coming: usize,
+    /// The tokens that the conversation holds without them.
+    #[serde(default)]
+    used: usize,
+    /// The most that it may hold; none where that is not known.
+    #[serde(default)]
+    window: Option<usize>,
+}
+
+impl Asks {
+    /// The characters that the conversation has room for.
+    fn room(&self) -> HookRoom {
+        self.window.map_or(HookRoom::endless(), |window| {
+            let left = window.saturating_sub(self.used + FREE);
+            HookRoom::of((left / 2 * FOR_TWO).saturating_sub(self.coming))
+        })
+    }
 }
 
 /// An answer that the mod puts into the conversation.
@@ -669,19 +628,21 @@ impl BringHook {
         let mut text = String::new();
         io::stdin().read_to_string(&mut text).map_err(Refusal::of)?;
         let input: PostInput = serde_json::from_str(&text).map_err(Refusal::of)?;
-        let Asks { held, left } = serde_json::from_str(&text).map_err(Refusal::of)?;
+        let asks: Asks = serde_json::from_str(&text).map_err(Refusal::of)?;
         // At the start of a turn there is no call.
         let call = serde_json::from_str::<ToolCall>(&text).ok();
         let home = Home::of_env().map_err(Refusal::of)?;
         let now = ctx.company.now();
-        let taker = Taker::of((&input, call.as_ref()), &home, now);
+        let env = ctx.company.env();
+        let taker = Taker::of((&input, call.as_ref()), (&home, env), now);
+        let room = asks.room();
         let brought = match taker {
             Some(taker) => Taker {
                 by: Answers::session(),
-                held,
+                held: asks.held,
                 ..taker
             }
-            .brings_all(left)
+            .brings_all(room)
             .map_err(Refusal::of)?,
             None => Vec::new(),
         };
@@ -702,16 +663,13 @@ impl Answers {
 }
 
 impl Taker {
-    /// Takes all that wait for its reader, each whole, where the conversation has so many tokens `left`. One that is no longer than
-    /// a command shows goes in whatever is left: Claude Code then shortens the conversation as it would without it.
-    fn brings_all(mut self, left: Option<usize>) -> io::Result<Vec<Brought>> {
-        let mut room = left.map_or(HookRoom::endless(), |left| {
-            HookRoom::of(left.saturating_sub(FREE) / 2 * FOR_TWO)
-        });
+    /// Takes all that wait for its reader, each whole, where the conversation has this `room`. One that is no longer than a command
+    /// shows goes in whatever is left: Claude Code then shortens the conversation as it would without it.
+    fn brings_all(mut self, mut room: HookRoom) -> io::Result<Vec<Brought>> {
         let mut texts = Vec::new();
         let mut printed = READ;
-        self.taken(|head, answer| {
-            let text = format!("{head}\n{answer}");
+        let put = |answer: &str| {
+            let text = format!("{HEAD}\n{answer}");
             let has_room = room.take(&text) || text.len() <= Printed::MOST;
             let line = serde_json::to_string(&text).map_or(usize::MAX, |line| line.len());
             match printed.checked_sub(line).filter(|_| has_room) {
@@ -724,6 +682,14 @@ impl Taker {
                 None if line <= READ && has_room => Put::Full,
                 None => Put::TooLong,
             }
+        };
+        self.taken(put, |whole, all| {
+            format!(
+                "Nothing of it stands here: it has {} characters, more than this conversation has room for, and with it no request \
+                 would go through any more. Ask for less at once. All of it: {}",
+                whole.chars().count(),
+                all.display()
+            )
         })?;
         let files = self.brings.into_iter().map(|one| one.file);
         let brought = files.zip(texts);
@@ -764,7 +730,7 @@ impl BroughtHook {
             }
             let answer = Answers::read::<Answer>(&file).map_err(Refusal::of)?;
             if let (Some(answer), Some(seen)) = (answer, &seen) {
-                seen.marked(answer.marks(seen)).map_err(Refusal::of)?;
+                seen.marked(answer.marks()).map_err(Refusal::of)?;
             }
             fs::remove_file(&file).if_there().map_err(Refusal::of)?;
         }

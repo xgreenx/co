@@ -2079,7 +2079,7 @@ impl Command for CodeArgs {
         };
         let reader = Reader::of(&ctx.company)?;
         let spared = reader.as_ref().filter(|_| !self.whole);
-        let ran = spared.and_then(|reader| reader.answers.call());
+        let ran = spared.and_then(|reader| reader.answers.call(ctx.company.env()));
         let Told {
             text,
             is_found,
