@@ -248,7 +248,7 @@ impl Ways<'_, '_> {
 
 impl ByTrait {
     /// Why it is not known whether the call runs it.
-    fn why<'p>(self, program: &'p Program<'_>) -> impl Fn() -> String {
+    fn why(self, program: &Program<'_>) -> impl Fn() -> String {
         move || program.by_trait(self.spot, self.body)
     }
 }
