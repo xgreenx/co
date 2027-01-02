@@ -84,6 +84,35 @@ pub(crate) struct Held<'f> {
     pub(crate) untold: bool,
 }
 
+impl<'f> Held<'f> {
+    /// Takes in what a value may run, and answers the place where it is one. `taken` is said of a [`Way`].
+    fn take<'v>(
+        &mut self,
+        value: &'v Value<&'f str>,
+        taken: bool,
+    ) -> Option<&'v Place<&'f str>> {
+        match value {
+            Value::Place(place) => {
+                // What lies in a field may have been put there elsewhere.
+                self.untold |= !taken && place.field().is_some();
+                return Some(place);
+            }
+            Value::Function(path) => {
+                self.runs.insert(path);
+            }
+            Value::Fixed(_) => {}
+            Value::Untold(of) => {
+                self.runs.extend(of);
+                if !taken {
+                    self.kept.extend(of);
+                }
+                self.untold |= !taken && of.is_empty();
+            }
+        }
+        None
+    }
+}
+
 /// A local on the way to what another one holds.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Way {
@@ -384,24 +413,9 @@ impl<'f> Code<'f> {
             let put = put.then(|| self.put_into(way.local)).into_iter().flatten();
             for (value, taken) in given.into_iter().chain(put.map(|one| (one, way.taken)))
             {
-                let place = match value {
-                    Value::Place(place) => place,
-                    Value::Function(path) => {
-                        held.runs.insert(path);
-                        continue;
-                    }
-                    Value::Fixed(_) => continue,
-                    Value::Untold(of) => {
-                        held.runs.extend(of);
-                        if !taken {
-                            held.kept.extend(of);
-                        }
-                        held.untold |= !taken && of.is_empty();
-                        continue;
-                    }
+                let Some(place) = held.take(value, taken) else {
+                    continue;
                 };
-                // What lies in a field may have been put there elsewhere.
-                held.untold |= !taken && place.field().is_some();
                 let next = Way {
                     local: place.local,
                     holds: way.holds && self.locals()[place.local].holds,
