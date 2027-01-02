@@ -819,3 +819,69 @@ pub fn reads_the_log(t: &Tip, all: &mut Vec<String>) -> usize {
     all.push(format!("{}", hidden_word(1)));
     t.log.len()
 }
+pub fn each_again(s: &Db, v: &[u32]) {
+    v.iter().for_each(|_| {
+        s.act("cc");
+        s.save();
+    });
+}
+pub fn each_before(s: &Db, v: &[u32]) {
+    v.iter().for_each(|_| {
+        s.save();
+        s.act("dd");
+    });
+}
+pub fn each_in_turn(s: &Db, v: &[u32]) -> usize {
+    v.iter().map(|_| s.act("ee")).inspect(|_| s.save()).count()
+}
+pub fn each_alone(s: &Db, v: &[u32]) {
+    v.iter().for_each(|_| s.act("ff"));
+}
+pub fn by_bool_before(s: &Db) {
+    let mut ok = false;
+    if s.commit().is_ok() {
+        ok = true;
+    }
+    if !ok {
+        return;
+    }
+    s.act("gg");
+}
+pub fn by_bool_given(s: &Db, mut ok: bool) {
+    if s.commit().is_err() {
+        ok = false;
+    }
+    if ok {
+        s.act("hh");
+    }
+}
+pub fn by_bool_inside(s: &Db, n: u32) {
+    if s.commit().is_ok() {
+        let few = matches!(n, 1 | 2);
+        if few {
+            asked(n);
+        }
+    }
+    s.act("ii");
+}
+pub struct Mark {
+    at: u32,
+}
+impl Mark {
+    fn set_at(&mut self) {
+        self.at = 2;
+    }
+    fn set_perhaps(&mut self, n: u32) {
+        if n > 1 {
+            self.at = n;
+        }
+    }
+}
+pub fn set_twice(t: &mut Mark) {
+    t.at = 1;
+    t.set_at();
+}
+pub fn set_perhaps_twice(t: &mut Mark, n: u32) {
+    t.at = 1;
+    t.set_perhaps(n);
+}

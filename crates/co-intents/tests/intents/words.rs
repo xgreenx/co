@@ -564,3 +564,60 @@ fn code_that_was_not_read_is_found_by_its_fields_and_macros() {
         assert_eq!(answer.outcome(), Outcome::Open, "{answer}");
     }
 }
+
+/// One run of a closure comes before the next one.
+#[test]
+fn a_closure_for_each_of_a_list_knows_of_its_other_runs() {
+    for (function, must, truth) in [
+        ("each_again", "not after", Open),
+        ("each_again", "then", Holds),
+        ("each_before", "not then", Open),
+        ("each_before", "after", Holds),
+        ("each_in_turn", "not after", Open),
+        ("each_alone", "not after", Holds),
+        ("each_alone", "not then", Holds),
+    ] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::act\nwhere in {function}\nmust {must} call of Db::save"
+            )),
+            told([(function, truth)]),
+            "{must}"
+        );
+    }
+}
+
+/// A way that leaves a `bool` alone leaves in it what lay there before.
+#[test]
+fn a_case_kept_in_a_bool_from_before_the_call_is_not_known() {
+    for (function, truth) in [
+        ("by_bool_before", Open),
+        ("by_bool_given", Open),
+        ("by_bool_inside", Not),
+    ] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::act\nwhere in {function}\nmust after call of Db::commit gave Ok"
+            )),
+            told([(function, truth)])
+        );
+    }
+}
+
+/// Both stand between the same two branches.
+#[test]
+fn a_step_finds_the_next_one_right_behind_it() {
+    let then = |function: &str, must: &str| {
+        says(&format!(
+            "find set of Mark.at\nwhere in {function}\nmust {must} set of Mark.at"
+        ))
+    };
+    assert_eq!(
+        then("set_twice", "then"),
+        told([("set_at", Not), ("set_twice", Holds)])
+    );
+    assert_eq!(
+        then("set_perhaps_twice", "not then"),
+        told([("set_perhaps", Holds), ("set_perhaps_twice", Not)])
+    );
+}

@@ -416,8 +416,8 @@ impl<'f> Code<'f> {
         (!of_case).then_some(way)
     }
 
-    /// Where the ways of a case and of the others, from the call at the end of `block` on, each put something else into a
-    /// value by which the code branches later.
+    /// Where the ways of a case and of the others, from the call at the end of `block` on, leave something else in a value
+    /// by which the code branches once they have met. One that puts nothing there leaves what lay there before the call.
     fn keeps_case(
         &self,
         block: usize,
@@ -432,34 +432,49 @@ impl<'f> Code<'f> {
         };
         let (right, wrong) = (to(Edge::Right), to(Edge::Wrong));
         let mut put: BTreeMap<usize, [BTreeSet<&str>; 2]> = BTreeMap::new();
+        let mut before: BTreeMap<usize, BTreeSet<Option<&str>>> = BTreeMap::new();
         let mut first = BTreeMap::new();
         for (block, at, write) in self.writes() {
-            let what = match (&write.makes, write.of.as_slice()) {
-                (Makes::Same, [Value::Fixed(text)]) => text,
-                (Makes::Made(path), _) => path,
-                _ => continue,
-            };
-            if !write.to.steps.is_empty() || !self.locals()[write.to.local].tells {
+            let local = write.to.local;
+            if !write.to.steps.is_empty() || !self.locals()[local].tells {
                 continue;
             }
+            let what: Option<&str> = match (&write.makes, write.of.as_slice()) {
+                (Makes::Same, [Value::Fixed(text)]) => Some(text),
+                (Makes::Made(path), _) => Some(path),
+                _ => None,
+            };
+            if !right[block] && !wrong[block] {
+                before.entry(local).or_default().insert(what);
+                continue;
+            }
+            let Some(what) = what else {
+                continue;
+            };
             for (side, reached) in [&right, &wrong].into_iter().enumerate() {
                 if reached[block] {
-                    put.entry(write.to.local).or_default()[side].insert(what);
-                    first.entry(write.to.local).or_insert((block, at));
+                    put.entry(local).or_default()[side].insert(what);
+                    first.entry(local).or_insert((block, at));
                 }
             }
         }
-        let differ = put.iter().filter(|(_, [mine, theirs])| {
-            !mine.is_empty() && !theirs.is_empty() && mine != theirs
+        let differ = put.iter().filter(|(local, [mine, theirs])| {
+            let (written, other) = match (mine.is_empty(), theirs.is_empty()) {
+                (false, false) => return mine != theirs,
+                (false, true) => (mine, before.get(local)),
+                (true, _) => (theirs, before.get(local)),
+            };
+            other != Some(&written.iter().copied().map(Some).collect())
         });
-        let mut differ = differ.filter(|(local, _)| self.is_asked(**local));
+        let met: Vec<bool> = right.iter().zip(&wrong).map(|(a, b)| *a && *b).collect();
+        let mut differ = differ.filter(|(local, _)| self.is_asked(**local, &met));
         differ
             .next()
             .and_then(|(local, _)| first.get(local).copied())
     }
 
-    /// Whether the code branches by a local.
-    fn is_asked(&self, local: usize) -> bool {
+    /// Whether the code branches by a local in one of the blocks `at`.
+    fn is_asked(&self, local: usize, at: &[bool]) -> bool {
         let mut seen = BTreeSet::new();
         let mut todo = vec![local];
         while let Some(local) = todo.pop() {
@@ -468,7 +483,8 @@ impl<'f> Code<'f> {
             }
             for used in self.uses(local) {
                 match used.by {
-                    By::Switch => return true,
+                    By::Switch if at[used.block] => return true,
+                    By::Switch => continue,
                     By::Arg(_) => continue,
                     By::Value(_) => {}
                 }

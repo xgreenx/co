@@ -218,6 +218,7 @@ impl<'p, 'f> Climb<'p, 'f> {
         &self,
         spot: Spot,
         here: impl Fn(Spot) -> (Ways<'p, 'f>, bool),
+        again: impl Fn(Spot) -> Option<Rc<str>>,
     ) -> Ways<'p, 'f> {
         let up = |body| -> Rc<Up> {
             match self.reach {
@@ -227,7 +228,15 @@ impl<'p, 'f> Climb<'p, 'f> {
             }
         };
         let top = |body| (self.top)(self.program, body);
-        self.above.ways(spot, &Asks { here, up, top })
+        self.above.ways(
+            spot,
+            &Asks {
+                here,
+                up,
+                again,
+                top,
+            },
+        )
     }
 }
 
@@ -940,7 +949,7 @@ impl<'p, 'f> Run<'p, 'f> {
         }
         match question {
             Question::Behind(behind, climb) => {
-                let ways = climb.ways(spot, |spot| behind.here(spot));
+                let ways = climb.ways(spot, |at| behind.here(at), |at| behind.again(at));
                 let ways = match behind.passed(spot) {
                     Some(why) => ways.because(why),
                     None => ways,
@@ -952,12 +961,13 @@ impl<'p, 'f> Run<'p, 'f> {
                 }
             }
             Question::Onward(..) if handed => Ways::open(elsewhere),
-            Question::Onward(onward, climb) => climb.ways(spot, |at| {
-                match matches!(place.kind, Kind::Whole) && at == spot {
+            Question::Onward(onward, climb) => {
+                let here = |at| match matches!(place.kind, Kind::Whole) && at == spot {
                     true => onward.through(spot.body),
                     false => onward.behind(at),
-                }
-            }),
+                };
+                climb.ways(spot, here, |at| onward.again(at))
+            }
             Question::Below(folder) => {
                 let file = code.facts.file;
                 Ways::told(file.starts_with(folder), move || {
@@ -969,18 +979,22 @@ impl<'p, 'f> Run<'p, 'f> {
                     "the way out comes from no loop".to_owned()
                 })
             }
-            Question::InLoop(climb) => climb.ways(spot, |at| {
-                let code = &program.bodies[at.body];
-                let many =
-                    code.facts.kind == BodyKind::Closure && program.ran(at.body).many;
-                match many || code.repeats(at.block) {
-                    true => {
-                        let why = move || format!("it repeats at {}", program.told(at));
-                        (Ways::yes(why), false)
+            Question::InLoop(climb) => {
+                let here = |at: Spot| {
+                    let code = &program.bodies[at.body];
+                    let many =
+                        code.facts.kind == BodyKind::Closure && program.ran(at.body).many;
+                    match many || code.repeats(at.block) {
+                        true => {
+                            let why =
+                                move || format!("it repeats at {}", program.told(at));
+                            (Ways::yes(why), false)
+                        }
+                        false => (Ways::default(), true),
                     }
-                    false => (Ways::default(), true),
-                }
-            }),
+                };
+                climb.ways(spot, here, |_| None)
+            }
             Question::Given(which, origin) => match self.given(place, which) {
                 Ok(thing) => origin.borrow_mut().of(spot, thing),
                 Err(why) => Ways::open(move || why.clone()),

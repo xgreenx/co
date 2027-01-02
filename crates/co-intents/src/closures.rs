@@ -193,6 +193,7 @@ impl<'p, 'f> Runners<'p, 'f> {
             places: ran.places.clone(),
             open: ran.open.clone(),
             ends: false,
+            each: ran.many,
         })
     }
 
@@ -205,14 +206,14 @@ impl<'p, 'f> Runners<'p, 'f> {
             return Rc::new(Up {
                 places: made.into_iter().collect(),
                 open: open.then(|| "where its closure is made is not told".to_owned()),
-                ends: false,
+                ..Up::default()
             });
         }
         let (places, open) = program.runs_of(body);
         Rc::new(Up {
             places: places.clone(),
             open: open.clone(),
-            ends: false,
+            ..Up::default()
         })
     }
 

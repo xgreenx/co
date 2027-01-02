@@ -83,9 +83,16 @@ pub(crate) struct Order<'p, 'f> {
 
 /// The blocks of a body that do a step.
 pub(crate) struct Steps {
-    /// From which place in the block on it is done.
-    sure: BTreeMap<usize, usize>,
-    maybe: BTreeMap<usize, Maybe>,
+    sure: BTreeMap<usize, Sure>,
+    /// In the order in which they stand in the block.
+    maybe: BTreeMap<usize, Vec<Maybe>>,
+}
+
+/// Where in a block a step is done for certain.
+#[derive(Clone, Copy)]
+struct Sure {
+    first: usize,
+    last: usize,
 }
 
 /// How many functions may be looked into inside of one another.
@@ -264,18 +271,24 @@ impl<'p, 'f> Order<'p, 'f> {
         }) && any
     }
 
-    /// The blocks of a body in which it is done for sure, and from where on.
-    fn sure(&self, body: usize) -> BTreeMap<usize, usize> {
+    /// The blocks of a body in which it is done for sure.
+    fn sure(&self, body: usize) -> BTreeMap<usize, Sure> {
         let code = &self.program.bodies[body];
-        let mut sure = BTreeMap::new();
+        let mut sure: BTreeMap<usize, Sure> = BTreeMap::new();
+        let mut done = |block: usize, at: usize| {
+            let one = sure.entry(block).or_insert(Sure {
+                first: at,
+                last: at,
+            });
+            one.last = at;
+        };
         for spot in self.deed.within(body) {
-            sure.entry(spot.block).or_insert(spot.at);
+            done(spot.block, spot.at);
         }
         for (block, call) in code.calls() {
             let known = || self.program.body(body, call.real);
             if !call.dynamic && known().is_some_and(|one| self.always[one]) {
-                let at = code.blocks()[block].writes.len();
-                sure.entry(block).or_insert(at);
+                done(block, code.blocks()[block].writes.len());
             }
         }
         sure
@@ -431,25 +444,23 @@ impl<'p, 'f> Order<'p, 'f> {
         let program = self.program;
         let code = &program.bodies[body];
         let sure = self.sure(body);
-        let mut maybe = BTreeMap::new();
+        let mut maybe: BTreeMap<usize, Vec<Maybe>> = BTreeMap::new();
         for spot in self.deed.perhaps_within(body) {
-            if !sure.contains_key(&spot.block) {
-                let why = format!(
-                    "it is lent there and may be changed, {}",
-                    program.told(spot)
-                );
-                maybe.entry(spot.block).or_insert(Maybe {
-                    at: spot.at,
-                    why: why.into(),
-                    comes: Comes::open(),
-                });
-            }
+            let why = format!(
+                "it is lent there and may be changed, {}",
+                program.told(spot)
+            );
+            maybe.entry(spot.block).or_default().push(Maybe {
+                at: spot.at,
+                why: why.into(),
+                comes: Comes::open(),
+            });
         }
         for (block, one) in code.blocks().iter().enumerate() {
-            if sure.contains_key(&block) || maybe.contains_key(&block) {
+            let end = code.end_of(body, block);
+            if sure.get(&block).is_some_and(|sure| sure.last == end.at) {
                 continue;
             }
-            let end = code.end_of(body, block);
             let how = match &one.end {
                 End::Call(call) => self.may_run(body, call).map(|how| {
                     let comes = match self.looks_into(body, call) {
@@ -465,19 +476,28 @@ impl<'p, 'f> Order<'p, 'f> {
             };
             if let Some((how, comes)) = how {
                 let why = format!("{how}, {}", program.told(end));
-                maybe.insert(
-                    block,
-                    Maybe {
-                        at: end.at,
-                        why: why.into(),
-                        comes,
-                    },
-                );
+                maybe.entry(block).or_default().push(Maybe {
+                    at: end.at,
+                    why: why.into(),
+                    comes,
+                });
             }
         }
         let steps = Rc::new(Steps { maybe, sure });
         self.known.borrow_mut().insert(body, Rc::clone(&steps));
         steps
+    }
+
+    /// How the call at `spot` may do it.
+    fn does_at(&self, spot: Spot) -> Option<Rc<str>> {
+        let steps = self.steps(spot.body);
+        let sure = steps.sure.get(&spot.block);
+        if sure.is_some_and(|sure| sure.last == spot.at) {
+            return Some(format!("it is done at {}", self.program.told(spot)).into());
+        }
+        let mut maybe = steps.maybe.get(&spot.block).into_iter().flatten();
+        let maybe = maybe.find(|maybe| maybe.at == spot.at)?;
+        Some(Rc::clone(&maybe.why))
     }
 
     /// The function of ours whose code tells all that a call may do.
@@ -507,25 +527,25 @@ impl<'p, 'f> Order<'p, 'f> {
         let mut comes = Comes::default();
         let mut seen = vec![false; code.blocks().len()];
         let mut todo = vec![0];
-        while let Some(block) = todo.pop() {
+        'blocks: while let Some(block) = todo.pop() {
             if mem::replace(&mut seen[block], true) {
                 continue;
             }
-            if let Some(at) = steps.sure.get(&block) {
+            if let Some(sure) = steps.sure.get(&block) {
                 comes.done.get_or_insert(Spot {
                     body,
                     block,
-                    at: *at,
+                    at: sure.first,
                 });
                 continue;
             }
-            if let Some(maybe) = steps.maybe.get(&block) {
+            for maybe in steps.maybe.get(&block).into_iter().flatten() {
                 comes.done = comes.done.or(maybe.comes.done);
                 if maybe.comes.open.is_some() {
                     comes.open.get_or_insert_with(|| Rc::clone(&maybe.why));
                 }
                 if !maybe.comes.free {
-                    continue;
+                    continue 'blocks;
                 }
             }
             comes.free |= matches!(code.blocks()[block].end, End::Return);
@@ -731,13 +751,20 @@ impl<'p, 'f> Behind<'p, 'f> {
         (ways, came.free.contains(&0))
     }
 
+    /// How a run before this one of what the call at `spot` runs may have done one of the steps.
+    pub(crate) fn again(&self, spot: Spot) -> Option<Rc<str>> {
+        self.steps.iter().find_map(|one| one.order.does_at(spot))
+    }
+
     /// The step before `spot` that a function does on some of its ways alone.
     pub(crate) fn passed(&self, spot: Spot) -> Option<String> {
         let program = self.program;
         let leading = program.bodies[spot.body].leading_to(spot.block);
         self.steps.iter().find_map(|one| {
             let steps = one.order.steps(spot.body);
-            let mut maybe = steps.maybe.iter();
+            let maybe = steps.maybe.iter();
+            let mut maybe =
+                maybe.flat_map(|(block, all)| all.iter().map(move |one| (block, one)));
             maybe.find_map(|(block, maybe)| {
                 let at = maybe
                     .comes
@@ -781,11 +808,11 @@ impl<'p, 'f> Behind<'p, 'f> {
         let Before { order, gave } = &self.steps[step];
         let Spot { body, block, at } = going.until;
         let steps = order.steps(body);
-        let Some(done) = steps.sure.get(&block).filter(|done| **done < at) else {
+        let Some(done) = steps.sure.get(&block).filter(|done| done.first < at) else {
             return Some(came);
         };
         let spot = Spot {
-            at: *done,
+            at: done.first,
             ..going.until
         };
         if gave.is_none() {
@@ -810,16 +837,26 @@ impl<'p, 'f> Behind<'p, 'f> {
     fn past_maybe(&self, step: usize, going: &mut Going<'_>, came: Came) -> Option<Came> {
         let Before { order, gave } = &self.steps[step];
         let steps = order.steps(going.until.body);
-        let maybe = steps.maybe.get(&going.until.block).filter(|maybe| {
+        let mut maybe = steps.maybe.get(&going.until.block).into_iter().flatten();
+        maybe.try_fold(came, |came, maybe| {
             let helps = going.helper.is_some() && maybe.at == going.call.at;
-            maybe.at < going.until.at && !helps
-        });
-        let Some(maybe) = maybe else {
-            return Some(came);
-        };
+            match maybe.at < going.until.at && !helps {
+                true => Self::past_one(maybe, gave.is_some(), going, came),
+                false => Some(came),
+            }
+        })
+    }
+
+    /// The same through one of them, where `gave` tells whether the case of its answer counts.
+    fn past_one(
+        maybe: &Maybe,
+        gave: bool,
+        going: &mut Going<'_>,
+        came: Came,
+    ) -> Option<Came> {
         let comes = match gave {
-            Some(_) => &Comes::open(),
-            None => &maybe.comes,
+            true => &Comes::open(),
+            false => &maybe.comes,
         };
         going.more.extend(comes.done.map(Came::Done));
         if !matches!(came, Came::Free(_)) {
@@ -861,7 +898,8 @@ impl<'p, 'f> Behind<'p, 'f> {
     /// What a call that runs a function of ours may do.
     fn why_inside(&self, body: usize, block: usize) -> Rc<str> {
         let mut steps = self.steps.iter().map(|one| one.order.steps(body));
-        let why = steps.find_map(|one| Some(Rc::clone(&one.maybe.get(&block)?.why)));
+        let why =
+            steps.find_map(|one| Some(Rc::clone(&one.maybe.get(&block)?.last()?.why)));
         why.unwrap_or_else(|| {
             let at = self.program.bodies[body].end_of(body, block);
             let at = self.program.told(at);
@@ -1038,6 +1076,11 @@ impl<'p, 'f> Onward<'p, 'f> {
         self.from(start, 0)
     }
 
+    /// How a run behind this one of what the call at `spot` runs may do one of the steps.
+    pub(crate) fn again(&self, spot: Spot) -> Option<Rc<str>> {
+        self.steps.iter().find_map(|one| one.does_at(spot))
+    }
+
     fn from(&self, spot: Spot, at: usize) -> (Ways<'p, 'f>, bool) {
         let program = self.program;
         let untold = self.steps.iter().find_map(|one| one.untold(spot.body));
@@ -1080,27 +1123,17 @@ impl<'p, 'f> Onward<'p, 'f> {
         behind.free |= matches!(code.blocks()[block].end, End::Return);
         for order in &self.steps {
             let steps = order.steps(body);
-            // Within one block the last of the same steps counts as well as the first.
-            let last = order
-                .deed
-                .within(body)
-                .filter(|spot| spot.block == block)
-                .last();
-            let sure = steps
-                .sure
-                .get(&block)
-                .map(|at| last.map_or(*at, |last| last.at));
-            if let Some(at) = sure
-                && at >= from
+            if let Some(sure) = steps.sure.get(&block)
+                && sure.last >= from
             {
+                let at = sure.last;
                 return Comes {
                     done: Some(Spot { body, block, at }),
                     ..Comes::default()
                 };
             }
-            if let Some(maybe) = steps.maybe.get(&block)
-                && maybe.at >= from
-            {
+            let maybe = steps.maybe.get(&block).into_iter().flatten().rev();
+            for maybe in maybe.filter(|maybe| maybe.at >= from) {
                 // Where each way behind it does the step, it says nothing more. One that never ends says nothing either.
                 let all_do = behind.done.is_some() && !behind.free;
                 if opens && !all_do && maybe.comes.open.is_some() {

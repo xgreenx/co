@@ -29,14 +29,18 @@ pub(crate) struct Up {
     pub(crate) open: Option<String>,
     /// Whether nothing above can settle it, so that no place is looked at.
     pub(crate) ends: bool,
+    /// Whether it is run there for each of several things.
+    pub(crate) each: bool,
 }
 
 /// What a question asks about the ways up to a place. Each has the same answer whenever it is asked about the same.
-pub(crate) struct Asks<Here, On, Top> {
+pub(crate) struct Asks<Here, On, Again, Top> {
     /// What the ways inside of a spot's own function say, and whether one of them says nothing and goes on above.
     pub(crate) here: Here,
     /// Where the ways go on from the start of a function.
     pub(crate) up: On,
+    /// Why it is not known what the other runs do, where a spot runs a function for each of several things.
+    pub(crate) again: Again,
     /// Why it is a no where nothing leads to a function.
     pub(crate) top: Top,
 }
@@ -66,14 +70,15 @@ impl<'p, 'f> Above<'p, 'f> {
     }
 
     /// What all ways to `spot` say.
-    pub(crate) fn ways<Here, On, Top>(
+    pub(crate) fn ways<Here, On, Again, Top>(
         &self,
         spot: Spot,
-        asks: &Asks<Here, On, Top>,
+        asks: &Asks<Here, On, Again, Top>,
     ) -> Ways<'p, 'f>
     where
         Here: Fn(Spot) -> (Ways<'p, 'f>, bool),
         On: Fn(usize) -> Rc<Up>,
+        Again: Fn(Spot) -> Option<Rc<str>>,
         Top: Fn(usize) -> String,
     {
         let cut = || Ways::open(|| Left::WHY.to_owned());
@@ -107,10 +112,15 @@ impl<'p, 'f> Above<'p, 'f> {
     }
 
     /// Finds what the ways up to the start of `body` say, and of each function on them; false where the bound ends it.
-    fn work_out<Here, On, Top>(&self, body: usize, asks: &Asks<Here, On, Top>) -> bool
+    fn work_out<Here, On, Again, Top>(
+        &self,
+        body: usize,
+        asks: &Asks<Here, On, Again, Top>,
+    ) -> bool
     where
         Here: Fn(Spot) -> (Ways<'p, 'f>, bool),
         On: Fn(usize) -> Rc<Up>,
+        Again: Fn(Spot) -> Option<Rc<str>>,
     {
         let mut known = self.known.borrow_mut();
         let mut new = HashMap::from([(body, Said::default())]);
@@ -133,6 +143,13 @@ impl<'p, 'f> Above<'p, 'f> {
                 self.take_for(place.body);
                 if self.bound.is_over() {
                     return false;
+                }
+                if up.each
+                    && let Some(why) = (asks.again)(place)
+                {
+                    said.ways.add(Ways::open(move || {
+                        format!("it runs for each of several things, and another run may do it: {why}")
+                    }));
                 }
                 let (ways, goes_on) = (asks.here)(place);
                 said.ways.add(ways);
