@@ -17,7 +17,6 @@ use co_ledger::{
         Move,
         Moving,
         Notes,
-        Topic,
     },
 };
 
@@ -153,9 +152,7 @@ impl NoteMomentArgs {
     ) -> Result<String, Refusal> {
         let (Some(id), Some(body)) = (self.id, self.body_file) else {
             let notes = Notes::of(office.store)?;
-            let bare = notes.live().filter(|standing| {
-                standing.event().is_none() && !standing.topics().any(Topic::is_when)
-            });
+            let bare = notes.unplaced();
             return Ok(bare
                 .map(|standing| {
                     format!("{} {}\n", standing.note.id, standing.note.form.text)

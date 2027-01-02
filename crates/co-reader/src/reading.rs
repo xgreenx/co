@@ -254,7 +254,9 @@ impl Answer {
     pub fn verdict(&self, session: Session<'_>) -> Result<Verdict, Unproved> {
         let lost = self.denied(&["worth", "replaces"]);
         let wrong = self.denied(&["source", "today", "decisions"]);
-        let refused = lost || (wrong && self.changes.is_empty());
+        let new = self.new.as_ref().filter(|new| !new.holds);
+        let had = new.filter(|_| session.event == EventIs::Absent);
+        let refused = lost || had.is_some() || (wrong && self.changes.is_empty());
         for (name, check, looked) in self.checks() {
             let Some(check) = check else {
                 let unasked = match name {
@@ -279,10 +281,11 @@ impl Answer {
             }
         }
         if refused {
-            return Ok(Verdict::Refused {
-                why: self.said()?,
-                text: None,
-            });
+            let why = match had {
+                Some(new) => format!("We have it already: {}", new.why.trim()),
+                None => self.said()?,
+            };
+            return Ok(Verdict::Refused { why, text: None });
         }
         let text = self.mended(session.text)?;
         if !self
@@ -293,11 +296,7 @@ impl Answer {
             return Err(Unproved::Bare("a change"));
         }
         let turned = self.turned().filter(|_| session.event != EventIs::Absent);
-        let had = self.new.as_ref().filter(|new| !new.holds);
-        let why = match (had, &turned, session.event) {
-            (Some(new), _, EventIs::Absent) => {
-                Some(format!("We have it already: {}", new.why.trim()))
-            }
+        let why = match (new, &turned, session.event) {
             (Some(new), Some(_), _) => Some(format!(
                 "We have it already, and its event does not bring it when it is needed: {}",
                 new.why.trim()

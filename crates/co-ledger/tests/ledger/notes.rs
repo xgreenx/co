@@ -291,7 +291,11 @@ fn a_question_finds_a_note_that_no_event_brings() -> Outcome {
         assert_eq!(notes.topics(&["developer"]).is_empty(), found.is_empty());
         found
     };
-    let asked_alone = |log: &Log| log.shown().is_empty() && found(log) == [id];
+    let asked_alone = |log: &Log| {
+        log.shown().is_empty()
+            && found(log) == [id]
+            && log.notes().unplaced().count() == 1
+    };
     assert!(asked_alone(&log));
     let reason = format!(
         r#"{{"v":1,"kind":"moment","id":"{id}","at":"{}","by":"dev-1","moment":{{"kind":"unseen","why":"a judgement"}}}}"#,
@@ -585,6 +589,11 @@ fn a_writers_sentence_finds_a_note_and_is_no_topic() -> Outcome {
     assert_eq!(listed(&log), "Merges");
     let notes = log.notes();
     assert!(notes.note(id)?.topics().eq([&found, &when]));
+    assert_eq!(
+        notes.unplaced().count(),
+        0,
+        "its writer said when it matters"
+    );
     for question in ["I push a branch of a fork", "Who merges a pull request?"] {
         assert_eq!(notes.answering(question).len(), 1, "{question}");
     }

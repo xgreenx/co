@@ -112,7 +112,7 @@ fn answer(checks: &[(&str, bool, &str)], say: &str, changes: &str) -> String {
 }
 
 fn read(said: &str) -> (Result<Judged, ReadError>, Vec<String>) {
-    run(stream(said), &NOTE, Vec::new())
+    run(stream(said), &NOTE, Vec::new(), EventIs::All)
 }
 
 /// The reading of `note`, which `replaces` others, by a session that prints `stream`, and its command line.
@@ -120,6 +120,7 @@ fn run(
     stream: String,
     note: &Note,
     replaces: Vec<&Note>,
+    event_is: EventIs,
 ) -> (Result<Judged, ReadError>, Vec<String>) {
     let claude = Claude {
         stream,
@@ -147,7 +148,7 @@ fn run(
             text: "timed out".to_owned(),
         }],
         event: None,
-        event_is: EventIs::All,
+        event_is,
         fired: Some(3),
         places: Vec::new(),
     };
@@ -255,6 +256,30 @@ fn one_no_turns_the_note_away_with_its_reason() {
     assert_eq!(judged.expect("a verdict").verdict, refused);
 }
 
+/// Without an event nobody is asked for its moment, and what we have already ends the note at the first answer: the reader stops
+/// there. Breaks: ask for the answers that it left out; or let the note live, which its event alone would do.
+#[test]
+fn a_note_without_an_event_ends_where_we_have_it() {
+    let read = |said: &str, event_is| {
+        let (judged, _) = run(stream(said), &NOTE, Vec::new(), event_is);
+        judged.map(|judged| judged.verdict)
+    };
+    let unasked = answer(&ALL[..5], "", "");
+    assert_eq!(read(&unasked, EventIs::Absent).expect("a verdict"), LIVE);
+    assert!(
+        read(&unasked, EventIs::Extra).is_err(),
+        "it has one to judge"
+    );
+
+    let had = answer(&[("new", false, "")], "", "");
+    let refused = Verdict::Refused {
+        why: "We have it already: w".to_owned(),
+        text: None,
+    };
+    assert_eq!(read(&had, EventIs::Absent).expect("a verdict"), refused);
+    assert!(read(&had, EventIs::Extra).is_err(), "its event may save it");
+}
+
 /// Break: let a no on the event alone pass, and the note goes live with no moment.
 #[test]
 fn a_note_whose_event_mostly_fires_for_nobody_is_turned_away() {
@@ -316,7 +341,7 @@ fn an_answer_no_look_up_bears_out_is_no_verdict() {
 fn an_answer_of_a_session_without_the_look_ups_is_no_verdict() {
     let blind =
         stream(&answer(&ALL, "", "")).replace("mcp__look__read", "StructuredOutput");
-    match run(blind, &NOTE, Vec::new()).0 {
+    match run(blind, &NOTE, Vec::new(), EventIs::All).0 {
         Err(ReadError::Unserved { spent }) => assert_eq!(spent.usd, 0.12),
         other => panic!("{other:?}"),
     }
@@ -333,6 +358,7 @@ fn a_note_that_replaces_another_goes_live_only_on_a_yes_about_that_one() {
             stream(&answer(&checks, "It ends a note on another matter.", "")),
             &NOTE,
             vec![&old],
+            EventIs::All,
         )
         .0
     };
@@ -381,6 +407,7 @@ fn a_half_right_note_goes_live_with_each_changed_part_shown() {
             stream(&answer(&checks, "It waits 60 s.", changes)),
             &NOTE,
             Vec::new(),
+            EventIs::All,
         )
         .0
     };

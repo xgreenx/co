@@ -359,6 +359,13 @@ impl Notes {
         self.live().filter(|standing| standing.event().is_some())
     }
 
+    /// The live notes that no event brings and whose writer did not say when they matter.
+    pub fn unplaced(&self) -> impl Iterator<Item = &Standing> {
+        self.live().filter(|standing| {
+            standing.event().is_none() && !standing.topics().any(Topic::is_when)
+        })
+    }
+
     /// The notes that wait for a reader, in the order they were written.
     pub fn waiting(&self) -> impl Iterator<Item = &Standing> {
         self.held

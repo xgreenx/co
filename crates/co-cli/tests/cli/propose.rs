@@ -356,8 +356,8 @@ fn a_note_whose_lines_stand_waits_for_its_reader() -> Outcome {
     Ok(())
 }
 
-/// What three questions ask, answered: the note is kept at that call, with the writer's sentence for its moment and no event. Sent again it is the same note, also once its reader let it in. Breaks: ask for
-/// `--save`; or keep the sentence nowhere.
+/// What three questions ask, answered: the note is kept at that call, with the writer's sentence for its moment and no event.
+/// Sent again it is the same note, also once its reader let it in. Breaks: ask for `--save`; or keep the sentence nowhere.
 #[test]
 fn a_note_in_plain_words_is_kept_when_its_answers_come() -> Outcome {
     let member = Member::new()?;
