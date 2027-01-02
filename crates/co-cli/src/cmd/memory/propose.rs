@@ -276,16 +276,23 @@ impl fmt::Display for Questions<'_> {
 }
 
 impl Told {
-    /// `event` over the members' `transcripts`, its places past `screen`.
+    /// `event` over the members' `transcripts`, its places past `screen`. Refused where its own words name a closed task.
     pub fn of(
         event: &Event,
         transcripts: &Transcripts,
         screen: &Screen<'_>,
-    ) -> io::Result<Told> {
-        let firings = Firings::of(event, transcripts)?;
+    ) -> Result<Told, Refusal> {
+        let mut words = event.texts().into_iter();
+        if words.any(|text| screen.closed.named(text).is_some()) {
+            return Err(Refusal::new(KEPT));
+        }
+        let unread = |error: io::Error| {
+            Refusal::new(format!("the members' transcripts do not read: {error}"))
+        };
+        let firings = Firings::of(event, transcripts).map_err(unread)?;
         let places = firings.places.iter();
         let places = places.map(|fired| (&*fired.session, &*fired.entry));
-        let steps = Steps::of(transcripts, places)?;
+        let steps = Steps::of(transcripts, places).map_err(unread)?;
         let seen = |fired: &Fired| {
             let around = steps.at(&fired.session, &fired.entry)?;
             // The words are in lower case and cut, so the step's whole texts say whether they may be shown.
@@ -568,13 +575,24 @@ impl Proposal<'_> {
             });
             return Err(Refusal::new(KEPT));
         }
+        let quoted = Steps::quoted(&form, event.as_ref());
+        let places = quoted
+            .iter()
+            .map(|(_, place)| (&*place.session, &*place.entry));
+        let steps = Steps::of(desk.transcripts, places).map_err(Back::from)?;
+        if let Some(place) = steps.kept(&quoted, desk.screen.closed) {
+            desk.log(Outcome::Back {
+                fields: vec![answers.given_in(Field::Source).name()],
+            });
+            return Err(Refusal::new(format!(
+                "{KEPT}. The step that holds {:?} names it: quote another place",
+                place.quote
+            )));
+        }
         let told = match &event {
             None => String::new(),
             Some(event) => {
-                let told = Told::of(event, desk.transcripts, &desk.screen);
-                let told = told.map_err(|error| {
-                    Refusal::new(format!("the members' transcripts do not read: {error}"))
-                })?;
+                let told = Told::of(event, desk.transcripts, &desk.screen)?;
                 if !self.save {
                     let already = checks.told.nearest(answers.note(), &form.roles);
                     desk.log(Outcome::Shown);

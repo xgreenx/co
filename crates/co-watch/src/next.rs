@@ -42,7 +42,10 @@ use co_ledger::{
         Saying,
         Source,
     },
-    notes::Notes,
+    notes::{
+        self,
+        Notes,
+    },
 };
 use co_messages::{
     answer::{
@@ -619,6 +622,9 @@ pub struct LateNote {
     pub since: At,
     /// Whether it waits for the next day, as the readings of this one cost all that they may.
     pub spent: bool,
+    /// The message it rests on, which a team lead may not be able to open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 impl LateNote {
@@ -631,6 +637,10 @@ impl LateNote {
                 .as_ref()
                 .map_or(standing.note.at, |moved| moved.at),
             spent,
+            message: match &standing.note.form.source {
+                notes::Source::Message { id, .. } => Some(id.clone()),
+                _ => None,
+            },
         });
         let is_late =
             |one: &LateNote| spent || now.duration_since(one.since.into()) >= LATE;
@@ -640,14 +650,23 @@ impl LateNote {
 
 impl fmt::Display for LateNote {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let LateNote { id, since, spent } = self;
+        let LateNote {
+            id,
+            since,
+            spent,
+            message,
+        } = self;
         write!(f, "{id} waits for its reader since {since}: ")?;
-        match spent {
-            true => write!(
+        match (spent, message) {
+            (true, _) => write!(
                 f,
                 "the readings of today cost all that they may, so it is read tomorrow"
             ),
-            false => write!(f, "`co memory read {id}` reads it by hand"),
+            (false, None) => write!(f, "`co memory read {id}` reads it by hand"),
+            (false, Some(message)) => write!(
+                f,
+                "whoever may open {message} reads it by hand, by `co memory read {id}`"
+            ),
         }
     }
 }

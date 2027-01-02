@@ -754,6 +754,21 @@ fn a_note_that_shows_a_closed_task_elsewhere_reaches_no_reader() -> Outcome {
         assert_eq!(desk.note()?.0, State::Ended(End::Moved(Ending::Refused)));
         assert!(!desk.folder("home/asked").exists(), "no session began");
     }
+    let form =
+        "text: It lies below.\nwhen: I go down\nproof: session: the key lies below\n";
+    fs::write(desk.folder("body"), form)?;
+    let done = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["memory", "propose", "--body-file"])
+        .arg(desk.folder("body"))
+        .env("CO_STORE", desk.folder("tasks"))
+        .env("HOME", desk.folder("home"))
+        .env("CLAUDE_CODE_HOST_SESSION_ID", "local_desk")
+        .env("CLAUDE_CODE_SESSION_ID", CONVERSATION)
+        .output()?;
+    assert_eq!(done.status.code(), Some(1), "{done:?}");
+    let said = String::from_utf8(done.stderr)?;
+    let which = "holds \"the key lies below\" names it: quote another place";
+    assert!(said.contains(which) && !said.contains("T-0008"), "{said}");
     Ok(())
 }
 

@@ -718,7 +718,14 @@ fn every() -> Next {
             wait: "is held until you ask".to_owned(),
         }],
         unanswered: vec![RESEARCH.parse().expect("a research")],
-        unjudged: vec![late("N-0003", false), late("N-0004", true)],
+        unjudged: vec![
+            late("N-0003", false),
+            late("N-0004", true),
+            LateNote {
+                message: Some("M-0009".to_owned()),
+                ..late("N-0005", false)
+            },
+        ],
         rows: vec![
             row_taken("T-0001/Talk", "dev-9"),
             row_taken("T-0001/Files", "dev-4"),
@@ -747,6 +754,7 @@ fn late(id: &str, spent: bool) -> LateNote {
         id: id.parse().expect("a note"),
         since: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
         spent,
+        message: None,
     }
 }
 
@@ -796,6 +804,8 @@ fn the_report_prints_a_line_each() {
          note: N-0003 waits for its reader since 2026-12-17T10:00:00+00:00: `co memory read N-0003` reads it by hand\n\
          note: N-0004 waits for its reader since 2026-12-17T10:00:00+00:00: the readings of today cost all that they \
          may, so it is read tomorrow\n\
+         note: N-0005 waits for its reader since 2026-12-17T10:00:00+00:00: whoever may open M-0009 reads it by hand, \
+         by `co memory read N-0005`\n\
          held: T-0071: dev-4 holds https://github.com/o/r/pull/6 since 2026-12-17T10:00:00+00:00: it drops a store\n\
          CI red: https://github.com/o/r/pull/9\n\
          what GitHub told of the open requests is 7 minutes old\n\
