@@ -52,10 +52,8 @@ use crate::{
     },
 };
 
-/// What `--settled` says of the second sentence, by `older`.
-fn by_coffee(older: DecisionId) -> String {
-    format!("2={older}: Coffee will do; fits: it says the same")
-}
+/// What an older decision on the coffee says, with why it fits.
+const WILL_DO: &str = "Coffee will do; fits: it says the same";
 
 /// A draft that holds for `level` until `ends` and asks for nothing.
 fn rule(level: Level, ends: Ends) -> Outcome<impl FnOnce(Draft) -> Draft> {
@@ -115,7 +113,7 @@ impl Shop {
         let said = message(9, "Pour the tea. Coffee if it is out.")?;
         let order = self.order(TASK, &said, &["T-0001/Tea=Pour the tea."], |d| d)?;
         let says = Says {
-            settled: vec![by_coffee(older).parse()?],
+            settled: vec![format!("2={older}: {WILL_DO}").parse()?],
             ..otherwise(&["nothing"])?
         };
         Ok(self.says(order, &says, &["Tea"])?.otherwise[0].id)
@@ -361,7 +359,7 @@ fn a_sentence_settled_by_an_older_decision_has_a_place_while_that_holds() -> Out
     let shop = Shop::open()?;
     let older = shop.rules(1, COFFEE)?;
     let id = shop.settled(older)?;
-    let (order, by) = (id.order, by_coffee(older));
+    let order = id.order;
     let states = DifferenceStates::default();
     let rests = |stand| vec![WordLack::Sentence(id, stand)];
     let lacks = || shop.lacks("Tea", Some(&states));
@@ -375,7 +373,7 @@ fn a_sentence_settled_by_an_older_decision_has_a_place_while_that_holds() -> Out
     })?;
     assert_eq!(lacks()?, rests(DifferenceStand::Lapsed));
     let same = Says {
-        settled: vec![by.parse()?],
+        settled: vec![format!("2={older}: {WILL_DO}").parse()?],
         ..Says::default()
     };
     let refused = shop.refused(order, &same, &[])?;
@@ -443,7 +441,7 @@ fn an_older_decision_is_named_once_for_a_sentence() -> Outcome {
             ..Says::default()
         })
     };
-    let same = settled(format!("{older}: Coffee will do; fits: it says the same"))?;
+    let same = settled(format!("{older}: {WILL_DO}"))?;
     let states = |state| -> DifferenceStates { [(id, state)].into_iter().collect() };
     for told in [
         None,
@@ -457,7 +455,7 @@ fn an_older_decision_is_named_once_for_a_sentence() -> Outcome {
     }
     let told = states(DifferenceState::Refused);
     for again in [
-        "Coffee will do; fits: it says the same",
+        WILL_DO,
         "Coffee will do; fits: it is the same cup",
         "Coffee; fits: it says the same",
     ] {
