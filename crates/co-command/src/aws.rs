@@ -6,7 +6,6 @@ use std::{
         BTreeMap,
         HashMap,
     },
-    ffi::OsString,
     fmt,
     str::FromStr,
     sync::{
@@ -62,8 +61,6 @@ pub const SIGNED_IN: Duration = SIGN_IN
     .saturating_add(TIMEOUT)
     .saturating_add(CURL_ENDS)
     .saturating_mul(2);
-/// Where the system's own programs are.
-const SYSTEM_PATH: &str = "/bin:/usr/bin";
 /// The partition whose sign-in service and buckets this knows.
 const PARTITION: &str = "aws";
 /// The version of AWS's sign-in API.
@@ -491,8 +488,7 @@ struct AssumeRole<'a> {
 impl AssumeRole<'_> {
     /// curl's command line.
     fn command(&self) -> Command<'static> {
-        let env = Env([(OsString::from("PATH"), OsString::from(SYSTEM_PATH))].into());
-        self.asked().command(CURL_ENDS).env(env)
+        self.asked().command(CURL_ENDS).env(Env::system())
     }
 
     /// What curl is asked.

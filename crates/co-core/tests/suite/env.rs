@@ -60,6 +60,26 @@ fn inherited_by_the_child() {
     assert_eq!(done.stdout, [VALUE, b"\n"].concat());
 }
 
+/// A program started with the system's environment sees its two variables, and what is set beside them, alone.
+#[test]
+fn a_program_with_the_system_s_environment_gets_nothing_of_this_process() {
+    let printed = |env: Env| {
+        let command = Command::new(["/usr/bin/env".to_owned()], Duration::from_secs(10));
+        let done = System::default().run(&command.env(env)).expect("env runs");
+        let said = String::from_utf8(done.stdout).expect("text");
+        let mut lines: Vec<String> = said.lines().map(str::to_owned).collect();
+        lines.sort_unstable();
+        lines
+    };
+    let own = ["HOME=/var/empty", "PATH=/usr/bin:/bin"];
+    assert_eq!(printed(Env::system()), own);
+    let beside = Env::system().with([("LANG", "C"), ("HOME", "/nowhere")]);
+    assert_eq!(
+        printed(beside),
+        ["HOME=/nowhere", "LANG=C", "PATH=/usr/bin:/bin"]
+    );
+}
+
 /// The PATH `path`, as co's own gh and git get it on a machine whose developer tools stand in `tools`.
 fn real(path: &str, tools: &Path) -> OsString {
     let env = Env(BTreeMap::from([(

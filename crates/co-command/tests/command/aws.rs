@@ -81,7 +81,8 @@ fn noon() -> Timestamp {
 struct Programs {
     /// The program of each call, in order.
     started: Arc<Mutex<Vec<String>>>,
-    /// Whether curl was started with [`ASKED`] and no more in its environment than a PATH, at each of its calls.
+    /// Whether curl was started with [`ASKED`] and no more in its environment than the system's PATH and an empty
+    /// home, at each of its calls.
     as_asked: Arc<Mutex<Vec<bool>>>,
     signs_in: &'static str,
     /// AWS's refusal, else it gives a session that ends an hour after the clock's time.
@@ -108,7 +109,10 @@ impl CommandRunner for Programs {
                     ["curl", "-q", "--config", "-"].map(str::to_owned),
                     command.deadline(),
                 )
-                .env(Env([("PATH".into(), "/bin:/usr/bin".into())].into()))
+                .env(
+                    Env::default()
+                        .with([("PATH", "/usr/bin:/bin"), ("HOME", "/var/empty")]),
+                )
                 .input(ASKED);
                 self.as_asked
                     .lock()
