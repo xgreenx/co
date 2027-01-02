@@ -225,7 +225,7 @@ impl Beside {
 }
 
 /// A folder of files that hold the code of an index's crates.
-pub(super) trait HoldsCode {
+pub(crate) trait HoldsCode {
     /// Whether it is one: whoever lets the folders of builds go leaves it.
     fn holds_code(&self) -> bool;
 

@@ -38,10 +38,7 @@ use std::{
     io::Read,
     mem,
     ops::Not,
-    path::{
-        Path,
-        PathBuf,
-    },
+    path::PathBuf,
 };
 
 /// What makes an index, by a digest of its code: this crate without `apart`, the form of the facts and the clippies. It does not
