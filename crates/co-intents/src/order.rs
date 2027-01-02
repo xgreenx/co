@@ -44,16 +44,21 @@ const END: &str = "ops::drop::Drop::drop";
 /// The trait's function by which one reads what lies in a static that is made at its first use.
 const READ: &str = "ops::deref::Deref::deref";
 
-/// Whether a constant or a static may hold something whose value is made at its first use: one that calls nothing but
-/// other functions of the language does not.
-fn may_be_late(code: &Code<'_>) -> bool {
-    let makes = |call: &Call<&str>| !is_language(call.real) || is_of_made_late(call.real);
-    code.facts.kind == Kind::Constant && code.calls().any(|(_, call)| makes(call))
+impl Code<'_> {
+    /// Whether it is a constant or a static that may hold something whose value is made at its first use: one that calls
+    /// nothing but other functions of the language does not.
+    fn may_be_late(&self) -> bool {
+        let makes =
+            |call: &Call<&str>| !is_language(call.real) || is_of_made_late(call.real);
+        self.facts.kind == Kind::Constant && self.calls().any(|(_, call)| makes(call))
+    }
 }
 
-/// Whether a call may be the first use of something whose value is made then.
-fn is_first_use(call: &Call<&str>) -> bool {
-    is_of_made_late(call.real) || (call.dynamic && fits(READ, call.to))
+impl Call<&str> {
+    /// Whether it may be the first use of something whose value is made then.
+    fn is_first_use(&self) -> bool {
+        is_of_made_late(self.real) || (self.dynamic && fits(READ, self.to))
+    }
 }
 
 /// Who runs one of some functions, and who does so each time.
@@ -206,7 +211,7 @@ impl<'p, 'f> Order<'p, 'f> {
                 }
                 let code = &program.bodies[body];
                 self.handed |= code.is_closure();
-                if !self.late && may_be_late(code) {
+                if !self.late && code.may_be_late() {
                     self.late = true;
                     by.extend(self.first_uses());
                 }
@@ -223,7 +228,7 @@ impl<'p, 'f> Order<'p, 'f> {
         let named = program.functions().into_iter();
         let named = named.filter(|path| is_of_made_late(path) || fits(READ, path));
         let spots = named.flat_map(|path| program.callers(path));
-        let late = |spot: &Spot| program.call(*spot).is_some_and(is_first_use);
+        let late = |spot: &Spot| program.call(*spot).is_some_and(Call::is_first_use);
         spots.filter(late).map(|spot| spot.body).collect()
     }
 
@@ -321,7 +326,7 @@ impl<'p, 'f> Order<'p, 'f> {
         if may(call.real) {
             return Some(format!("{name} runs it in some cases"));
         }
-        if self.late && is_first_use(call) {
+        if self.late && call.is_first_use() {
             return Some(format!(
                 "{name} may make a value at its first use, and what makes one runs it"
             ));
