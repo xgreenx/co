@@ -24,7 +24,10 @@ use co_watch::{
         Duty,
         Tell,
     },
-    resolved::Offer,
+    resolved::{
+        Offer,
+        Offering as _,
+    },
 };
 use jiff::Timestamp;
 
@@ -67,6 +70,10 @@ impl Duty for LeftFree {
         self.next
     }
 
+    fn posted(&mut self, tells: &[&Tell]) {
+        self.offers.heard(tells);
+    }
+
     fn pass(
         &mut self,
         told: &mut Self::Told,
@@ -91,12 +98,13 @@ impl Duty for LeftFree {
         let mut tells = Vec::new();
         for (one, offer) in due.iter().zip(others) {
             match offer {
-                Offer::Told(offered) if !offered.is_empty() => {
+                Offer::Told(offered) => {
                     tells.extend(offered);
                     continue;
                 }
-                Offer::Beside => continue,
-                Offer::Told(_) | Offer::Nobody(_) => {}
+                // Somebody is left who hears of it at a later pass, or as its turn ends.
+                Offer::Later | Offer::Beside => continue,
+                Offer::Exhausted | Offer::Nobody(_) => {}
             }
             if !heard.insert(key(one)) {
                 continue;

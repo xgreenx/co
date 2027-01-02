@@ -1267,7 +1267,8 @@ fn a_build_keeps_the_incremental_folders_of_the_next_alone() -> Outcome {
 
 /// Breaks: keep what was compiled of a package at a commit that nothing names any more, or its checkout; remove either while another workspace names
 /// it, be it one that does not compile; let one that does not compile, or that cargo cannot fetch now, keep what its lock file
-/// does not name; or have the next build compile again what this one took.
+/// does not name; leave the mark of a whole checkout on one that is removed in part; or have the next build compile again what
+/// this one took.
 #[test]
 fn of_a_package_by_its_commit_the_named_ones_alone_stay() -> Outcome {
     let away = tempfile::tempdir()?;
@@ -1373,6 +1374,24 @@ fn of_a_package_by_its_commit_the_named_ones_alone_stay() -> Outcome {
 
     for folder in [("", "top"), ("apart/", "under")] {
         names(folder.0, folder.1, &third)?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // Its removal is cut short at a file that the system lets nobody remove.
+        let checkouts = program.kept.path().join("store/git/checkouts");
+        let repository = fs::read_dir(checkouts)?.next().ok_or("a repository")??;
+        let mut each = fs::read_dir(repository.path())?;
+        let one = each.next().ok_or("the second's checkout")??.path();
+        let locks = |flag: &str| {
+            let file = one.join("src/lib.rs");
+            Command::new("chflags").arg(flag).arg(file).status()
+        };
+        assert!(one.join(".cargo-ok").exists() && locks("uchg")?.success());
+        builds()?;
+        let is_whole = one.join(".cargo-ok").exists();
+        assert!(one.join("src/lib.rs").exists() && locks("nouchg")?.success());
+        assert!(!is_whole, "cargo would take what is left of it for whole");
+        program.write("README.md", "more")?;
     }
     assert!(builds()?.is_disjoint(&of_second));
     holds(&[&third])?;
@@ -3039,6 +3058,31 @@ impl CommandRunner for NoSandbox {
             .collect();
         System::default().run(&command.with_argv(words))
     }
+}
+
+/// Break: let a build in its caller's fence start the wrapper that cargo's settings above its folder name, as a cache of whole
+/// crates, which refuses incremental ones.
+#[test]
+fn a_build_in_its_caller_s_fence_takes_no_wrapper_from_above() -> Outcome {
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        ),
+        ("src/lib.rs", ""),
+    ])?;
+    let above = program.kept.path().join(".cargo");
+    fs::create_dir(&above)?;
+    let named = "[build]\nrustc-wrapper = \"/nowhere/wrapper\"\n";
+    fs::write(above.join("config.toml"), named)?;
+    let commit: Sha = program.path().commit_all("the program").parse()?;
+    let build = Build {
+        whose: Whose::Within(Bounds::default()),
+        ..program.build()
+    };
+    build.run(&commit, &System::default())?;
+    assert!(above.join("config.toml").exists(), "nothing was named");
+    Ok(())
 }
 
 /// Break: compile in the open where the sandbox does not start.

@@ -123,14 +123,21 @@ const PACE: Duration = Duration::from_secs(60 * 60);
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 /// How soon the duty looks again whether a member that a row is to call can begin: no event tells of a launcher or a chat.
 const LOOK: SignedDuration = SignedDuration::from_mins(1);
+/// How long a new large row may stand without a design before its lead hears of it: the command that writes the row opens the
+/// design after it, and links that last.
+const DESIGN_OPENS: SignedDuration = SignedDuration::from_mins(3);
 
 /// Whom an offer of a free row reaches.
 pub enum Offer {
-    /// These hear it; none where each member who can take it is at work or heard of enough others now: it hears of its
-    /// next piece as its turn ends.
+    /// These hear it, one or more.
     Told(Vec<Tell>),
     /// Nobody by itself: as many as may hear of it at a time have it beside another row that they hear of now.
     Beside,
+    /// Nobody now: one or more who can take it and did not hear of it only end a turn, or heard of enough others now.
+    Later,
+    /// Nobody more: each who can take it heard of it, has another piece in work, was put to rest, is stopped or waits for a
+    /// person's answer.
+    Exhausted,
     /// No member of the staff can ever take it, with why, where there is more to say.
     Nobody(Option<String>),
 }
@@ -166,6 +173,10 @@ pub trait Offering: Send + 'static {
 
     /// The sessions of the members of `roster` who have a row in work that they took, one that waits for its run too.
     fn at_work(&self, roster: &Roster) -> Result<BTreeSet<String>, Refusal>;
+
+    /// Writes down that the readers of `tells` heard of the rows that these name, so that the end of a turn names none of them
+    /// again. Only what went out comes here.
+    fn heard(&self, tells: &[&Tell]);
 }
 
 /// The duty: one pass at each change of an open task's plan.
@@ -219,6 +230,9 @@ pub struct ResolvedTold {
     /// Since when each row stands open that called nobody yet, by the task and the row's id.
     #[serde(default)]
     uncalled: BTreeMap<String, BTreeMap<String, At>>,
+    /// Since when each new large row stands open without a design of which its lead did not hear, by the task and the row's id.
+    #[serde(default)]
+    undesigned: BTreeMap<String, BTreeMap<String, At>>,
     /// The free rows whose offer reached nobody, as each who could take them was at work, by the task and the row's id.
     #[serde(default)]
     unoffered: BTreeMap<String, BTreeMap<String, Unoffered>>,
@@ -469,12 +483,57 @@ impl Look {
             .collect()
     }
 
+    /// `row`, where its design comes first and is not done.
+    fn large<'l>(&self, task: &'l Task, row: &'l Row) -> Option<LargeRow<'l>> {
+        let large = || LargeRow::of(task, row);
+        self.limits.designs_first_in(&task.id).then(large).flatten()
+    }
+
     /// Whether the design of `row` is open, or merged and not yet split into its rows. Of a large row without one its lead
-    /// hears how to open it, as of any that nobody can take.
+    /// hears how to open it, once it stood so for [`DESIGN_OPENS`].
     fn in_design(&self, task: &Task, row: &Row) -> bool {
-        self.limits.designs_first_in(&task.id)
-            && LargeRow::of(task, row).is_some()
-            && task.has_design(row.id())
+        self.large(task, row).is_some() && task.has_design(row.id())
+    }
+
+    /// Takes the large rows out of `marks` that have no design, that `before` does not have and that stand so for less than
+    /// [`DESIGN_OPENS`] at `now`; each with since when, which `known` has of those that an earlier pass took out.
+    fn undesigned(
+        &self,
+        marks: &mut Marks,
+        before: Option<&Marks>,
+        known: &BTreeMap<String, BTreeMap<String, At>>,
+        now: Timestamp,
+    ) -> BTreeMap<String, BTreeMap<String, At>> {
+        let mut waits: BTreeMap<String, BTreeMap<String, At>> = BTreeMap::new();
+        let Some(before) = before else {
+            return waits;
+        };
+        for task in self.open() {
+            let Some(marks) = marks.get_mut(&task.id) else {
+                continue;
+            };
+            for row in self
+                .rows(task)
+                .filter(|row| self.large(task, row).is_some())
+            {
+                let id = row.id();
+                let stood = before
+                    .get(&task.id)
+                    .is_some_and(|rows| rows.contains_key(id));
+                if stood || !matches!(marks.get(id), Some(Mark::Ready(_))) {
+                    continue;
+                }
+                let since = known.get(&task.id).and_then(|rows| rows.get(id)).copied();
+                let since = since.unwrap_or_else(|| At::from(now));
+                if now.duration_since(since.into()) >= DESIGN_OPENS {
+                    continue;
+                }
+                marks.remove(id);
+                let rows = waits.entry(task.id.clone()).or_default();
+                rows.insert(id.to_owned(), since);
+            }
+        }
+        waits
     }
 
     /// Leaves each row that the owner's hold stops as `before` has it, so that its change is told once the hold ends.
@@ -1008,18 +1067,23 @@ impl Look {
         for (one, offer) in free.iter().zip(offers.offers(&free)?) {
             let (task, id) = (one.task, one.row.id());
             match offer {
-                Offer::Told(heard) if heard.is_empty() => {
+                Offer::Told(heard) => tells.extend(heard),
+                Offer::Later | Offer::Exhausted => {
                     let had = one.had.map(str::to_owned);
                     unheard.push((task.id.clone(), id.to_owned(), had));
                 }
-                Offer::Told(heard) => tells.extend(heard),
                 Offer::Beside => {}
                 Offer::Nobody(why) => {
                     let why = why.map(|why| format!("\n{why}")).unwrap_or_default();
-                    let text = format!(
-                        "{} row `{id}` is free, and no member can take it: send it to one.{why}",
-                        task.id
-                    );
+                    let text = match self.large(task, one.row) {
+                        Some(large) => {
+                            format!("Nobody can take a free row yet: {large}.")
+                        }
+                        None => format!(
+                            "{} row `{id}` is free, and no member can take it: send it to one.{why}",
+                            task.id
+                        ),
+                    };
                     tells.extend(self.to_lead(task, text));
                 }
             }
@@ -1286,7 +1350,11 @@ impl<O: Offering> Resolved<O> {
             );
         }
         let to = To::called(&member.session, action);
-        Ok(Tell::notice(to, text, Wake::Now).of(Matter::Row(at)))
+        let call = Tell::notice(to, text, Wake::Now).of(Matter::Row(at.clone()));
+        Ok(Tell {
+            names: vec![at],
+            ..call
+        })
     }
 }
 
@@ -1311,6 +1379,10 @@ impl<O: Offering> Duty for Resolved<O> {
         })))
     }
 
+    fn posted(&mut self, tells: &[&Tell]) {
+        self.offers.heard(tells);
+    }
+
     fn pass(
         &mut self,
         told: &mut ResolvedTold,
@@ -1326,7 +1398,8 @@ impl<O: Offering> Duty for Resolved<O> {
         self.room.meet(&look.parked, now.into())?;
         let (mut marks, never, lapsed) = (look.marks(), look.never(), look.lapsed());
         let before = told.before(&marks);
-        // Before an offer is written down: where this fails, nobody counts as having heard of one.
+        let undesigned =
+            look.undesigned(&mut marks, before.as_ref(), &told.undesigned, now);
         let called = self.call(&look, look.calls(&marks), told, now)?;
         look.freeze(&mut marks, before.as_ref());
         let mut tells = match before {
@@ -1350,6 +1423,9 @@ impl<O: Offering> Duty for Resolved<O> {
                 tells
             }
         };
+        if !undesigned.is_empty() {
+            self.again = Some(now + LOOK);
+        }
         tells.extend(called);
         tells.extend(look.let_go(lapsed.difference(&told.lapsed)));
         let stuck = look.stuck(&told.stuck);
@@ -1372,6 +1448,7 @@ impl<O: Offering> Duty for Resolved<O> {
             called: mem::take(&mut told.called),
             refused: mem::take(&mut told.refused),
             uncalled: mem::take(&mut told.uncalled),
+            undesigned,
             unoffered: mem::take(&mut told.unoffered),
         };
         Ok(tells)

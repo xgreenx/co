@@ -13,6 +13,7 @@ mod launcher;
 mod lead;
 #[cfg(target_os = "linux")]
 mod linux;
+mod noted;
 mod others;
 mod own;
 mod run;
@@ -71,6 +72,7 @@ pub use launcher::{
     SharedRecord,
 };
 pub use lead::StartLead;
+pub use noted::NotedPrograms;
 pub use others::{
     OthersClone,
     SANDBOX,

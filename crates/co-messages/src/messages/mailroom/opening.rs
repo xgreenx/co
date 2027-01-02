@@ -16,7 +16,7 @@ use std::{
     thread,
 };
 
-use co_github::Work;
+use co_github::Beside as _;
 use sha2::{
     Digest as _,
     Sha256,
@@ -86,14 +86,11 @@ impl LogFile {
             for _ in 0..PARSERS {
                 let (give, batches) = mpsc::sync_channel::<Batch>(AHEAD);
                 let (tell, lane) = mpsc::sync_channel(AHEAD);
-                scope.spawn(move || self.parses(part, &batches, &tell));
+                scope.beside(move || self.parses(part, &batches, &tell));
                 given.push(give);
                 lanes.push(lane);
             }
-            let reader = scope.spawn(move || {
-                Work::of_this_thread();
-                self.batches(part, &given)
-            });
+            let reader = scope.beside(move || self.batches(part, &given));
             // The batches go round the lanes, so the first lane without one is past the last.
             for lane in lanes.iter().cycle() {
                 let Ok(batch) = lane.recv() else { break };
@@ -116,7 +113,6 @@ impl LogFile {
         batches: &Receiver<Batch>,
         tell: &SyncSender<Vec<Result<Parsed, MailroomError>>>,
     ) {
-        Work::of_this_thread();
         for batch in batches {
             if tell.send(self.parse(part, &batch)).is_err() {
                 return;

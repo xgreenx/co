@@ -5,6 +5,7 @@ use crate::{
     fenced::Written as _,
     lints::Lock,
 };
+use co_core::IfThere as _;
 use co_sys::OwnFolder as _;
 use serde::Deserialize;
 use std::{
@@ -21,6 +22,9 @@ use std::{
     },
     time::SystemTime,
 };
+
+/// The file by which cargo takes a checkout for whole.
+const LAID: &str = ".cargo-ok";
 
 /// The last build of a folder, with nothing of it running.
 #[derive(Clone, Copy, Debug)]
@@ -131,16 +135,23 @@ impl LastBuild<'_> {
                 continue;
             }
             let mut stays = named.remove(&repository.file_name()).unwrap_or_default();
-            for checkout in fs::read_dir(repository.path())? {
-                let name = checkout?.file_name().to_string_lossy().into_owned();
+            let repository = repository.path();
+            repository.open_own();
+            for checkout in fs::read_dir(&repository)? {
+                let checkout = checkout?;
+                let name = checkout.file_name().to_string_lossy().into_owned();
                 // Cargo names it by the first letters of its commit.
                 let mut commits = unread.iter().flat_map(Lock::commits);
                 if commits.any(|commit| commit.starts_with(name.as_str())) {
                     stays.insert(name);
+                } else if !stays.contains(&name) && checkout.file_type()?.is_dir() {
+                    // Without it cargo lays the checkout anew, where the removal is cut short.
+                    checkout.path().open_own();
+                    fs::remove_file(checkout.path().join(LAID)).if_there()?;
                 }
             }
             let stays: Vec<&str> = stays.iter().map(String::as_str).collect();
-            repository.path().keep_only(&stays)?;
+            repository.keep_only(&stays)?;
         }
         Ok(())
     }
