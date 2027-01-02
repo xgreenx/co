@@ -165,6 +165,7 @@ impl Case {
             known: beside.known,
             parts: Vec::new(),
             words: BTreeSet::new(),
+            given: None,
         };
         Ok((text, look))
     }
@@ -599,14 +600,20 @@ fn the_prepared_look_is_one_that_is_kept() -> Outcome {
     let versions = Versions::commit(&folder)?;
     let path = suite.root().join("7.kept");
     fs::write(&path, versions.kept())?;
+    // The prepared file is one of an older version, which kept two looks at most.
     let kept = Kept::read(&path).ok_or("a kept look")?;
-    assert_eq!(kept.last.parts, [[MARK.to_owned()].into()]);
+    kept.write(&path)?;
+    assert_eq!(Kept::read(&path), Some(kept.clone()));
+    let [last] = &kept.looks[..] else {
+        return Err(format!("{} looks", kept.looks.len()).into());
+    };
+    assert_eq!(last.parts, [[MARK.to_owned()].into()]);
     assert_eq!(mark(PART), MARK);
     let clone = Checkout::at(&*folder);
     let (base, second) = (&versions.base, &versions.second);
     let diff = clone.tree_diff(base.as_str(), second.as_str())?;
     let diff = String::from_utf8_lossy(&diff);
-    Held::at(&kept.last, &clone, (base, second), &diff)?;
+    Held::at(last, &clone, (base, second), &diff)?;
     Ok(())
 }
 

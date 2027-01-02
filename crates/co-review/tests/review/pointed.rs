@@ -161,6 +161,7 @@ impl Case {
                 task: Some(task.clone()),
                 source: format!(".tasks/{task}/intake.md:1").parse()?,
                 supersedes: None,
+                owes_word: false,
                 reach: None,
                 keeps: None,
                 wanted: Some(Wanted::Features(features)),

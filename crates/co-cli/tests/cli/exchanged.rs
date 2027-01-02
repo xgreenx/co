@@ -186,7 +186,7 @@ const OTHER: &str = "7d0c1f9e-5b2a-4c3d-8e4f-000000000002";
 pub(crate) const BEGAN: &str = "2026-01-01T09:00:00+00:00";
 
 /// A caller of the member, whose processes run [`RUNS`].
-struct Runs;
+pub(crate) struct Runs;
 
 impl Identify for Runs {
     fn asking(&self, caller: &Caller) -> Result<Asking, Refusal> {

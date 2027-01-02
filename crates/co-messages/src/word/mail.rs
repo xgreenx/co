@@ -403,6 +403,7 @@ impl WordMail {
         });
         let finished = finished.fold(Ok(()), Result::and);
         self.questions.decide();
+        self.questions.end_unneeded();
         finished
     }
 

@@ -27,6 +27,7 @@ use co_core::{
     Created,
     DEVELOPER,
     DecisionId,
+    DifferenceId,
     Event,
     GateName,
     Joined,
@@ -72,6 +73,7 @@ use co_ledger::{
     decisions::{
         Ledger,
         Moment,
+        WordGiven,
     },
 };
 use co_messages::button::fixed::FixedError;
@@ -906,6 +908,16 @@ impl Company<'_> {
             }
             _ => None,
         };
+        let words = match rewrite.file {
+            HandFile::Plan => {
+                let after = over(&write.text(id, file)?)?;
+                self.words_on_rows(write, rewrite, (&before, &after))?
+            }
+            _ => {
+                Company::no_word(rewrite)?;
+                Vec::new()
+            }
+        };
         let steps = match rewrite.steps.is_empty() {
             true => Vec::new(),
             false => {
@@ -930,6 +942,14 @@ impl Company<'_> {
             }
             self.append(write, id, split.into(), None)?;
         }
+        let worded: Vec<DecisionId> = words.iter().map(|word| word.order).collect();
+        if !words.is_empty() {
+            let lines: Vec<_> = words.iter().map(WordGiven::line).collect();
+            write.add_rows(&lines, "what will be otherwise than an order says")?;
+            let new = words.iter().flat_map(|word| &word.otherwise);
+            let new: Vec<DifferenceId> = new.map(|one| one.id).collect();
+            self.can_ask(write, &new, None)?;
+        }
         if rewrite.file == HandFile::Plan {
             self.tells_opened(write, rewrite.task_id, (&before, &after))?;
             self.print_decisions(write, rewrite.task_id.as_str())?;
@@ -945,6 +965,7 @@ impl Company<'_> {
             owes,
             lost,
             audits: Vec::new(),
+            worded,
         })
     }
 

@@ -10,6 +10,7 @@ use co_cli::cmd::{
             DecisionAdd,
             ReachFlags,
             Replaces,
+            WordFlags,
         },
     },
     staff::{
@@ -290,6 +291,7 @@ impl Hall {
             feature: Some(Touches(Vec::new())),
             features: None,
             split_file: None,
+            says: WordFlags::default(),
             asked: Vec::new(),
         }
     }

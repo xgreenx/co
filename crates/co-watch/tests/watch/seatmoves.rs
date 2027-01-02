@@ -456,7 +456,8 @@ fn a_taken_review_goes_on_in_its_own_conversation() -> Outcome {
     assert_eq!((&reads.said, reads.reads), (&took.said, Scope::Whole));
     let longer = case.takes(AUTHOR)?;
     assert!(longer.said.ends_with(" stays yours."), "{}", longer.said);
-    assert!(case.takes(AUTHOR).is_err(), "it is asked once");
+    let once = case.takes(AUTHOR)?.said;
+    assert!(once.contains("you asked for more once"), "{once}");
 
     // The author goes back to the work, and a peer goes on with the review.
     let back = Next {
@@ -549,7 +550,8 @@ fn a_take_that_laid_nothing_costs_its_reader_no_time() -> Outcome {
             seats.arrives(AUTHOR.to_owned(), came);
         }
         assert_eq!(case.takes(AUTHOR)?.said == said, !laid);
-        assert_eq!(case.takes(AUTHOR).is_err(), laid, "it is asked once");
+        let once = case.takes(AUTHOR)?.said;
+        assert_eq!(once.contains("you asked for more once"), laid, "{once}");
     }
     Ok(())
 }
@@ -917,7 +919,7 @@ fn a_chat_that_begins_during_a_pass_still_goes_to_its_review() -> Outcome {
 }
 
 /// Break: take the first take at a review that was laid in the second of its seat for an ask for more time, and the reader's own
-/// ask is refused.
+/// ask gets none.
 #[test]
 fn a_review_laid_in_the_second_of_its_seat_costs_its_reader_no_time() -> Outcome {
     let mut case = Case::with_idle_peer(Presence::Idle)?;
@@ -926,7 +928,8 @@ fn a_review_laid_in_the_second_of_its_seat_costs_its_reader_no_time() -> Outcome
     let stays = |said: &str| said.ends_with("stays yours.");
     assert!(!stays(&case.takes(FIRST)?.said), "it reads the review");
     assert!(stays(&case.takes(FIRST)?.said), "it asks for longer");
-    assert!(case.takes(FIRST).is_err(), "it is asked once");
+    let once = case.takes(FIRST)?.said;
+    assert!(once.contains("you asked for more once"), "{once}");
     Ok(())
 }
 

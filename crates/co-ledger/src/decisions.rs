@@ -26,6 +26,7 @@ mod spoken;
 mod tied;
 mod unseen;
 mod wanted;
+mod word;
 
 use asked_for::AskedFor;
 pub use asked_for::EndedFeature;
@@ -110,6 +111,28 @@ pub use unseen::{
     Since,
 };
 pub use wanted::Wanted;
+pub use word::{
+    Difference,
+    DifferencePlans,
+    DifferenceState,
+    DifferenceStates,
+    Named,
+    NotBuilt,
+    Numbers,
+    On,
+    OpenSentence,
+    Otherwise,
+    Place,
+    Placed,
+    RowText,
+    Says,
+    SaysError,
+    Sentence,
+    TypedFor,
+    WordFor,
+    WordGiven,
+    WordOn,
+};
 
 use std::{
     cmp::Reverse,
@@ -216,6 +239,10 @@ pub struct Decision {
     /// The member that recorded it; none where the owner's own answer did, and in lines written before this was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+    /// Whether the work on it waits for a word: a place for each sentence, and what will be otherwise. Not one that was
+    /// recorded before that was asked, nor the owner's choice of an answer that was offered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owes_word: bool,
     /// The line it was recorded with, where a later row gave it a new `settles`: often the question as it was asked,
     /// which a search finds it by. No row holds it.
     #[serde(skip)]
@@ -307,6 +334,8 @@ pub struct Draft {
     pub message: Option<EntryId>,
     /// What the owner was asked.
     pub question: Option<OwnerAsked>,
+    /// Whether the work on it waits for a word.
+    pub owes_word: bool,
 }
 
 /// What a later row says of a recorded decision: for whom it holds and what ends it, and what it settles.
@@ -397,6 +426,8 @@ pub struct Ledger {
     tied: BTreeMap<DecisionId, Tie>,
     /// Those whose found message was called the wrong one.
     untied: BTreeSet<DecisionId>,
+    /// The words on orders, in the order given.
+    given: Vec<WordGiven>,
 }
 
 /// A line of the decisions log.
@@ -489,6 +520,8 @@ enum Row {
         by: String,
         at: At,
     },
+    /// The word on an order: places for its sentences, and what will be otherwise than it says.
+    Said(Box<WordGiven>),
     /// A kind this version does not know.
     #[serde(other)]
     Other,
@@ -644,6 +677,7 @@ impl FromStr for Ledger {
         let mut messages: BTreeMap<EntryId, Message> = BTreeMap::new();
         let mut tied: BTreeMap<DecisionId, Tie> = BTreeMap::new();
         let mut untied: BTreeSet<DecisionId> = BTreeSet::new();
+        let mut given = Vec::new();
         let mut lines = 0;
         for Line { row, .. } in Line::rows(log)? {
             lines += 1;
@@ -743,6 +777,7 @@ impl FromStr for Ledger {
                     tied.remove(&id);
                     untied.insert(id);
                 }
+                Row::Said(word) => given.push(*word),
                 Row::Other => {
                     tracing::warn!(
                         row = lines,
@@ -796,6 +831,7 @@ impl FromStr for Ledger {
             messages,
             tied,
             untied,
+            given,
         })
     }
 }
@@ -988,6 +1024,7 @@ impl Ledger {
             message: draft.message,
             question: draft.question,
             by,
+            owes_word: draft.owes_word,
             asked: None,
         };
         if let Some(wanted) = draft.wanted {
