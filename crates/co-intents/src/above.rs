@@ -5,7 +5,6 @@
 
 use crate::{
     bound::Left,
-    names::short,
     program::{
         Program,
         Spot,
@@ -14,30 +13,55 @@ use crate::{
 };
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
     rc::Rc,
 };
 
-/// What the ways up to the start of a function say.
-#[derive(Clone, Default)]
-struct Up<'p, 'f> {
-    ways: Ways<'p, 'f>,
-    /// A function that nothing leads to and behind whose start nothing was said, where a way comes from one.
-    first: Option<&'f str>,
+/// Where the ways go on from the start of a function.
+#[derive(Default)]
+pub(crate) struct Up {
+    /// Where it is run.
+    pub(crate) places: BTreeSet<Spot>,
+    /// Why there may be more that is not seen.
+    pub(crate) open: Option<String>,
+    /// Whether nothing above can settle it, so that no place is looked at.
+    pub(crate) ends: bool,
+    /// What is not known, in place of a no, where nothing leads further up: a closure may run later than it is made.
+    pub(crate) late: Option<String>,
 }
 
-/// A step up from a function to one that runs it.
+/// What a question asks about the ways up to a place. Each has the same answer whenever it is asked about the same.
+pub(crate) struct Asks<Here, On, Top> {
+    /// What the ways inside of a spot's own function say, and whether one of them says nothing and goes on above.
+    pub(crate) here: Here,
+    /// Where the ways go on from the start of a function.
+    pub(crate) up: On,
+    /// Why it is a no where nothing leads to a function.
+    pub(crate) top: Top,
+}
+
+/// What the ways up to the start of a function say.
+#[derive(Clone, Default)]
+struct Said<'p, 'f> {
+    ways: Ways<'p, 'f>,
+    /// A function that nothing leads to and up to whose start nothing was said, where a way comes from one.
+    top: Option<usize>,
+}
+
+/// A step up from a function.
 struct Edge {
     body: usize,
-    /// Where that one runs it.
-    run: Spot,
+    up: Rc<Up>,
 }
 
 /// The ways up from the functions of a program, for one question.
 pub(crate) struct Above<'p, 'f> {
     program: &'p Program<'f>,
     bound: Rc<Left>,
-    known: RefCell<HashMap<usize, Up<'p, 'f>>>,
+    known: RefCell<HashMap<usize, Said<'p, 'f>>>,
 }
 
 impl<'p, 'f> Above<'p, 'f> {
@@ -49,34 +73,36 @@ impl<'p, 'f> Above<'p, 'f> {
         }
     }
 
-    /// What all ways to `spot` say. `here` tells what those inside of a spot's own function say, and whether one of them
-    /// says nothing, so that whatever runs the function is asked; it has the same answer whenever it is asked about a spot.
-    pub(crate) fn ways(
+    /// What all ways to `spot` say.
+    pub(crate) fn ways<Here, On, Top>(
         &self,
         spot: Spot,
-        here: &impl Fn(Spot) -> (Ways<'p, 'f>, bool),
-    ) -> Ways<'p, 'f> {
+        asks: &Asks<Here, On, Top>,
+    ) -> Ways<'p, 'f>
+    where
+        Here: Fn(Spot) -> (Ways<'p, 'f>, bool),
+        On: Fn(usize) -> Rc<Up>,
+        Top: Fn(usize) -> String,
+    {
         let cut = || Ways::open(|| Left::WHY.to_owned());
         self.take_for(spot.body);
         if self.bound.is_over() {
             return cut();
         }
-        let (mut ways, goes_on) = here(spot);
+        let (mut ways, goes_on) = (asks.here)(spot);
         if !goes_on {
             return ways;
         }
-        if !self.known.borrow().contains_key(&spot.body)
-            && !self.work_out(spot.body, here)
-        {
+        let known = self.known.borrow().contains_key(&spot.body);
+        if !known && !self.work_out(spot.body, asks) {
             ways.add(cut());
             return ways;
         }
-        if let Some(up) = self.known.borrow().get(&spot.body) {
-            ways.add(up.ways.clone());
-            if let Some(path) = up.first {
-                ways.add(Ways::no(move || {
-                    format!("nothing that leads to {} runs it", short(path))
-                }));
+        if let Some(said) = self.known.borrow().get(&spot.body) {
+            ways.add(said.ways.clone());
+            if let Some(top) = said.top {
+                let why = (asks.top)(top);
+                ways.add(Ways::no(move || why.clone()));
             }
         }
         ways
@@ -89,58 +115,61 @@ impl<'p, 'f> Above<'p, 'f> {
     }
 
     /// Finds what the ways up to the start of `body` say, and of each function on them; false where the bound ends it.
-    fn work_out(
-        &self,
-        body: usize,
-        here: &impl Fn(Spot) -> (Ways<'p, 'f>, bool),
-    ) -> bool {
-        let program = self.program;
+    fn work_out<Here, On, Top>(&self, body: usize, asks: &Asks<Here, On, Top>) -> bool
+    where
+        Here: Fn(Spot) -> (Ways<'p, 'f>, bool),
+        On: Fn(usize) -> Rc<Up>,
+    {
         let mut known = self.known.borrow_mut();
-        let mut new: HashMap<usize, Up<'p, 'f>> = HashMap::from([(body, Up::default())]);
-        // For each function those that it runs, of which the ways go on through it.
+        let mut new = HashMap::from([(body, Said::default())]);
+        // For each function those from which a way goes on through it.
         let mut below: HashMap<usize, Vec<Edge>> = HashMap::new();
         let mut order = vec![body];
         let mut at = 0;
         while let Some(&body) = order.get(at) {
             at += 1;
-            let mut up = Up::default();
-            let (runs, unseen) = program.runs_of(body);
-            if runs.is_empty() && unseen.is_none() {
-                up.first = Some(program.bodies[body].facts.path);
+            let mut said = Said::default();
+            let up = (asks.up)(body);
+            if let Some(why) = up.open.clone() {
+                said.ways.add(Ways::open(move || why.clone()));
             }
-            if let Some(why) = unseen {
-                up.ways.add(Ways::open(move || why.clone()));
+            if up.places.is_empty() && up.open.is_none() && !up.ends {
+                said.top = Some(body);
             }
-            for &run in runs {
-                self.take_for(run.body);
+            let places = up.places.iter().filter(|_| !up.ends);
+            for &place in places {
+                self.take_for(place.body);
                 if self.bound.is_over() {
                     return false;
                 }
-                let (ways, goes_on) = here(run);
-                up.ways.add(ways);
+                let (ways, goes_on) = (asks.here)(place);
+                said.ways.add(ways);
                 if !goes_on {
                     continue;
                 }
-                let edge = Edge { body, run };
-                if let Some(over) = known.get(&run.body) {
-                    self.pass(over, &edge, &mut up);
+                let edge = Edge {
+                    body,
+                    up: Rc::clone(&up),
+                };
+                if let Some(over) = known.get(&place.body) {
+                    said.take(over, &edge);
                     continue;
                 }
-                below.entry(run.body).or_default().push(edge);
-                new.entry(run.body).or_insert_with(|| {
-                    order.push(run.body);
-                    Up::default()
+                below.entry(place.body).or_default().push(edge);
+                new.entry(place.body).or_insert_with(|| {
+                    order.push(place.body);
+                    Said::default()
                 });
             }
-            new.insert(body, up);
+            new.insert(body, said);
         }
         // Each grows a few times at most, so this ends, also where functions run one another in a circle.
         let mut todo = order;
         while let Some(body) = todo.pop() {
             let over = new.get(&body).cloned().unwrap_or_default();
             for edge in below.get(&body).into_iter().flatten() {
-                if let Some(up) = new.get_mut(&edge.body)
-                    && self.pass(&over, edge, up)
+                if let Some(said) = new.get_mut(&edge.body)
+                    && said.take(&over, edge)
                 {
                     todo.push(edge.body);
                 }
@@ -149,25 +178,20 @@ impl<'p, 'f> Above<'p, 'f> {
         known.extend(new);
         true
     }
+}
 
-    /// Adds what the ways to the start of a function say to those of one that it runs, and tells whether that is new.
-    fn pass(&self, over: &Up<'p, 'f>, edge: &Edge, up: &mut Up<'p, 'f>) -> bool {
-        let program = self.program;
-        let new = up.ways.add(over.ways.clone());
-        let Some(path) = over.first else {
-            return new;
-        };
-        if program.bodies[edge.body].is_closure() {
-            // It runs later than it is made, and so may what is asked about.
-            let made = edge.run;
-            return up.ways.add(Ways::open(move || {
-                format!("the closure made at {} may run later", program.told(made))
-            })) || new;
-        }
-        if up.first.is_some() {
+impl Said<'_, '_> {
+    /// Takes in what the ways say up to the start of a function that runs this one, and tells whether that is new.
+    fn take(&mut self, over: &Self, edge: &Edge) -> bool {
+        let new = self.ways.add(over.ways.clone());
+        if over.top.is_none() {
             return new;
         }
-        up.first = Some(path);
-        true
+        if let Some(why) = edge.up.late.clone() {
+            return self.ways.add(Ways::open(move || why.clone())) || new;
+        }
+        let first = self.top.is_none();
+        self.top = self.top.or(over.top);
+        new || first
     }
 }

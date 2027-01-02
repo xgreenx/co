@@ -1,7 +1,11 @@
 //! What has run before a place.
 
 use crate::{
-    above::Above,
+    above::{
+        Above,
+        Asks,
+        Up,
+    },
     bound::Left,
     facts::{
         Block,
@@ -352,7 +356,29 @@ impl<'p, 'f> Order<'p, 'f> {
         if !self.whole {
             return Ways::open(|| Left::WHY.to_owned());
         }
-        self.above.ways(spot, &|spot| self.here(spot))
+        let program = self.program;
+        let asks = Asks {
+            here: |spot| self.here(spot),
+            up: |body| {
+                let (places, open) = program.runs_of(body);
+                let closure = program.bodies[body].is_closure();
+                // It runs later than it is made, and so may one of them.
+                let late = places.first().filter(|_| closure).map(|made| {
+                    format!("the closure made at {} may run later", program.told(*made))
+                });
+                Rc::new(Up {
+                    places: places.clone(),
+                    open: open.clone(),
+                    ends: false,
+                    late,
+                })
+            },
+            top: |body: usize| {
+                let path = program.bodies[body].facts.path;
+                format!("nothing that leads to {} runs it", short(path))
+            },
+        };
+        self.above.ways(spot, &asks)
     }
 
     /// What the ways from the start of its function to `spot` say, and whether one of them says nothing.
