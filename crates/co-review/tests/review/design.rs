@@ -400,7 +400,8 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
     Ok(())
 }
 
-/// Breaks: have the writer's chat at rest once a reader sent the design back; or keep it at work once the writer handed it in again.
+/// Breaks: have the writer's chat at rest once a reader sent the design back; or keep it at work once that reader took its word back, or the writer handed it in
+/// again.
 #[test]
 fn a_writer_rests_until_a_reader_sends_the_design_back() -> Outcome {
     let desk = desk()?;
@@ -420,6 +421,12 @@ fn a_writer_rests_until_a_reader_sends_the_design_back() -> Outcome {
             "security-auditor",
             Decision::Changes,
             false,
+        ),
+        (
+            "security-auditor",
+            "security-auditor",
+            Decision::Approve,
+            true,
         ),
         ("architect", "architect", Decision::Approve, true),
     ] {

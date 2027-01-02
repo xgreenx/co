@@ -15,16 +15,19 @@ use crate::{
         hook::{
             lines::Lines,
             post::Conversation,
-            triggers::Table,
+            triggers::{
+                Said,
+                Table,
+            },
         },
         msg::Print as _,
     },
 };
 
-/// What one conversation reads of them: a rule with a text brings that at a later call, and has no line here.
+/// What one conversation reads of them: the line of each rule, or the text of one with a `file`.
 #[derive(Default)]
 pub(crate) struct RowLines {
-    /// Each rule with its line.
+    /// Each rule with what it says.
     said: Vec<(String, String)>,
     /// Where it is written down that they were told; none outside of a conversation.
     told: Option<(Lines, Conversation)>,
@@ -50,19 +53,24 @@ impl RowLines {
                 return RowLines::default();
             }
         };
-        let said = rows.flat_map(|row| table.said_at_row(row, &task.repos));
-        let said = lines.untold(&conversation, said).into_iter();
+        let said: Vec<Said<'_>> = rows
+            .flat_map(|row| table.said_at_row(row, &task.repos))
+            .collect();
+        let told = lines
+            .untold(&conversation, said.iter().cloned())
+            .into_iter();
+        let told = told.map(|said| (said.rule.to_owned(), said.line.to_owned()));
+        let texts = lines.files(&conversation, said).into_iter();
+        let texts = texts.map(|read| (read.rule, read.call.printed));
         RowLines {
-            said: said
-                .map(|said| (said.rule.to_owned(), said.line.to_owned()))
-                .collect(),
+            said: told.chain(texts).collect(),
             told: Some((lines, conversation)),
         }
     }
 
     pub(crate) fn print(&self, out: &mut dyn Output) -> Result<(), Refusal> {
         for (_, line) in &self.said {
-            out.print(format_args!("\n{line}\n"))?;
+            out.print(format_args!("\n{}\n", line.trim_end()))?;
         }
         Ok(())
     }

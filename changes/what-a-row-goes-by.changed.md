@@ -7,7 +7,7 @@
 - **The design of a row goes by what the row says now.**
   - A `risk` that a security auditor reads gives the open design of the row a seat for one.
   - A part that was designed again shows its own design at its take.
-  - The writer of a design has work again once a reader asks for changes.
+  - The writer of a design has work again while the last word of a reader asks for changes.
   - The daemon sees a task that `closed` in `notes.toml` names without a restart. Whoever takes a large row of such a task, or writes
     one with `co plan`, reads that its design is read by hand.
 - **A take that a member types says the lines of the rules at its rows,** as one that the daemon lays does. At a row, a rule with a

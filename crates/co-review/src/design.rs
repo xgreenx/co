@@ -18,6 +18,7 @@ use co_core::{
     SECURITY_AUDITOR,
     ScopePlaces,
     TEAM_LEAD,
+    TaskId,
 };
 use co_store::{
     Plan,
@@ -26,7 +27,10 @@ use co_store::{
     Row,
     action::Action,
     order::Subtask,
-    store::ReadStore,
+    store::{
+        ReadStore,
+        Write,
+    },
     task::{
         Of,
         Tasks as _,
@@ -367,48 +371,62 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
         })
     }
-
-    /// `planned`, a write of a plan; refused where a row of it leaves open what it touches.
-    pub(crate) fn says_risk(&self, planned: Planned) -> Result<Planned, CompanyError> {
-        if planned.file != HandFile::Plan {
-            return Ok(planned);
-        }
-        match self.unsaid_risk((&planned.before, &planned.after)) {
-            None => Ok(planned),
-            Some(refusal) => Err(PastCo(planned.took_over).beside(refusal).into()),
-        }
-    }
 }
 
 impl Company<'_> {
-    /// Has a security auditor read the open design of `row`, whose risk asks for one since: that design, where it had no such
-    /// seat.
-    pub fn audits_design(
+    /// `planned`, a write of the plan of `task`; refused where a row of it leaves open what it touches. An open design has a
+    /// security auditor read it from the write on by which the risk of its row asks for one.
+    pub(crate) fn says_risk(
         &mut self,
-        row: &Subtask,
+        write: &mut Write<'_>,
+        task: &TaskId,
+        mut planned: Planned,
+    ) -> Result<Planned, CompanyError> {
+        if planned.file != HandFile::Plan {
+            return Ok(planned);
+        }
+        if let Some(refusal) = self.unsaid_risk((&planned.before, &planned.after)) {
+            return Err(PastCo(planned.took_over).beside(refusal).into());
+        }
+        let before = Plan::from(&*planned.before);
+        for row in Plan::from(&*planned.after).open_rows() {
+            // One that the manager took off stays off while the row says the same.
+            let was = before.of_id(row.id()).any(Row::is_audited);
+            if was || !row.is_audited() {
+                continue;
+            }
+            if let Some(pr) = self.audits_design(write, task, row.id())? {
+                planned.audits.push((row.id().to_owned(), pr));
+            }
+        }
+        Ok(planned)
+    }
+
+    /// Has a security auditor read the open design of `row` of `task`: that design, where it had no such seat.
+    fn audits_design(
+        &mut self,
+        write: &mut Write<'_>,
+        task: &TaskId,
+        row: &str,
     ) -> Result<Option<PullRequestRef>, CompanyError> {
         let group: Group = vec![SECURITY_AUDITOR.to_owned()];
-        let store = self.store;
-        store.write(|write| {
-            let task = write.load(row.task.as_str())?;
-            let open = task.open_requests_of(&row.row, Of::Design).next();
-            let Some(pr) = open.and_then(ChangeName::pull_request) else {
-                return Ok(None);
-            };
-            if task.design_seats(pr).contains(&&group) || !self.config.roles.gives(&group)
-            {
-                return Ok(None);
-            }
-            let seat = PrTagged {
-                url: pr.clone().into(),
-                importance: Designs::seat(SECURITY_AUDITOR),
-                groups: vec![group.clone()],
-                holds: ScopePlaces::default(),
-                without: task.design_without(pr).into_iter().collect(),
-            };
-            self.append(write, row.task.as_str(), seat.into(), None)?;
-            Ok(Some(pr.clone()))
-        })
+        let held = write.load(task.as_str())?;
+        let open = held.open_requests_of(row, Of::Design).next();
+        let Some(pr) = open.and_then(ChangeName::pull_request) else {
+            return Ok(None);
+        };
+        if held.design_seats(pr).contains(&&group) || !self.config.roles.gives(&group) {
+            return Ok(None);
+        }
+        let seat = PrTagged {
+            url: pr.clone().into(),
+            importance: Designs::seat(SECURITY_AUDITOR),
+            groups: vec![group],
+            holds: ScopePlaces::default(),
+            without: held.design_without(pr).into_iter().collect(),
+        };
+        self.append(write, task.as_str(), seat.into(), None)?;
+        Ok(Some(pr.clone()))
     }
 
     /// Links `pr`, the draft request of `design`, to its row, and names each role that reads it, in one write.

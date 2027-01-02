@@ -1,5 +1,11 @@
 //! `co plan row`: one row of a plan is changed or added over the plan as it stands, by the checks of the whole file.
 
+use co_core::{
+    Designs,
+    PrUntagged,
+    PullRequestRef,
+};
+
 use crate::company::Desk;
 
 const HEAD: &str = "# The plan\n\n| task | owner | files it owns | after | points | state |\n|---|---|---|---|---|---|\n";
@@ -313,8 +319,8 @@ fn a_row_whose_texts_stay_says_at_the_plan_and_the_take_that_its_design_is_read_
     assert!(took.contains(SAID), "{took}");
 }
 
-/// Breaks: leave the open design of a row without its auditor once the row names money; call one for a format alone; or name the
-/// seat twice.
+/// Breaks: leave the open design of a row without its auditor once the row names money, by itself or with the whole plan; call one
+/// for a format alone; name the seat twice; or give it back at the same `risk` once the manager took it off.
 #[test]
 fn a_risk_named_later_has_an_auditor_read_the_open_design() {
     const DESIGN: &str = "https://github.com/acme/designs/pull/7";
@@ -327,12 +333,39 @@ fn a_risk_named_later_has_an_auditor_read_the_open_design() {
     };
     let seat = "has a seat for a security auditor too now";
     assert!(!told("risk=shared format").contains(seat));
+    let names = format!("{DESIGN}, the design of {row}, {seat}");
     let first = told("risk=money, shared format");
-    assert!(
-        first.contains(&format!("{DESIGN}, the design of {row}, {seat}")),
-        "{first}"
-    );
+    assert!(first.contains(&names), "{first}");
     assert!(!told("risk=money").contains(seat), "it has one");
+    let untagged = PrUntagged {
+        url: DESIGN.parse::<PullRequestRef>().expect("a link").into(),
+        importance: Designs::seat("security-auditor"),
+        reason: Some("no key is near it".to_owned()),
+    };
+    desk.0.records([untagged.into()]);
+    assert!(
+        !told("risk=money").contains(seat),
+        "the manager took it off"
+    );
+
+    assert!(!told("risk=shared format").contains(seat));
+    let before = desk.0.plan();
+    let after = before.replace("shared format", "money");
+    assert_ne!(before, after);
+    let base = desk.0.saved("base.md", &before);
+    let body = desk.0.saved("body.md", &after);
+    let task = desk.0.task();
+    let line = [
+        "plan",
+        task,
+        "plan.md",
+        "--base-file",
+        &base,
+        "--body-file",
+        &body,
+    ];
+    let whole = desk.0.runs("team-lead", &line).expect("written");
+    assert!(whole.contains(&names), "{whole}");
 }
 
 /// Breaks: ask for a second design of a row whose design is open, or merged; or write the row before a role is refused there.

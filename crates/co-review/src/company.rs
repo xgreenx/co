@@ -814,7 +814,7 @@ impl Company<'_> {
         let planned = store.write(|write| {
             let planned = self.written(write, rewrite, known.clone())?;
             let planned = self.says_shares(rewrite.task_id, planned)?;
-            self.says_risk(planned)
+            self.says_risk(write, rewrite.task_id, planned)
         });
         planned.map_err(|error| self.counted(error))
     }
@@ -944,6 +944,7 @@ impl Company<'_> {
             took_over,
             owes,
             lost,
+            audits: Vec::new(),
         })
     }
 

@@ -11,6 +11,7 @@ use std::{
 use clap::Args;
 use co_core::{
     Refusal,
+    StaffLimits,
     TaskId,
 };
 use co_messages::queue::QueueCheck;
@@ -23,16 +24,20 @@ use co_review::{
     split::SplitAnswer,
 };
 use co_store::{
-    Row,
+    Plan,
     large_row::ReadByHand,
     steps::RowLists,
-    task::Tasks as _,
+    task::{
+        Task,
+        Tasks as _,
+    },
 };
 
 use crate::{
     Checked,
     Command,
     Context,
+    Output,
     about::About,
     cmd::{
         msg::{
@@ -128,19 +133,16 @@ impl Command for PlanArgs {
                 let held = store.text(row.row.task.as_str(), HandFile::Plan.file())?;
                 let task = store.load(row.row.task.as_str())?;
                 let design = row.design(&co, &limits, &task, &held)?;
-                let by_hand = row.read_by_hand(&limits, &task, &held)?;
-                let audited = row.is_audited(&held)?;
-                let named = row.row.clone();
+                let before = store.plan(row.row.task.as_str())?;
                 let (id, planned) = row.write(&mut co)?;
                 place.tell_planned(out, store, &id, &[planned])?;
-                if let Some(by_hand) = by_hand {
-                    out.print(format_args!("{by_hand}\n"))?;
-                }
-                if audited && let Some(pr) = co.audits_design(&named)? {
-                    out.print(format_args!(
-                        "{pr}, the design of {named}, has a seat for a security auditor too now: the row names what one reads.\n"
-                    ))?;
-                }
+                let new = NewByHand {
+                    limits: &limits,
+                    before: &before,
+                    task: &store.load(id.as_str())?,
+                    after: &*store.plan(id.as_str())?,
+                };
+                new.print(out)?;
                 if let Some(design) = design {
                     let (row, who) = (design.row.clone(), design.who.clone());
                     let opened = design.opens(place, &mut place.judging(store)?, out);
@@ -179,7 +181,13 @@ impl Command for PlanArgs {
             .map(BodyFile::parsed)
             .transpose()?
             .unwrap_or_default();
-        let before = store.plan(id.as_str())?;
+        let before = match file {
+            HandFile::Plan => {
+                let limits = place.build().limits().map_err(Refusal::of)?;
+                Some((limits, store.plan(id.as_str())?))
+            }
+            _ => None,
+        };
         let planned = match (features, body_file, base_file) {
             (Some(features), _, _) if file == HandFile::Spec => {
                 co.plan_features(&id, &NewFeatures::read(&features)?, split)?
@@ -203,19 +211,40 @@ impl Command for PlanArgs {
             }
         };
         place.tell_planned(out, store, &id, &planned)?;
-        let limits = place.build().limits().map_err(Refusal::of)?;
-        let (task, after) = (store.load(id.as_str())?, store.plan(id.as_str())?);
-        let was = |row: &Row| {
-            let held = before.every().iter().find(|held| held.id() == row.id());
-            held.is_some_and(|held| ReadByHand::of(&limits, &task, held).is_some())
-        };
-        let new = after.open_rows().into_iter();
-        for row in new.filter(|row| row.taker().is_none() && !was(row)) {
-            if let Some(by_hand) = ReadByHand::of(&limits, &task, &row) {
+        if let Some((limits, before)) = before {
+            let new = NewByHand {
+                limits: &limits,
+                before: &before,
+                task: &store.load(id.as_str())?,
+                after: &*store.plan(id.as_str())?,
+            };
+            new.print(out)?;
+        }
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// The open rows whose design is read by hand since a write of their plan, and was not before.
+struct NewByHand<'a> {
+    limits: &'a StaffLimits,
+    before: &'a Plan,
+    task: &'a Task,
+    after: &'a Plan,
+}
+
+impl NewByHand<'_> {
+    fn print(&self, out: &mut dyn Output) -> Result<(), Refusal> {
+        let by_hand = |row| ReadByHand::of(self.limits, self.task, row);
+        for row in self.after.every().iter().filter(|row| row.open()) {
+            let before = self.before.of_id(row.id()).next();
+            if row.taker().is_none()
+                && before.and_then(by_hand).is_none()
+                && let Some(by_hand) = by_hand(row)
+            {
                 out.print(format_args!("{by_hand}\n"))?;
             }
         }
-        Ok(ExitCode::SUCCESS)
+        Ok(())
     }
 }
 

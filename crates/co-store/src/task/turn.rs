@@ -750,12 +750,13 @@ impl Task {
                 .iter()
                 .rev()
                 .filter(|entry| entry.verdict().is_some());
-            // From the newest one back: its own ends the search, and a reader's `changes` before it gives it work again.
+            // From the newest one back: its own ends the search, and the last word of a reader that asks for `changes` gives it
+            // work again.
+            let mut readers = BTreeSet::new();
             let last = given.find(|entry| {
-                self.member_id(&entry.event.session) == session
-                    || entry
-                        .verdict()
-                        .is_some_and(|one| one.decision == Decision::Changes)
+                let by = self.member_id(&entry.event.session);
+                let asks = |one: &Verdict| one.decision == Decision::Changes;
+                by == session || (readers.insert(by) && entry.verdict().is_some_and(asks))
             });
             last.is_some_and(|last| self.member_id(&last.event.session) == session)
         })

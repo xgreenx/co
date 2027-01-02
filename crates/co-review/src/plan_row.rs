@@ -156,7 +156,7 @@ impl Company<'_> {
             let rewrite = Rewrite { text, ..rewrite };
             let planned = self.written(write, &rewrite, known.clone())?;
             let planned = self.says_shares(task, planned)?;
-            self.says_risk(planned)
+            self.says_risk(write, task, planned)
         });
         planned.map_err(|error| self.counted(error))
     }

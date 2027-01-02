@@ -354,6 +354,7 @@ impl DecisionTie {
                 write.add_rows(&lines, "decisions tied to their messages")?;
                 // The marks of a kept message hide words of a decision from now on.
                 let kept = found.iter().filter(|(_, tie)| ledger.keeps(&tie.message));
+                office.hide_cited(write, kept.clone().map(|(_, tie)| &tie.message))?;
                 let kept = kept.filter_map(|(id, _)| ledger.recorded(*id));
                 office.print_pages(write, kept)
             });

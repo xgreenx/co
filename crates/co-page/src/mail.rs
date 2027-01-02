@@ -136,7 +136,7 @@ impl<S: Send + Sync> Serves for Unread<S> {
             self.talk.add_answers(&mut all)?;
             self.talk.add_logged(&mut all, &task, entries);
             all.retain(|place, piece| {
-                upto.leaves(&task, place, piece) && judge.mail(piece).is_some()
+                upto.passes(&task, piece.row(), place) && judge.mail(piece).is_some()
             });
             let days = |row: Option<&RowName>| {
                 let of_row = merges

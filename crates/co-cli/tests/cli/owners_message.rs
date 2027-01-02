@@ -1018,6 +1018,49 @@ fn a_mark_reaches_the_line_that_an_older_decision_cites() {
     assert!(last.contains("Sell tea in the shop. [left out"), "{last}");
 }
 
+/// A message was kept with its marks before a copied decision was tied to it. Break: leave the words in the line that the decision
+/// cites.
+#[test]
+fn a_tie_to_a_marked_message_hides_its_words_in_the_intake() {
+    let shop = Shop::open();
+    let safe = "The safe is behind the clock.";
+    let text = format!("Sell tea in the shop. {safe}");
+    shop.typed(CLAUDE, &[(1, "2026-12-17T10:00:00.000Z", &text)]);
+    let path = shop.folder.root().join("T-0001/intake.md");
+    let owner = &co_core::company::OWNER;
+    let line = format!("- **{owner}, 2026-12-17T10:00Z, chat** (manager): \"{text}\"\n");
+    fs::write(&path, &line).expect("an intake");
+    let mut args = vec!["decision", "add", "--words", &text];
+    args.extend(["--source", ".tasks/T-0001/intake.md:1"]);
+    args.extend(["--said", "2026-12-17T10:00Z"]);
+    args.extend(["--settles", "what the shop sells", "--for", "company"]);
+    args.extend([
+        "--ends",
+        "replaced",
+        "--replaces",
+        "none",
+        "--feature",
+        "none",
+    ]);
+    let copied = shop.co("manager", &args);
+    assert_eq!(copied.code, Some(0), "{}", copied.err);
+    let marked = shop.add(&id(1), &["--keep", &format!("T-0008={safe}")]);
+    assert_eq!(marked.code, Some(0), "{}", marked.err);
+    let first = || {
+        let intake = shop.folder.file("T-0001", "intake.md");
+        intake.lines().next().expect("a line").to_owned()
+    };
+    assert!(first().contains("clock"), "{}", first());
+
+    shop.tie();
+    assert!(!first().contains("clock"), "{}", first());
+    assert!(
+        first().contains("Sell tea in the shop. [left out"),
+        "{}",
+        first()
+    );
+}
+
 /// The line of a kept message names the conversation that the owner typed it in. Break: have the daemon take that for who
 /// hands the line in, and it refuses each message.
 #[test]

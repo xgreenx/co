@@ -29,10 +29,7 @@ use co_review::{
 use co_store::{
     NewCell,
     RISK,
-    large_row::{
-        LargeRow,
-        ReadByHand,
-    },
+    large_row::LargeRow,
     order::Subtask,
     steps::{
         GivenSteps,
@@ -293,33 +290,6 @@ impl PlanRowArgs {
             row: self.row.clone(),
             who: self.who.clone(),
         }))
-    }
-
-    /// What to say where the row, written over the plan `held` of `task`, needs a design that the members of the task read by hand.
-    pub(crate) fn read_by_hand(
-        &self,
-        limits: &StaffLimits,
-        task: &Task,
-        held: &str,
-    ) -> Result<Option<String>, Refusal> {
-        if !self.is_sized() {
-            return Ok(None);
-        }
-        let row = self.write_of(None).row_over(held)?;
-        let by_hand = ReadByHand::of(limits, task, &row);
-        let by_hand = by_hand.filter(|_| row.taker().is_none());
-        Ok(by_hand.map(|by_hand| by_hand.to_string()))
-    }
-
-    /// Whether the row, written over the plan `held`, names something now that a security auditor reads.
-    pub(crate) fn is_audited(&self, held: &str) -> Result<bool, Refusal> {
-        let names = |cell: &NewCell| cell.heading.eq_ignore_ascii_case(RISK);
-        if !self.cells.iter().any(names) {
-            return Ok(false);
-        }
-        let risk = self.write_of(None).row_over(held)?.risk;
-        let risk = risk.map_err(Refusal::of)?;
-        Ok(risk.is_some_and(|risk| risk.is_audited()))
     }
 
     /// Writes the row through `co`: its task, and what was written.

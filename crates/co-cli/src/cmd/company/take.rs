@@ -376,6 +376,9 @@ impl Command for TakeArgs {
             }
             return Ok(ExitCode::SUCCESS);
         }
+        let rows = [row].into_iter().chain(&took.joined);
+        let role = roster.by_session(&co.session.id);
+        let lines = RowLines::of(place, task, (role, rows));
         let told = Told {
             place,
             store,
@@ -383,13 +386,10 @@ impl Command for TakeArgs {
             roster: &roster,
             took: &took,
             now: &now,
+            lines: &lines,
         };
         let (own_words, _) = told.prints(&co, out)?;
         own_words.is_told();
-        let rows = [row].into_iter().chain(&took.joined);
-        let role = roster.by_session(&co.session.id);
-        let lines = RowLines::of(place, task, (role, rows));
-        lines.print(out)?;
         lines.are_told();
         // They come as a message.
         if let Err(why) =
@@ -438,6 +438,7 @@ impl TakeArgs {
             roster: &roster,
             took: &took,
             now: &[],
+            lines: &RowLines::default(),
         };
         let (_, code) = told.prints(&co, &mut out)?;
         let call = ShownCall {
@@ -480,6 +481,8 @@ struct Told<'t> {
     took: &'t Took,
     /// The points that this take itself answered.
     now: &'t [PointId],
+    /// What the rules say at the rows; nothing where the daemon lays them beside the take.
+    lines: &'t RowLines,
 }
 
 impl Told<'_> {
@@ -497,6 +500,7 @@ impl Told<'_> {
             roster,
             took,
             now,
+            lines,
         } = *self;
         let Took { task, row, .. } = took;
         let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
@@ -627,6 +631,7 @@ impl Told<'_> {
                 ))?,
             }
         }
+        lines.print(out)?;
         let rows = [row].into_iter().chain(&took.joined);
         let code = RowCode::of((task, rows), (&changes, &open), place.home()?.co());
         if let Some(code) = &code {
