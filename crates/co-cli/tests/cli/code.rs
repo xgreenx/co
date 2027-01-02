@@ -2178,6 +2178,8 @@ fn a_path_into_another_clone_is_read_there() -> Outcome {
         let told = ask(&[place])?;
         assert_eq!(told.code, Some(0), "{told}");
         assert!(told.stdout.contains(STOP), "{place}: {told}");
+        let clean = format!("The code of {} in {},", &world.head[..7], station.display());
+        assert!(told.stdout.starts_with(&clean), "{clean}: {told}");
     }
     fs::write(world.clone.join("src/main.rs"), format!("{MAIN}// more\n"))?;
     let changed = ask(&["--in", main, "let kept"])?;
@@ -2190,6 +2192,16 @@ fn a_path_into_another_clone_is_read_there() -> Outcome {
     assert!(elsewhere.stdout.contains(&command), "{elsewhere}");
     let history = ask(&["--history", main])?;
     assert!(history.stdout.contains("a station"), "{history}");
+    let named = format!("in {}", station.display());
+    let first = history.stdout.lines().next().unwrap_or_default();
+    assert!(first.contains(&named), "{history}");
+    let pattern = ask(&["--in", "../station/src/*.rs", "let kept"])?;
+    assert!(pattern.stdout.contains(STOP), "{pattern}");
+    fs::remove_file(world.clone.join("tests/all.rs"))?;
+    let gone = ask(&["--history", "../station/tests/all.rs"])?;
+    assert!(gone.stdout.contains("a station"), "{gone}");
+    let text = ask(&["--text", "--history", main])?;
+    assert!(!text.stdout.contains(&named), "{text}");
 
     let both = ask(&[main, "desk/lamp.txt"])?;
     assert_ne!(both.code, Some(0), "{both}");
@@ -2207,6 +2219,11 @@ fn a_path_into_another_clone_is_read_there() -> Outcome {
     let door = annex.join("door.txt");
     let within = ask(&[door.to_str().ok_or("a path of letters")?])?;
     assert!(within.stdout.contains("     1  open\n"), "{within}");
+    fs::write(office.join("README.md"), "here\n")?;
+    for args in [[main, "README.md"], [main, "--in=desk"], [main, "desk/"]] {
+        let both = ask(&args)?;
+        assert!(both.stderr.contains("one call reads one clone"), "{both}");
+    }
     let own = ask(&["desk/lamp.txt"])?;
     assert!(own.stdout.contains("     1  on\n"), "{own}");
     Ok(())

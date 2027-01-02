@@ -189,7 +189,8 @@ pub struct CodeArgs {
     /// places brings the whole functions where these are short, else a line for each. A text brings a line for each place, then
     /// the whole functions while there is room; in a file that is no code, such as `Cargo.toml` or one of Terraform, the whole
     /// block. A repository without an index is read by git alone. Behind the code of a name stand the other lines that hold it,
-    /// such as those of a comment, a string or a manifest.
+    /// such as those of a comment, a string or a manifest. A whole path, or one that begins with `..`, is read in the clone that
+    /// holds it, here and in `--in` and `--history`; paths of several clones in one call are refused.
     #[arg(required_unless_present = "history", value_name = "NAME")]
     names: Vec<String>,
     /// Tell which commits changed this, the newest first: each with its date, its message without its sign-offs, and the lines
@@ -236,27 +237,25 @@ impl CodeArgs {
     /// of `from` stands whole then. Refused where they lead into several.
     fn leads_to(&mut self, from: &Path) -> Result<Option<PathBuf>, Refusal> {
         let own = GitDir::of(from).map(|git| git.checkout().to_owned());
-        let names = match self.text {
-            true => &mut [][..],
-            false => &mut self.names[..],
+        let (names, history) = match self.text {
+            true => (&mut [][..], &mut [][..]),
+            false => (&mut self.names[..], &mut self.history[..]),
         };
-        let words = names.iter_mut().chain(&mut self.places);
+        let words = names.iter_mut().chain(history).map(|word| (word, false));
+        let places = self.places.iter_mut().map(|place| (place, true));
         let mut clones: BTreeMap<PathBuf, String> = BTreeMap::new();
-        for word in words.chain(&mut self.history) {
+        for (word, is_place) in words.chain(places) {
             let lines = word.rsplit_once(':');
             let lines = lines.filter(|(_, lines)| Asked::of(lines).is_some());
             let path = Path::new(lines.map_or(&**word, |(path, _)| path));
-            let whole = match path.components().next() {
-                Some(Component::RootDir) => Some(path.to_owned()),
-                Some(Component::ParentDir) => from.join(path).canonicalize().ok(),
-                _ => None,
-            };
-            let Some(whole) = whole else {
-                // A name alone may be one of any clone, and a path that is here is meant here.
-                if let Some(own) = &own
-                    && path.components().nth(1).is_some()
-                    && from.join(path).exists()
-                {
+            let Some(whole) = path.whole(from) else {
+                let here = from.join(path);
+                // A name of one part may be that of a function, and is a path where it names a file.
+                let is_path = is_place
+                    || word.ends_with('/')
+                    || path.components().nth(1).is_some()
+                    || here.is_file();
+                if let Some(own) = own.as_ref().filter(|_| is_path && here.exists()) {
                     clones.entry(own.clone()).or_insert_with(|| word.clone());
                 }
                 continue;
@@ -921,14 +920,16 @@ impl Indexed {
     /// The first line: which commit tells the callers, and of which files it does not know the newest code.
     fn begins(&self) -> String {
         let commit = self.index.commit().short_sha();
+        let place = match self.is_elsewhere {
+            true => format!(" in {}", self.folder.display()),
+            false => String::new(),
+        };
         let read = match &self.tree {
-            Tree::Folder if self.is_elsewhere => {
-                format!("as it stands in {}", self.folder.display())
-            }
+            Tree::Folder if self.is_elsewhere => format!("as it stands{place}"),
             Tree::Folder => "as it stands in this folder".to_owned(),
             // Of a named repository the id may have been completed, and another commit was meant.
             Tree::Commit(at) if self.is_named => format!("of {at}"),
-            Tree::Commit(at) => format!("of {}", at.short_sha()),
+            Tree::Commit(at) => format!("of {}{place}", at.short_sha()),
         };
         if self.is_blank {
             let untracked = match &self.tree {
@@ -943,7 +944,7 @@ impl Indexed {
         }
         let mut told = match self.differ.len() {
             0 if self.is_named => format!("The code {read}, by its index.\n"),
-            0 => format!("The code of {commit}, by its index.\n"),
+            0 => format!("The code of {commit}{place}, by its index.\n"),
             differ => format!(
                 "The code {read}. Who calls whom is read at {commit}: calls that came or went since are not known. \
                  Files that differ from that commit: {differ}.\n"

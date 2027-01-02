@@ -370,6 +370,10 @@ pub(crate) trait Typed {
     /// name is followed, one in the clone too. The last name, a file's or a folder's, stays as typed, but where it is itself the
     /// link that leads into the clone: then it is followed as well.
     fn below(&self, top: &Path) -> Option<String>;
+
+    /// The whole path of one that begins at the root or climbs out of the folder `from`; none for any other. One that climbs
+    /// past folders alone, such as `../styles`, has to be there: a text may look so.
+    fn whole(&self, from: &Path) -> Option<PathBuf>;
 }
 
 impl Typed for Path {
@@ -384,6 +388,25 @@ impl Typed for Path {
                 below(&folder.join(self.file_name()?))
             })
             .or_else(|| below(&self.canonicalize().ok()?))
+    }
+
+    fn whole(&self, from: &Path) -> Option<PathBuf> {
+        match self.components().next()? {
+            Component::RootDir => Some(self.to_owned()),
+            Component::ParentDir => {
+                let typed = from.join(self);
+                // A pattern and a file that is gone lie below the last folder that is there.
+                let there = typed.ancestors().find(|path| path.exists())?;
+                if there != typed && there.file_name().is_none() {
+                    return None;
+                }
+                let rest = typed.strip_prefix(there).ok()?;
+                // Joined with nothing a path gets a `/` at its end.
+                let there = there.canonicalize().ok()?;
+                Some(there.components().chain(rest.components()).collect())
+            }
+            _ => None,
+        }
     }
 }
 
