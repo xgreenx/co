@@ -65,12 +65,11 @@ const HOURLY: SignedDuration = SignedDuration::from_hours(1);
 /// What came of the reading of a note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reading {
-    /// It went live or out. `said` is the reader's own words, which only the writer may hear; `brief` is a neutral
-    /// sentence of the outcome, safe for whoever stands in for a writer who cannot be reached.
+    /// It went live or out.
     Done {
-        /// What its writer hears where the word reaches the writer and nobody else.
+        /// What its writer alone may hear of it.
         said: String,
-        /// The neutral outcome, with no word of the reader's, for a stand-in.
+        /// The outcome without a word of the reader's, which anybody may hear.
         brief: String,
     },
     /// None began: the readings of the day cost all that they may.
@@ -244,13 +243,18 @@ impl Unjudged {
                     told.spent = None;
                     done = Some(id);
                     if let Some(writer) = writer {
-                        // The reader's words go only where the writer themselves hears them; whoever stands in for a
-                        // writer who is off may not open what they quote, and hears the neutral outcome alone.
-                        let text = match self.sends.reaches(&writer)? {
-                            true => said,
-                            false => brief,
+                        // Whoever would hear it in the writer's place may not open what it quotes. The note has moved, so
+                        // no later pass tells of it: where nobody knows who would hear it, the outcome goes out alone.
+                        let text = match self.sends.reaches(&writer) {
+                            Ok(reaches) => reaches.then_some(said),
+                            Err(error) => {
+                                tracing::warn!(%id, %error, "who hears of a note that was read is not known");
+                                Some(brief)
+                            }
                         };
-                        tells.push(Tell::notice(To::chat(writer), text, Wake::Ride));
+                        tells.extend(text.map(|text| {
+                            Tell::notice(To::chat(writer), text, Wake::Ride)
+                        }));
                     }
                 }
                 Reading::Spent => {

@@ -47,6 +47,8 @@ use co_watch::{
     duty::{
         Duty as _,
         Passed,
+        Tell,
+        To,
     },
     unjudged::{
         Reading,
@@ -57,7 +59,10 @@ use co_watch::{
 };
 use jiff::Timestamp;
 
-use crate::duties::Desk;
+use crate::duties::{
+    Desk,
+    Unread,
+};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -367,30 +372,41 @@ fn what_stops_every_reading_counts_for_no_note_and_is_told_once() -> Outcome {
     Ok(())
 }
 
-/// The reader's words may quote a message that the writer alone was found to be able to open, so whoever stands in for a
-/// writer who is off hears the neutral outcome alone. Breaks: send the reader's words to the managers in the writer's
-/// place, or send the off writer nothing.
+/// The words may quote a message that the writer alone was found to be able to open. Break: send them to the managers in the place of a
+/// writer who is off.
 #[test]
-fn a_writer_who_is_off_hears_the_neutral_outcome_alone() -> Outcome {
+fn a_writer_who_is_off_hears_nothing_and_neither_does_anybody_else() -> Outcome {
     let case = Case::open();
     case.desk.hire("local_boss", "boss", "manager");
     let note = case.note("ada")?;
     case.desk.at(KEPT);
     let mut duties = case.duty();
     duties.sends.settings = settings(off("ada"));
-    let told = duties.pass(&mut None, KEPT.parse()?)?;
-    let [tell] = told.as_slice() else {
-        return Err(format!("one word: {told:?}").into());
-    };
-    assert_eq!(tell.address, "local_ada");
-    assert_eq!(
-        tell.text,
-        format!("{note} went live"),
-        "the neutral brief, not the reader's words"
-    );
-    assert_eq!((tell.wake, tell.notice), (Wake::Ride, true));
+    assert_eq!(duties.pass(&mut None, KEPT.parse()?)?, []);
     let asked = case.reads.asked.lock().expect("the asks");
     assert_eq!(*asked, [(note, Some("local_ada".to_owned()))]);
+    Ok(())
+}
+
+/// The note has moved by then, so no later pass tells of it. Breaks: end the pass with the error, and the writer never hears; or
+/// send the reader's words, which whoever hears them in the writer's place may not open.
+#[test]
+fn a_writer_hears_the_outcome_alone_where_the_look_for_them_fails() -> Outcome {
+    let case = Case::open();
+    let note = case.note("ada")?;
+    case.desk.at(KEPT);
+    let mut duty = case.duty();
+    duty.sends.staff = Arc::new(Unread {
+        staff: Arc::clone(&case.desk.staff),
+        room: Arc::clone(&case.desk.room),
+        most: 0,
+    });
+    let outcome = Tell::notice(
+        To::chat("local_ada"),
+        format!("{note} went live"),
+        Wake::Ride,
+    );
+    assert_eq!(duty.pass(&mut None, KEPT.parse()?)?, [outcome]);
     Ok(())
 }
 

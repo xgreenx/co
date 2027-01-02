@@ -76,8 +76,7 @@ impl OwnReader {
         }
     }
 
-    /// Reads the note `id` and moves it: the reader's words for its writer, a neutral sentence of the outcome for a
-    /// stand-in, and what the reading cost.
+    /// Reads the note `id` and moves it: what its writer may hear, the outcome alone, which anybody may, and the cost.
     fn settle(
         &self,
         id: NoteId,
