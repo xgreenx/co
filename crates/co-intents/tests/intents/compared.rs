@@ -72,7 +72,7 @@ fn what_no_rule_proves_is_not_known() {
 #[test]
 fn all_places_are_asked() {
     let count = |module: &str| taken(module, "compared").len();
-    assert_eq!(["bounded", "unbounded", "untold"].map(count), [15, 11, 12]);
+    assert_eq!(["bounded", "unbounded", "untold"].map(count), [15, 12, 12]);
 }
 
 /// A limit that may be reached is not below it, and a lower one is asked for by other words.
@@ -151,12 +151,24 @@ fn values_that_are_no_plain_numbers_are_compared() {
     );
     assert_eq!(
         says("find call of wait\nmust arg time compared"),
-        told([("short_wait", Holds), ("long_wait", Not)])
+        told([
+            ("short_wait", Holds),
+            ("limited_wait", Holds),
+            ("long_wait", Not)
+        ])
+    );
+    assert_eq!(
+        says("find call of wait\nmust arg time at most const LONGEST"),
+        told([
+            ("short_wait", Open),
+            ("limited_wait", Open),
+            ("long_wait", Not)
+        ])
     );
     // A float that is no number is neither more nor less.
     assert_eq!(
         says("find call of weigh\nmust arg weight at most a fixed value"),
-        told([("weight_by_no", Not), ("weight_by_yes", Holds)])
+        told([("weight_by_no", Open), ("weight_by_yes", Holds)])
     );
 }
 

@@ -156,6 +156,14 @@ pub mod unbounded {
             limit();
         }
     }
+    pub fn copied_before(mut length: usize, other: usize) {
+        let first = length;
+        length = other;
+        if length > MOST {
+            return;
+        }
+        take(first);
+    }
     pub fn fixed_too_large() {
         take(9999);
     }
@@ -293,6 +301,12 @@ pub mod others {
         if time < LONGEST {
             wait(time);
         }
+    }
+    pub fn limited_wait(time: Duration) {
+        if time > LONGEST {
+            return;
+        }
+        wait(time);
     }
     pub fn long_wait(time: Duration) {
         wait(time);

@@ -315,6 +315,15 @@ impl<'p, 'f> Compared<'p, 'f> {
                 all.add(Ways::open(move || why.to_string()));
                 continue;
             }
+            if let Wanted::Stands(asked, _) = &self.wanted
+                && came.sides.without(Sides::NEITHER).is_within(*asked)
+            {
+                all.add(Ways::open(|| {
+                    "it may be neither less nor more, as a float that is no number"
+                        .to_owned()
+                }));
+                continue;
+            }
             let before = todo.len();
             let ways = match came.from {
                 Since::Start => self.given(at.body, &place, came.sides, todo),
@@ -768,9 +777,9 @@ impl<'f> Code<'f> {
 /// What a place is a plain copy of.
 pub(crate) struct Copied<'f> {
     pub(crate) place: Place<&'f str>,
-    /// Where that was read.
+    /// The last spot at which that is known to be the same.
     pub(crate) read: Spot,
-    /// Whether it can't become another value from there on, since a borrow on the way lets nobody change it.
+    /// Whether it never becomes another value.
     pub(crate) lasts: bool,
 }
 
@@ -782,19 +791,22 @@ impl<'f> Program<'f> {
         mut place: Place<&'f str>,
     ) -> Copied<'f> {
         let code = &self.bodies[spot.body];
-        let (mut at, mut lasts) = (spot, code.lasts(&place));
+        let (mut at, mut read) = (spot, spot);
         // Each local is written once here, so a way through more of them than there are leads in a circle.
         for _ in code.locals() {
             let Some((written, from)) = self.copy(at, &place) else {
                 break;
             };
-            lasts |= code.lasts(&from);
+            // What a borrow leads to stays as it is while somebody has the borrow, and may change once a copy was made of it.
+            if !(place.steps.first() == Some(&Step::Behind) && code.lasts(&place)) {
+                read = written;
+            }
             (at, place) = (written, from);
         }
         Copied {
+            lasts: code.lasts(&place),
             place,
-            read: at,
-            lasts,
+            read,
         }
     }
 

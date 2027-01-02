@@ -24,6 +24,8 @@ impl Sides {
     pub(crate) const LESS: Self = Self(1);
     pub(crate) const SAME: Self = Self(2);
     pub(crate) const MORE: Self = Self(4);
+    /// The two can't be compared, as a float that is no number with any other.
+    pub(crate) const NEITHER: Self = Self(8);
     pub(crate) const AT_MOST: Self = Self(1 | 2);
     pub(crate) const AT_LEAST: Self = Self(2 | 4);
     /// Nothing is known, not even that the two can be compared: a float may be no number.
