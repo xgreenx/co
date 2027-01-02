@@ -691,29 +691,33 @@ impl<'f> Code<'f> {
                 ..came
             };
             todo.extend(self.put_into(place.local).map(|of| (of, untold)));
-            for (_, _, write) in self.writes() {
-                if self.gives(&write.to, place.local) {
-                    let same = matches!(write.makes, Makes::Same | Makes::Borrow);
-                    let came = if same { came } else { untold };
-                    todo.extend(write.of.iter().map(|of| (of, came)));
-                }
-            }
-            for (_, call) in self.calls() {
-                if !self.gives(&call.result, place.local) {
-                    continue;
-                }
-                if order.is_one(call) || !is_language(call.real) {
-                    // What lies where it succeeded is no failure of it.
-                    let call = (!came.told || !came.inside).then_some(call);
-                    asked.push((call, came.told));
-                    continue;
-                }
+            let writes = self.writes().map(|(_, _, write)| write);
+            todo.extend(
+                writes
+                    .filter(|write| self.gives(&write.to, place.local))
+                    .flat_map(|write| {
+                        let same = matches!(write.makes, Makes::Same | Makes::Borrow);
+                        let came = if same { came } else { untold };
+                        write.of.iter().map(move |of| (of, came))
+                    }),
+            );
+            let calls = self.calls().map(|(_, call)| call);
+            let calls = calls.filter(|call| self.gives(&call.result, place.local));
+            let (own, of_language): (Vec<_>, Vec<_>) =
+                calls.partition(|call| order.is_one(call) || !is_language(call.real));
+            // What lies where a step succeeded is no failure of it.
+            let failed = !came.told || !came.inside;
+            asked.extend(
+                own.into_iter()
+                    .map(|call| (failed.then_some(call), came.told)),
+            );
+            todo.extend(of_language.into_iter().flat_map(|call| {
+                let alike = fails_alike(call.real);
                 let given = call.args.iter().enumerate();
-                todo.extend(given.map(|(at, of)| {
-                    let alike = at == 0 && fails_alike(call.real);
-                    (of, if alike { came } else { untold })
-                }));
-            }
+                given.map(move |(at, of)| {
+                    (of, if alike && at == 0 { came } else { untold })
+                })
+            }));
         }
         asked
     }
