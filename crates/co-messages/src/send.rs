@@ -440,12 +440,6 @@ impl Sending {
                 (directory.address(address).to_owned(), to)
             }
         };
-        let wake = match ask.kind {
-            Kind::Prompt => Some(Wake::Now),
-            // An answer sent as a notice is an acknowledgement: it rides, where any other answer prompts its asker.
-            Kind::Notice if answer => Some(Wake::Ride),
-            Kind::Ask(_) | Kind::Answer | Kind::Notice | Kind::Offer => None,
-        };
         let Comers { awake, asleep } = comers;
         let asked = merge.as_ref().map(|merge| merge.pr.clone());
         let files = resolves
@@ -472,6 +466,17 @@ impl Sending {
                 let line =
                     item.filter(|&id| notice && answer && mailroom.ends_merge_line(id));
                 let member = asking.member.as_str();
+                // Whoever asked for words may stand idle until they come.
+                let is_awaited = line.is_none()
+                    && item
+                        .and_then(|id| mailroom.inbox(member).ask(id))
+                        .is_some_and(|ask| mailroom.asks_for_words(ask));
+                let wake = match ask.kind {
+                    Kind::Prompt => Some(Wake::Now),
+                    // An acknowledgement rides, where any other answer prompts its asker.
+                    Kind::Notice if answer && !is_awaited => Some(Wake::Ride),
+                    Kind::Ask(_) | Kind::Answer | Kind::Notice | Kind::Offer => None,
+                };
                 let mut ends = Vec::new();
                 if let Some(word) = word {
                     reach.answers_word(&word, member, mailroom, &set.limits)?;
