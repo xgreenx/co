@@ -1009,14 +1009,16 @@ fn a_change_with_a_stranger_s_commit_below_its_last_one_is_not_handed_over() -> 
     let clone = world.folder.path().join("station");
     let theirs = world.freshened()?;
     fs::write(clone.join("src/main.rs"), "fn main() {}\nfn on_top() {}\n")?;
-    clone.commit_all("on top of it");
+    let on_top = clone.commit_all("on top of it");
     let tools = world.folder.path().join("tools");
     fs::create_dir(&tools)?;
     let id = StoreId::of(&world.folder.path().join("tasks"))?;
     let members = Home::at(world.folder.path()).members_dir(&id);
     let pointed = members.join("pointed/acme/station");
     for (fork, handed) in [(true, false), (false, true)] {
-        tools.join("gh").answers_open(&theirs, fork)?;
+        // The one on top is ours in both.
+        let requests: [(&[&str], bool); 2] = [(&[&theirs], fork), (&[&on_top], false)];
+        tools.join("gh").answers_each(&requests)?;
         let told = world.co_with(&tools, &["of"])?;
         let said = format!("{told}").contains("nothing of a request from outside");
         assert_eq!((said, pointed.exists()), (fork, handed), "{told}");

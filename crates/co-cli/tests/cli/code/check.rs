@@ -752,7 +752,7 @@ fn a_commit_is_looked_up_in_the_daemon_s_copy_too() -> Outcome {
         &format!("{last}:refs/requests/8"),
     ]);
     copy.run(&["update-ref", "refs/heads/main", &next]);
-    gh.answers_open(&next, true)?;
+    gh.answers_each(&[(&[&next], true), (&[&last], false)])?;
     let on_main = world.check_elsewhere(&tools, YES, &named(&last))?;
     assert_eq!(on_main.code, Some(0), "{on_main}");
     assert!(pack(&last).exists());
