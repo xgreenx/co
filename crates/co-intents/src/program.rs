@@ -320,7 +320,7 @@ impl<'f> Code<'f> {
     }
 
     /// What the calls are given beside a local that is lent to them: it may lie in that local then.
-    fn put_into(&self, local: usize) -> impl Iterator<Item = &Value<&'f str>> {
+    pub(crate) fn put_into(&self, local: usize) -> impl Iterator<Item = &Value<&'f str>> {
         let put = self.put.get_or_init(|| {
             let mut put: HashMap<usize, BTreeSet<usize>> = HashMap::new();
             for lent in self.lent() {
@@ -424,6 +424,14 @@ impl<'f> Code<'f> {
                 match (&write.makes, write.of.as_slice()) {
                     (Makes::Borrow, [Value::Place(of)])
                         if way.holds && self.changes(&write.to) =>
+                    {
+                        held.lent.insert(of.clone());
+                    }
+                    // A borrow that lies in what the body is given lends what it leads to, also as a copy.
+                    (Makes::Same, [Value::Place(of)])
+                        if way.holds
+                            && self.changes(&write.to)
+                            && (1..=self.facts.args).contains(&of.local) =>
                     {
                         held.lent.insert(of.clone());
                     }
