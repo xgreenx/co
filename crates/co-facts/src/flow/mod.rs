@@ -82,7 +82,7 @@ pub struct Type<T> {
 }
 
 impl<T> Type<T> {
-    pub(super) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Type<U> {
+    pub(crate) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Type<U> {
         let variants = self.variants.iter().map(|one| Variant {
             number: to(&one.number),
             name: to(&one.name),
@@ -145,7 +145,7 @@ pub struct Body<T> {
 }
 
 impl<T> Body<T> {
-    pub(super) fn map<U>(&self, mut to: impl FnMut(&T) -> U) -> Body<U> {
+    pub(crate) fn map<U>(&self, mut to: impl FnMut(&T) -> U) -> Body<U> {
         Body {
             path: to(&self.path),
             item: to(&self.item),
@@ -171,7 +171,7 @@ pub struct Inside<T> {
 
 impl<T> Inside<T> {
     /// Whether each number in it is that of a block or of a local of its own.
-    pub(super) fn holds_all(&self) -> bool {
+    pub(crate) fn holds_all(&self) -> bool {
         let (locals, blocks) = (self.locals.len(), self.blocks.len());
         let holds = |place: &Place<T>| place.local < locals;
         let reads = |values: &[Value<T>]| {
@@ -202,7 +202,7 @@ impl<T> Inside<T> {
             })
     }
 
-    pub(super) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Inside<U> {
+    pub(crate) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Inside<U> {
         let locals = self.locals.iter().map(|one| Local {
             name: one.name.as_ref().map(&mut *to),
             may_change: one.may_change,
@@ -286,7 +286,8 @@ pub enum End<T> {
     Drop {
         /// Where the value lies.
         of: Place<T>,
-        /// The functions `Drop::drop` that run there, those of its parts among them.
+        /// The functions `Drop::drop` that run there, those of its parts among them; an empty one where its type does not
+        /// tell all that it holds, as behind `dyn`.
         runs: Vec<T>,
         /// The block that follows.
         next: usize,
@@ -497,7 +498,7 @@ pub struct LeftOut<T> {
 }
 
 impl<T> LeftOut<T> {
-    pub(super) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> LeftOut<U> {
+    pub(crate) fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> LeftOut<U> {
         LeftOut {
             file: to(&self.file),
             line: self.line,

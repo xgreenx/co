@@ -11,6 +11,7 @@ use co_facts::{
         FORM,
         Flow,
         MOST,
+        NoFacts,
         digest,
     },
 };
@@ -201,7 +202,7 @@ enum NotLaid {
     #[error("its file takes more than the {0} MB that are left for it")]
     TooMuch(u64),
     #[error("its file is not read: {0}")]
-    Bad(co_facts::flow::NoFacts),
+    Bad(NoFacts),
     #[error("its file is not kept: {0}")]
     File(#[from] io::Error),
 }

@@ -132,7 +132,7 @@ impl Begun {
 
 trait Begins {
     /// The facts of the crate before its code is read, and what stands behind its own paths where no other crate can name it:
-    /// a library, its program and a file of tests may have one name.
+    /// a library, its program, an example and a file of tests may have one name, and the build scripts of all packages have.
     fn draft(self) -> (Draft, Option<String>);
 }
 
@@ -144,18 +144,18 @@ impl Begins for TyCtxt<'_> {
         let mut draft = Draft::new(self.crate_name(LOCAL_CRATE).to_string());
         draft.root = root.display().to_string();
         draft.tests = self.sess.is_test_crate();
-        // Cargo sets these for a program and for a file of tests.
+        let program = !draft.tests && self.crate_types().contains(&CrateType::Executable);
+        // Cargo sets these for the tests of a program and for a file of tests. Others name what a library has, with its tests
+        // or without.
         let apart = ["CARGO_BIN_NAME", "CARGO_TARGET_TMPDIR"];
-        let apart = apart.iter().any(|name| env::var_os(name).is_some());
-        let apart = apart.then(|| match draft.tests {
-            true => {
-                let root = root.with_extension("").display().to_string();
-                format!("{}.test", root.replace('/', "-"))
-            }
-            false if self.crate_types().contains(&CrateType::Executable) => {
-                "program".to_owned()
-            }
-            false => "library".to_owned(),
+        let apart = program || apart.iter().any(|name| env::var_os(name).is_some());
+        let apart = apart.then(|| {
+            let first = root.with_extension("").display().to_string();
+            let kind = match program {
+                true => "program",
+                false => "test",
+            };
+            format!("{}.{kind}", first.replace('/', "-"))
         });
         (draft, apart)
     }

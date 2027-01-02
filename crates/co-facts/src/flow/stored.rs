@@ -78,32 +78,32 @@ pub enum Unread {
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
-pub struct Name(pub(super) u32);
+pub struct Name(pub(crate) u32);
 
 /// What a file holds beside the texts and the bodies' code.
 #[derive(Debug, Serialize, Deserialize)]
-pub(super) struct Head {
-    pub(super) krate: String,
+pub(crate) struct Head {
+    pub(crate) krate: String,
     /// The folder of its package, as its files are named.
-    pub(super) package: String,
+    pub(crate) package: String,
     /// The file that the crate begins with.
-    pub(super) root: String,
+    pub(crate) root: String,
     /// Whether it was built with its tests.
-    pub(super) tests: bool,
+    pub(crate) tests: bool,
     /// Where each text ends.
-    pub(super) text_ends: Vec<usize>,
+    pub(crate) text_ends: Vec<usize>,
     /// Where the code of each body ends.
-    pub(super) inside_ends: Vec<usize>,
-    pub(super) files: Vec<Name>,
-    pub(super) around: Vec<Name>,
-    pub(super) left_out: Vec<LeftOut<Name>>,
-    pub(super) types: Vec<Type<Name>>,
-    pub(super) bodies: Vec<Body<Name>>,
-    pub(super) index: Index,
+    pub(crate) inside_ends: Vec<usize>,
+    pub(crate) files: Vec<Name>,
+    pub(crate) around: Vec<Name>,
+    pub(crate) left_out: Vec<LeftOut<Name>>,
+    pub(crate) types: Vec<Type<Name>>,
+    pub(crate) bodies: Vec<Body<Name>>,
+    pub(crate) index: Index,
 }
 
 impl Head {
-    pub(super) fn written(
+    pub(crate) fn written(
         &self,
         texts: &str,
         insides: &[u8],

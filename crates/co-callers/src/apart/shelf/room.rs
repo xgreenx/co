@@ -38,14 +38,14 @@ use crate::{
 };
 
 /// Its folder below that of the shelf.
-pub(super) const ROOM: &str = "flows";
+pub(crate) const ROOM: &str = "flows";
 /// The file whose lock whoever brings files holds until an index names them, and whoever lets some go.
 const LOCK: &str = "lock";
 /// How many bytes the files of all commits may take together before those of one go that no open request needs.
 const MOST: u64 = 2 * 1024 * 1024 * 1024;
 
 /// The room, which nobody else changes as long as this stands.
-pub(super) struct Room {
+pub(crate) struct Room {
     folder: PathBuf,
     #[expect(dead_code, reason = "it is held, not read")]
     lock: FileLock,
@@ -53,7 +53,7 @@ pub(super) struct Room {
 
 impl Shelf {
     /// Its room, once nobody else has it.
-    pub(super) fn room(&self) -> Result<Room, ShelfError> {
+    pub(crate) fn room(&self) -> Result<Room, ShelfError> {
         let folder = self.folder.join(ROOM);
         folder.make_own().map_err(failed(&folder))?;
         let path = folder.join(LOCK);
@@ -65,7 +65,7 @@ impl Shelf {
 
     /// Lets go of each file in its room that none of its commits names, by whichever version, and where the others take more
     /// than [`MOST`] of those that only the oldest commits beside `needed` name.
-    pub(super) fn sweep(&self, needed: &BTreeSet<Sha>) -> Result<(), ShelfError> {
+    pub(crate) fn sweep(&self, needed: &BTreeSet<Sha>) -> Result<(), ShelfError> {
         // Without the folder there is nothing to let go.
         if !self.folder.join(ROOM).is_there()? {
             return Ok(());
@@ -123,7 +123,7 @@ impl Shelf {
 
 impl Room {
     /// Takes in the files that `index` names and its build laid.
-    pub(super) fn take_laid(&self, index: &Index) -> Result<(), ShelfError> {
+    pub(crate) fn take_laid(&self, index: &Index) -> Result<(), ShelfError> {
         match &index.staged {
             Some(staged) => self.take(staged, &index.flow_names()),
             None => Ok(()),
@@ -131,7 +131,7 @@ impl Room {
     }
 
     /// Takes in those of `names` that lie in the room of `shelf`.
-    pub(super) fn take_from(
+    pub(crate) fn take_from(
         &self,
         shelf: &Shelf,
         names: &BTreeSet<FlowName>,

@@ -75,7 +75,7 @@ pub struct Index {
 }
 
 impl Index {
-    pub(super) fn new(bodies: &[(Body<Name>, Inside<Name>)]) -> Self {
+    pub(crate) fn new(bodies: &[(Body<Name>, Inside<Name>)]) -> Self {
         let mut found = Found::default();
         for (number, (body, inside)) in bodies.iter().enumerate() {
             found.bodies.entry(body.path).or_default().push(number);

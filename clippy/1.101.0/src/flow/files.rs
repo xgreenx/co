@@ -19,7 +19,7 @@ use super::bodies::Reader;
 
 impl Reader<'_> {
     /// Takes in the crate's files, what it leaves out of them, and the other files of its package.
-    pub(super) fn files(&mut self) -> io::Result<()> {
+    pub(crate) fn files(&mut self) -> io::Result<()> {
         let here = env::current_dir()?;
         // A folder outside the one that cargo starts the compiler in keeps its whole path, as its files do.
         let package = env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);

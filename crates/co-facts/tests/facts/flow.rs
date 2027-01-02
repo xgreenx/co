@@ -7,6 +7,7 @@ use co_facts::flow::{
     Draft,
     End,
     Inside,
+    Kind,
     Local,
     Makes,
     NoFacts,
@@ -28,10 +29,12 @@ fn written(local: usize, next: usize, args: usize) -> Vec<u8> {
     let body = Body {
         path,
         item: path,
+        kind: Kind::Function,
         file,
         line: 3,
         args,
         implements: None,
+        of_type: None,
         written_by: None,
     };
     let inside = Inside {
@@ -39,6 +42,7 @@ fn written(local: usize, next: usize, args: usize) -> Vec<u8> {
             .map(|name| Local {
                 name,
                 may_change: false,
+                holds: false,
             })
             .into(),
         blocks: vec![

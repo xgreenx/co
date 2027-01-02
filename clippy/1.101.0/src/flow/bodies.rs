@@ -116,9 +116,9 @@ impl IsConstant for TyCtxt<'_> {
 }
 
 /// A crate on its way into facts.
-pub(super) struct Reader<'tcx> {
-    pub(super) tcx: TyCtxt<'tcx>,
-    pub(super) draft: Draft,
+pub(crate) struct Reader<'tcx> {
+    pub(crate) tcx: TyCtxt<'tcx>,
+    pub(crate) draft: Draft,
     /// What stands behind the crate's own paths.
     apart: Option<String>,
     /// The enums of others that the code branches by.
@@ -133,7 +133,7 @@ pub(super) struct Reader<'tcx> {
 
 impl<'tcx> Reader<'tcx> {
     /// A crate that no other can name says what it is.
-    pub(super) fn new(tcx: TyCtxt<'tcx>, draft: Draft, apart: Option<String>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'tcx>, draft: Draft, apart: Option<String>) -> Self {
         Self {
             tcx,
             draft,
@@ -188,7 +188,7 @@ impl<'tcx> Reader<'tcx> {
     }
 
     /// The file of a span, its first and its last line. What a macro makes stands where the macro is called.
-    pub(super) fn lines(&self, span: Span) -> (String, u32, u32) {
+    pub(crate) fn lines(&self, span: Span) -> (String, u32, u32) {
         let span = span.source_callsite();
         let map = self.tcx.sess.source_map();
         let (first, last) = (
@@ -210,7 +210,7 @@ impl<'tcx> Reader<'tcx> {
     }
 
     /// Takes in the code of each function and closure, and in place of each that is `written` already that one.
-    pub(super) fn bodies(
+    pub(crate) fn bodies(
         &mut self,
         mut written: HashMap<LocalDefId, (Body<Name>, Inside<Name>)>,
     ) {
@@ -258,7 +258,7 @@ impl<'tcx> Reader<'tcx> {
     }
 
     /// What `body`, the code of `id`, holds.
-    pub(super) fn inside(
+    pub(crate) fn inside(
         &mut self,
         id: LocalDefId,
         kind: Kind,
@@ -430,36 +430,49 @@ impl<'tcx> Reader<'tcx> {
         LANGUAGE.contains(&self.tcx.crate_name(id.krate).as_str())
     }
 
-    /// The functions `Drop::drop` that run where a value of this type ends, but for those of the language.
+    /// The functions `Drop::drop` that run where a value of this type ends, but for those of the language, and an empty
+    /// name where the type does not tell all that it holds.
     fn drops(&mut self, of: ty::Ty<'tcx>) -> Vec<Name> {
         let tcx = self.tcx;
         if let Some(known) = self.drops.get(&of) {
             return known.clone();
         }
-        let (mut ends, mut seen) = (Vec::new(), HashSet::new());
-        let mut todo = vec![of];
-        while let Some(one) = todo.pop() {
-            if !seen.insert(one) {
+        let (mut ends, mut seen, mut untold) = (Vec::new(), HashSet::new(), false);
+        // Beside each type stands whether it is a field's, whose parameters are looked at with the type around it.
+        let mut todo = vec![(of, false)];
+        while let Some((one, of_field)) = todo.pop() {
+            if !seen.insert((one, of_field)) {
                 continue;
             }
             match one.kind() {
                 ty::Adt(adt, generics) => {
-                    todo.extend(generics.types());
+                    todo.extend(generics.types().map(|one| (one, of_field)));
                     // What a type of the language ends is what it holds.
                     if self.is_language(adt.did()) {
                         continue;
                     }
                     ends.extend(tcx.adt_destructor(adt.did()).map(|end| end.did));
                     let fields = adt.all_fields();
-                    todo.extend(fields.map(|field| tcx.type_of(field.did).skip_binder()));
+                    todo.extend(
+                        fields.map(|field| (tcx.type_of(field.did).skip_binder(), true)),
+                    );
                 }
-                ty::Tuple(parts) => todo.extend(parts.iter()),
-                ty::Array(one, _) | ty::Slice(one) => todo.push(*one),
-                ty::Closure(_, of) => todo.extend(of.as_closure().upvar_tys()),
+                ty::Tuple(parts) => todo.extend(parts.iter().map(|one| (one, of_field))),
+                ty::Array(one, _) | ty::Slice(one) => todo.push((*one, of_field)),
+                ty::Closure(_, of) => {
+                    let taken = of.as_closure().upvar_tys();
+                    todo.extend(taken.iter().map(|one| (one, of_field)));
+                }
+                ty::Param(_) => untold |= !of_field,
+                ty::Dynamic(..)
+                | ty::Alias(..)
+                | ty::Coroutine(..)
+                | ty::CoroutineClosure(..) => untold = true,
                 _ => {}
             }
         }
-        let ends: Vec<_> = ends.into_iter().map(|id| self.path(id)).collect();
+        let mut ends: Vec<_> = ends.into_iter().map(|id| self.path(id)).collect();
+        ends.extend(untold.then(|| self.draft.name(String::new())));
         self.drops.insert(of, ends.clone());
         ends
     }
@@ -603,7 +616,7 @@ impl<'tcx> Reader<'tcx> {
     }
 
     /// Takes in the crate's structs and enums, and the enums of others that its code branches by.
-    pub(super) fn types(&mut self) {
+    pub(crate) fn types(&mut self) {
         let tcx = self.tcx;
         for id in tcx.hir_crate_items(()).definitions() {
             if matches!(tcx.def_kind(id), DefKind::Struct | DefKind::Enum) {
