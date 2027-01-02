@@ -184,7 +184,15 @@ impl Compose<'_> {
                 )
             })
             .collect();
-        Ok(head + &own + &body)
+        Ok(head + &own + &self.carried(role)? + &body)
+    }
+
+    /// The company's files that the prompt of `role` carries beside its own text.
+    fn carried(&self, role: &Role) -> Result<String, PersonalityError> {
+        role.carries
+            .iter()
+            .map(|path| self.own(role, path))
+            .collect()
     }
 
     /// The company's file `path` that `role` names, as its prompt carries it.
@@ -236,7 +244,7 @@ impl Compose<'_> {
                 ("approves", &role.position.approves),
             ],
         )?;
-        Ok(head + &body)
+        Ok(head + &body + &self.carried(role)?)
     }
 
     /// Each role's agent file, by its path in the checkout.
