@@ -370,20 +370,7 @@ fn a_compaction_changes_nothing_of_its_readers_seat() -> Outcome {
     let case = Case::open()?;
     let change: ChangeName = "C-0001".parse()?;
     let action = Action::review("developer", change.clone());
-    case.logs(Change::Began(Began {
-        at: BEGAN.parse()?,
-        session: DEV.to_owned(),
-        conversation: RUNS.to_owned(),
-        empty: true,
-    }))?;
-    case.logs(Change::Holds(Holds {
-        at: BEGAN.parse()?,
-        session: DEV.to_owned(),
-        conversation: RUNS.to_owned(),
-        actions: vec![action.clone()],
-        begun: true,
-        given: vec![action.clone()],
-    }))?;
+    case.begins_for(&action)?;
     assert!(case.opens()?.reads(DEV, RUNS)?.is_none(), "it has no seat");
     let opener = case.opener(&change)?;
     let asking = Asking {
@@ -426,6 +413,24 @@ impl Case {
     fn opener(&self, change: &ChangeName) -> Outcome<TakesReviews> {
         self.has_seats_of(change, PEER, &[TOOK.parse()?])?;
         self.opens()
+    }
+
+    /// The member's processes run a conversation that was begun for `action`.
+    fn begins_for(&self, action: &Action) -> Outcome {
+        self.logs(Change::Began(Began {
+            at: BEGAN.parse()?,
+            session: DEV.to_owned(),
+            conversation: RUNS.to_owned(),
+            empty: true,
+        }))?;
+        self.logs(Change::Holds(Holds {
+            at: BEGAN.parse()?,
+            session: DEV.to_owned(),
+            conversation: RUNS.to_owned(),
+            actions: vec![action.clone()],
+            begun: true,
+            given: vec![action.clone()],
+        }))
     }
 
     /// The daemon's own opener over the case.
@@ -512,20 +517,7 @@ fn a_review_is_opened_with_its_asks_and_costs_its_reader_no_time() -> Outcome {
     let case = Case::open()?;
     let change: ChangeName = "C-0001".parse()?;
     let action = Action::review("developer", change.clone());
-    case.logs(Change::Began(Began {
-        at: BEGAN.parse()?,
-        session: DEV.to_owned(),
-        conversation: RUNS.to_owned(),
-        empty: true,
-    }))?;
-    case.logs(Change::Holds(Holds {
-        at: BEGAN.parse()?,
-        session: DEV.to_owned(),
-        conversation: RUNS.to_owned(),
-        actions: vec![action.clone()],
-        begun: true,
-        given: vec![action.clone()],
-    }))?;
+    case.begins_for(&action)?;
     let opener = case.opener(&change)?;
     let id = case.room.read(|mailroom| mailroom.next_id());
     let ask = Sent {
