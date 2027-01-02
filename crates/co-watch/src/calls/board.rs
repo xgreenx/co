@@ -1376,8 +1376,8 @@ impl SeatTakes {
         })
     }
 
-    /// The review of `change` that `member` gave its verdict on, where no seat of its role waits: it has the change to read once
-    /// more, and no seat. None for a chat that `goes_there`, to each piece in its own conversation, and runs another one now.
+    /// The review of `change` whose newest commit `member` gave its verdict on, where no seat of its role waits: it has the change
+    /// to read once more, and no seat. None for a chat that `goes_there`, to each piece in its own conversation, and runs another one now.
     fn judged(
         &self,
         member: &str,
@@ -1394,8 +1394,16 @@ impl SeatTakes {
             let task = index.task_of(&subject).ok().flatten();
             let given = task.is_some_and(|task| {
                 let thread = task.thread(&subject);
-                let mut judged = thread.iter().filter(|entry| entry.verdict().is_some());
-                judged.any(|entry| entry.event.session == member)
+                let judged = || {
+                    thread
+                        .iter()
+                        .rev()
+                        .filter(|entry| entry.verdict().is_some())
+                };
+                let own = judged().find(|entry| entry.event.session == member);
+                // The newest verdict of all is at the newest commit that anybody judged.
+                own.zip(judged().next())
+                    .is_some_and(|(own, newest)| own.sha() == newest.sha())
             });
             let running = roster.running.get(member).map(|one| &one.conversation);
             let knows =
