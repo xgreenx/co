@@ -1027,7 +1027,7 @@ fn functions_that_change_in_one_place_stay_together() -> Outcome {
 
 /// A change of three functions, of which the room takes two whole. Breaks: leave all three by their changed lines; cut the short
 /// one before the long; hide that one is cut, or what prints it; say of a caller that stands in part that it stands here;
-/// leave no room for the code around the change; or put anything beside changed lines that take all of the room.
+/// leave no room for the code around the change; or put anything beside changed lines that are longer than the room.
 #[test]
 fn the_functions_that_have_room_stand_whole() -> Outcome {
     let suite = Suite::open()?;
@@ -1176,8 +1176,8 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
     );
 
     let none = told(plain.len() - 1)?;
-    assert_eq!(count(&none), [3, 3, 3, 0], "{none}");
-    assert!(!none.contains("in part:"), "{none}");
+    assert_eq!(count(&none), [0, 0, 0, 0], "{none}");
+    assert!(none.contains("1 files more"), "{none}");
     assert!(
         none.contains(&format!(
             "`{command} short long`, typed in a clone of acme/shop"
@@ -1189,7 +1189,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
 
 /// Breaks: go past the length of a review; leave out the near code before the far, or a caller before the types that unchanged
 /// lines name; leave room empty that something behind would fill; cut a step in its middle; hide that code is
-/// missing, or from where on; or cut the change itself.
+/// missing, or from where on; or print a change that is longer.
 #[test]
 fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
     // Each function of three lines takes about 6,000 bytes.
@@ -1257,7 +1257,9 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
         .parts()
         .concat();
     let added = |text: &str| text.matches("+    code();\n").count();
-    assert_eq!(added(&text), added(&diff));
+    assert_eq!(added(&text), 0);
+    let named = format!("`{} b.rs:1-{}`", at.code(), added(&diff));
+    assert!(text.contains(&named), "{text}");
     assert!(text.contains(&beside.too_long));
     Ok(())
 }
