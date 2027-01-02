@@ -110,7 +110,7 @@ pub(crate) fn short(path: &str) -> String {
 }
 
 /// The functions of the language that change a list, a map or a text and leave in it all that it holds.
-const KEEPING: [&str; 21] = [
+const KEEPING: [&str; 20] = [
     "append",
     "entry",
     "extend",
@@ -123,7 +123,6 @@ const KEEPING: [&str; 21] = [
     "push_front",
     "push_str",
     "reserve",
-    "resize",
     "sort_by",
     "sort_by_cached_key",
     "sort_by_key",

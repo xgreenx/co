@@ -107,7 +107,8 @@ pub struct Body<T> {
     pub args: usize,
     /// The trait's function that it is.
     pub implements: Option<T>,
-    /// The struct or enum by whose trait it is that; empty where it is so for another type or for several.
+    /// The struct or enum by whose trait it is that, or the one in that type or in the trait where the type is the
+    /// language's; empty where there is none.
     pub of_type: Option<T>,
     /// The macro that wrote it, such as `derive(Clone)` or `vec!`.
     pub written_by: Option<T>,

@@ -271,10 +271,13 @@ impl<'tcx> Reader<'tcx> {
             .and_then(|one| one.trait_item_def_id())
             .filter(|of| *of != item);
         let of_type = of_trait.and_then(|_| {
-            let of = tcx.type_of(tcx.impl_of_assoc(item)?).skip_binder();
-            Some(match of.kind() {
-                ty::Adt(adt, _) => self.path(adt.did()),
-                _ => self.draft.name(String::new()),
+            let of = tcx.impl_trait_ref(tcx.impl_of_assoc(item)?).skip_binder();
+            // The type that has the trait stands first. A text that is made from a type of ours goes by that one.
+            let types = of.args.iter().flat_map(|one| one.walk());
+            let mut types = types.filter_map(|one| one.as_type()?.ty_adt_def());
+            Some(match types.find(|adt| !self.is_language(adt.did())) {
+                Some(adt) => self.path(adt.did()),
+                None => self.draft.name(String::new()),
             })
         });
         let (file, line, _) = self.lines(body.span);

@@ -63,6 +63,7 @@ fn every_caller_gives_a_function_what_another_one_answers() {
             ("with_an_ending", Holds),
             ("emptied", Open),
             ("first_removed", Open),
+            ("resized", Open),
             ("last_removed", Open),
             ("taken_out", Open),
             ("or_fixed", Open),

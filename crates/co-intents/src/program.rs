@@ -623,8 +623,13 @@ impl<'f> Program<'f> {
     }
 
     /// The functions that a type has by a trait of code which was not read, and which that code may run: all but the end of
-    /// its values and what the language wrote by `derive`.
-    pub(crate) fn run_by_others(&self, of: &str) -> &[usize] {
+    /// its values and what the language wrote by `derive`. The language knows no trait but its own, so where `call` is of it,
+    /// no other's function runs.
+    pub(crate) fn run_by_others(
+        &self,
+        of: &str,
+        call: &Call<&str>,
+    ) -> impl Iterator<Item = usize> {
         let all = self.elsewhere.get_or_init(|| {
             let mut all: HashMap<&'f str, Vec<usize>> = HashMap::new();
             for (number, body) in self.bodies.iter().enumerate() {
@@ -640,7 +645,12 @@ impl<'f> Program<'f> {
             }
             all
         });
-        all.get(of).map_or(&[], Vec::as_slice)
+        let knows_all = !names::is_language(call.real);
+        let all = all.get(of).map_or(&[][..], Vec::as_slice).iter().copied();
+        all.filter(move |one| {
+            let by = self.bodies[*one].facts.implements;
+            knows_all || by.is_some_and(names::is_language)
+        })
     }
 
     /// Whether code that was not read is given the type by whose trait a function is, and may run it.

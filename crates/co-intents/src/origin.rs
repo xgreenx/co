@@ -726,7 +726,7 @@ impl<'p, 'f> Origin<'p, 'f> {
                 format!("{} may answer what its closure makes", short(call.real))
             });
         }
-        let runs = call.types.iter().find(|of| self.runs_otherwise(of));
+        let runs = call.types.iter().find(|of| self.runs_otherwise(of, call));
         if let Some(of) = runs {
             given = given.unsure(move || {
                 let real = short(call.real);
@@ -770,9 +770,9 @@ impl<'p, 'f> Origin<'p, 'f> {
 
     /// Whether code that was not read may run a function of this type which gives back something else than what it is given,
     /// or writes into what it is lent, as `Display::fmt` does.
-    fn runs_otherwise(&mut self, of: &str) -> bool {
+    fn runs_otherwise(&mut self, of: &str, call: &Call<&str>) -> bool {
         let program = self.program;
-        program.run_by_others(of).iter().any(|&body| {
+        program.run_by_others(of, call).any(|body| {
             let code = &program.bodies[body];
             let mut given = code.locals().iter().skip(1).take(code.facts.args);
             given.any(|local| local.may_change) || self.given_back(body, &[]).lacks()
