@@ -2462,7 +2462,7 @@ fn a_seat_without_a_verdict_goes_back_to_the_role_after_a_quarter_of_an_hour() {
                     .unwrap()
                     .contains("stays yours")
             );
-            assert!(seats.take(FIRST, Some(URL)).unwrap_err().contains("once"));
+            assert!(seats.take(FIRST, Some(URL)).unwrap().contains("once"));
             ["2026-12-17T10:34:00Z", "2026-12-17T10:35:00Z"]
         } else {
             ["2026-12-17T10:19:00Z", "2026-12-17T10:20:00Z"]
@@ -2645,6 +2645,65 @@ fn an_open_seat_is_only_taken() {
     seats.called();
     assert_eq!(seats.open(FIRST), 0, "it hears of the seat and has no ask");
     seats.take(SECOND, None).unwrap();
+}
+
+/// Breaks: know a review of no lead, whose conversation no log tells of; give the one of somebody else, or one whose verdict is given;
+/// or count the look at it as an ask for more time.
+#[test]
+fn the_review_that_a_member_reads_is_told_by_its_seat() {
+    let mut seats = Seats::of(READY);
+    seats.called();
+    let held = |seats: &Seats, member: &str| {
+        let held = seats
+            .takes()
+            .held(&asking(member), &"c-1".to_owned())
+            .unwrap();
+        held.map(|taken| taken.change)
+    };
+    for member in [FIRST, LEAD] {
+        assert_eq!(held(&seats, member), None, "{member}");
+        seats.take(member, Some(URL)).unwrap();
+        for _ in 0..2 {
+            assert_eq!(held(&seats, member), Some(pull(URL).into()), "{member}");
+        }
+        let longer = seats.take(member, Some(URL)).unwrap();
+        assert_eq!(longer, format!("{URL} stays yours."));
+    }
+    seats.verdict(FIRST, "developer", Decision::Approve);
+    seats.called();
+    assert_eq!(held(&seats, FIRST), None);
+    assert_eq!(held(&seats, LEAD), Some(pull(URL).into()));
+}
+
+/// A reviewer's chat is compacted once its verdict is given, and it finds a fault then. Breaks: refuse it the change, which its second
+/// verdict needs; give it a seat or an ask for that; or give the change to who judged nothing, or a push has it read again.
+#[test]
+fn who_judged_a_change_may_read_it_once_more() {
+    for decision in [Decision::Approve, Decision::Changes] {
+        let mut seats = Seats::of(READY);
+        seats.second("dry-second", Presence::Idle);
+        seats.called();
+        seats.take(FIRST, Some(URL)).unwrap();
+        seats.verdict(FIRST, "developer", decision);
+        seats.called();
+        for _ in 0..2 {
+            let taken = seats.taken(FIRST, Some(URL)).unwrap();
+            assert!(taken.said.contains("is recorded"), "{}", taken.said);
+            assert_eq!(
+                (taken.reads, taken.action),
+                (
+                    Scope::Whole,
+                    Some(Action::review("developer", pull(URL).into()))
+                )
+            );
+        }
+        assert_eq!(seats.open(FIRST), 0, "nothing is asked of it");
+        seats.take(SECOND, Some(URL)).unwrap_err();
+        seats.github(Told { sha: NEXT, ..READY });
+        seats.called();
+        let anew = seats.taken(FIRST, Some(URL)).unwrap();
+        assert!(!anew.said.contains("is recorded"), "{}", anew.said);
+    }
 }
 
 /// Break: tell who alone can fill a seat that others get it after a time.
@@ -3156,7 +3215,8 @@ fn an_approve_stands_for_a_request_that_was_a_draft_again() {
     assert_eq!(seats.called(), [""; 0]);
     seats.github(READY);
     seats.called();
-    assert!(seats.take(FIRST, Some(URL)).is_err());
+    let given = seats.take(FIRST, Some(URL)).unwrap();
+    assert!(given.contains("is recorded"), "{given}");
     assert_eq!(seats.open(FIRST), 0);
 }
 

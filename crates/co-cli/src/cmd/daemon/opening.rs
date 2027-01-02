@@ -2,6 +2,7 @@
 //! reads the rules that the member works by.
 
 use std::{
+    collections::BTreeSet,
     ffi::OsString,
     process,
     sync::{
@@ -67,6 +68,7 @@ use co_watch::{
     },
 };
 
+use super::relaying::LaysAgain;
 use crate::{
     Company,
     cmd::{
@@ -99,7 +101,11 @@ use crate::{
 /// The member in whose place the daemon runs a command, which asks its own socket. A request counts as that member's only
 /// where the kernel names the daemon's own process behind it, and only while the command runs.
 #[derive(Clone, Default)]
-pub struct OwnSeat(Arc<Mutex<Option<Sits>>>);
+pub struct OwnSeat {
+    sits: Arc<Mutex<Option<Sits>>>,
+    /// Held while somebody sits there: the next one waits.
+    turn: Arc<Mutex<()>>,
+}
 
 /// Who sits there.
 #[derive(Clone)]
@@ -113,7 +119,7 @@ struct Seated<'s>(&'s OwnSeat);
 
 impl Drop for Seated<'_> {
     fn drop(&mut self) {
-        *self.0.0.lock().whole() = None;
+        *self.0.sits.lock().whole() = None;
     }
 }
 
@@ -125,13 +131,15 @@ impl OwnSeat {
         conversation: String,
         run: impl FnOnce() -> T,
     ) -> T {
-        *self.0.lock().whole() = Some(Sits {
+        let turn = self.turn.lock().whole();
+        *self.sits.lock().whole() = Some(Sits {
             asking,
             conversation,
         });
         let seated = Seated(self);
         let ran = run();
         drop(seated);
+        drop(turn);
         ran
     }
 
@@ -140,7 +148,7 @@ impl OwnSeat {
         let own = process::id().cast_signed();
         let is_own =
             caller.pid == own && Process(own).version() == Some(caller.pid_version);
-        self.0.lock().whole().clone().filter(|_| is_own)
+        self.sits.lock().whole().clone().filter(|_| is_own)
     }
 }
 
@@ -182,12 +190,14 @@ pub struct Reader {
 
 impl Reader {
     /// What the take prints in the chat that `came` to the review `taken`, with the asks `owed` at it.
+    /// And whether that tells only what is new to who has the look before. For a chat that is compacted now, `stays` has the marks
+    /// of what it keeps.
     pub fn takes(
         &self,
         came: Came<'_>,
         taken: Taken,
-        owed: &[Owed],
-    ) -> Result<Opened, Refusal> {
+        (owed, stays): (&[Owed], Option<&BTreeSet<String>>),
+    ) -> Result<(Opened, bool), Refusal> {
         let owed = match taken.action.clone().map(NamedAction::Key) {
             Some(at) => Company::owes(&at, owed),
             None => String::new(),
@@ -199,7 +209,12 @@ impl Reader {
             keeps,
             words,
             head,
-        } = SeatArgs::opened((&place, &self.store), (taken, &owed), &self.copies)?;
+            rests,
+        } = SeatArgs::opened(
+            (&place, &self.store),
+            (taken, &owed),
+            (&self.copies, stays),
+        )?;
         let parts = calls.iter().flat_map(|call| SeenPart::marks(&call.printed));
         let look = keeps.map(|keeps| serde_json::to_string(&keeps));
         let marks = Marks {
@@ -208,11 +223,12 @@ impl Reader {
             head,
             ..Marks::default()
         };
-        Ok(Opened {
+        let opened = Opened {
             calls,
             marks,
             ..Opened::default()
-        })
+        };
+        Ok((opened, rests))
     }
 
     /// What the chat that `came` to `row` reads of it: its take, and where each of its open requests stands, as far as the daemon
@@ -294,7 +310,12 @@ impl Reader {
             };
             seen.add(&part).map_err(Refusal::of)?;
         }
-        let Some(look) = &laid.marks.look else {
+        Reader::keeps(&laid.marks)
+    }
+
+    /// Writes down the look that `marks` have.
+    fn keeps(marks: &Marks) -> Result<(), Refusal> {
+        let Some(look) = &marks.look else {
             return Ok(());
         };
         let keeps: Keeps = serde_json::from_str(look).map_err(Refusal::of)?;
@@ -314,17 +335,67 @@ pub struct TakesReviews {
     pub seat: OwnSeat,
 }
 
-impl Opens for TakesReviews {
-    fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
+impl TakesReviews {
+    /// The member of `session`, as it asks; none where nobody on the staff has it.
+    fn asking(&self, session: &str) -> Result<Option<Asking>, Refusal> {
         let roster = self.reader.store.reading().roster()?;
-        let Some(member) = roster.by_session(came.session) else {
-            return Ok(Opened::default());
+        let Some(member) = roster.by_session(session) else {
+            return Ok(None);
         };
-        let session: CompanySession = came.session.parse().map_err(Refusal::of)?;
-        let asking = Asking {
+        let session: CompanySession = session.parse().map_err(Refusal::of)?;
+        Ok(Some(Asking {
             name: member.name.parse().map_err(Refusal::of)?,
             member: session.clone(),
             session,
+        }))
+    }
+
+    /// What the review `taken` prints to the member of `asking`, whose chat `came` to it, with the asks that wait there; and
+    /// whether that tells only what is new to who has the look before. For a chat that is compacted now, `stays` has the marks of
+    /// what it keeps.
+    fn prints(
+        &self,
+        came: Came<'_>,
+        (asking, taken): (Asking, Taken),
+        stays: Option<&BTreeSet<String>>,
+    ) -> Result<(Opened, bool), Refusal> {
+        let at = taken.action.clone().map(NamedAction::Key);
+        let owed = at.map(|at| self.runs.answer(&asking, at)).transpose()?;
+        let owed = owed.unwrap_or_default();
+        self.seat.during(asking, came.conversation.to_owned(), || {
+            self.reader.takes(came, taken, (&owed, stays))
+        })
+    }
+}
+
+impl LaysAgain for TakesReviews {
+    fn reads(&self, session: &str, conversation: &str) -> Result<Option<Taken>, Refusal> {
+        match self.asking(session)? {
+            Some(asking) => self.seats.held(&asking, &conversation.to_owned()),
+            None => Ok(None),
+        }
+    }
+
+    fn lays_again(
+        &self,
+        came: Came<'_>,
+        taken: Taken,
+        stays: &BTreeSet<String>,
+    ) -> Result<(Vec<ShownCall>, bool), Refusal> {
+        let Some(asking) = self.asking(came.session)? else {
+            return Ok(Default::default());
+        };
+        let (Opened { calls, marks, .. }, rests) =
+            self.prints(came, (asking, taken), Some(stays))?;
+        Reader::keeps(&marks)?;
+        Ok((calls, rests))
+    }
+}
+
+impl Opens for TakesReviews {
+    fn opens(&self, came: Came<'_>) -> Result<Opened, Refusal> {
+        let Some(asking) = self.asking(came.session)? else {
+            return Ok(Opened::default());
         };
         let conversation = came.conversation.to_owned();
         let change = match &came.action.act {
@@ -347,12 +418,7 @@ impl Opens for TakesReviews {
                 "the review of {change} goes on in another conversation"
             )));
         }
-        let at = taken.action.clone().map(NamedAction::Key);
-        let owed = at.map(|at| self.runs.answer(&asking, at)).transpose()?;
-        let owed = owed.unwrap_or_default();
-        let mut opened = self.seat.during(asking, conversation, || {
-            self.reader.takes(came, taken, &owed)
-        })?;
+        let (mut opened, _) = self.prints(came, (asking, taken), None)?;
         opened.marks.arrived = arrival;
         Ok(opened)
     }

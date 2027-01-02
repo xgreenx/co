@@ -533,6 +533,7 @@ impl<'d> Common<'d> {
                 calls: Calls::of,
                 github: GITHUB.to_owned(),
                 searched: queue.as_ref().map(Runs::searched).unwrap_or_default(),
+                state: daemon.linter.state.clone(),
                 building: Mutex::default(),
                 under_way: Mutex::default(),
             }),
@@ -595,6 +596,7 @@ impl<'d> Common<'d> {
             store: Arc::clone(self.daemon.store.reading()),
             build: self.daemon.build.clone(),
             deciding: Arc::new(Deciding::by(Arc::new(decides), Arc::clone(&self.words))),
+            ledger: Arc::clone(&self.ledger),
         }
     }
 

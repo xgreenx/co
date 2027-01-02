@@ -17,6 +17,7 @@ pub mod cmd {
     pub mod aws;
     pub mod callers;
     pub(crate) mod changed;
+    pub mod check;
     pub mod claude;
     pub mod code;
     pub mod company;
@@ -136,6 +137,7 @@ use cmd::{
     awaited::WaitCommand,
     aws::AwsArgs,
     callers::CallersArgs,
+    check::CheckArgs,
     claude::ClaudeArgs,
     code::CodeArgs,
     company::{
@@ -1056,6 +1058,8 @@ pub enum Area {
     Callers(CallersArgs),
     /// Code by its name: a function, a type or a constant whole, with who calls it, its types and its tests.
     Code(CodeArgs),
+    /// What must hold in the code, asked of each place by a program: a check on standard input, in a small language.
+    Check(CheckArgs),
     /// What could go from this machine's disk because it can be built or fetched again: old build folders and caches.
     /// It deletes nothing without `--free`.
     Disk(DiskArgs),
@@ -1128,6 +1132,7 @@ impl Command for Area {
             Area::SelfMerge(args) => args.queue(),
             Area::Callers(args) => args.queue(),
             Area::Code(args) => args.queue(),
+            Area::Check(args) => args.queue(),
             Area::Disk(args) => args.queue(),
             Area::Docker(args) => args.queue(),
             Area::Server(args) => args.queue(),
@@ -1209,6 +1214,7 @@ impl Command for Area {
             Area::SelfMerge(args) => checked.hand(ctx, args),
             Area::Callers(args) => checked.hand(ctx, args),
             Area::Code(args) => checked.hand(ctx, args),
+            Area::Check(args) => checked.hand(ctx, args),
             Area::Disk(args) => checked.hand(ctx, args),
             Area::Docker(args) => checked.hand(ctx, args),
             Area::Server(args) => checked.hand(ctx, args),

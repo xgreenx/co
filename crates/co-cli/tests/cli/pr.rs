@@ -868,6 +868,7 @@ fn of_a_point(owner: &str) -> Result<(Case, TempDir), Box<dyn Error>> {
         task: Some(case.task.clone()),
         source: "chat:1".parse()?,
         supersedes: None,
+        owes_word: false,
         reach: None,
         keeps: None,
         wanted: Some(Wanted::Features(vec![keys.clone()])),

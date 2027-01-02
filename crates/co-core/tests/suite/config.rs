@@ -115,20 +115,21 @@ impl Rewritten {
 
 /// Break: default to on, or need the line.
 #[test]
-fn a_plan_s_write_asks_for_its_split_and_its_steps_only_where_the_routing_table_says_so()
-{
+fn a_plan_s_write_asks_only_what_the_routing_table_says() {
     let company = Rewritten::new();
     let asks = || {
         let routing = Config::load(&company.build())
             .expect("the tables load")
             .routing;
-        (routing.asks_split, routing.asks_steps)
+        (routing.asks_split, routing.asks_steps, routing.asks_word)
     };
-    assert_eq!(asks(), (false, false));
+    assert_eq!(asks(), (false, false, false));
     company.rewrite("routing.toml", "", "asks_split = true\n");
-    assert_eq!(asks(), (true, false));
+    assert_eq!(asks(), (true, false, false));
     company.rewrite("routing.toml", "", "asks_steps = true\n");
-    assert_eq!(asks(), (true, true));
+    assert_eq!(asks(), (true, true, false));
+    company.rewrite("routing.toml", "", "asks_word = true\n");
+    assert_eq!(asks(), (true, true, true));
 }
 
 /// Breaks: ask all where the file says nothing, or take a line that lets nobody hear.

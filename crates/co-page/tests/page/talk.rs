@@ -46,6 +46,7 @@ use co_ledger::{
     decisions::{
         Draft,
         Kept,
+        KeptLedger,
         Ledger,
         Message,
         RowName,
@@ -282,6 +283,7 @@ impl Said {
             },
             store: Arc::clone(store.reading()),
             deciding: Arc::new(Deciding::by(Arc::new(Unwritten), Arc::clone(&words))),
+            ledger: Arc::new(KeptLedger::of(Arc::clone(store.reading()))),
             build: Build::compiled(),
         };
         let mail = WordMail {
@@ -360,6 +362,7 @@ impl Said {
     /// The same about the row `row`.
     pub(crate) fn asks_at(&self, row: Option<&str>, item: Awaited) {
         let question = Question {
+            difference: None,
             id: "Q-0001".parse().expect("a question"),
             at: item.at,
             asker: DEV.into(),

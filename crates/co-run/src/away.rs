@@ -37,6 +37,7 @@ use crate::{
     runners::Runners,
 };
 
+mod code;
 mod door;
 mod files;
 mod git;
@@ -54,6 +55,11 @@ mod seen;
 mod sends;
 mod words;
 
+pub use code::CODE;
+pub(crate) use code::{
+    CodeName,
+    Packing,
+};
 pub use door::{
     AtDoor,
     Relayed,

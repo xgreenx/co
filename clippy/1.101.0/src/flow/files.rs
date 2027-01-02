@@ -1,6 +1,7 @@
 //! Which files the compiler read for a crate, and which lie around it.
 
 use std::{
+    collections::BTreeSet,
     env,
     fs,
     io,
@@ -10,6 +11,10 @@ use std::{
     },
 };
 
+use co_facts::flow::{
+    Beside,
+    stands_apart,
+};
 use rustc_span::{
     SourceFile,
     def_id::LOCAL_CRATE,
@@ -46,10 +51,24 @@ impl Reader<'_> {
         let mut around = Vec::new();
         here.join(&package).code_below(&mut around)?;
         around.sort();
+        // Each crate of a package finds the same files, so the library alone keeps their words, where there is one.
+        let library = package.join("src/lib.rs");
+        let keeps =
+            Path::new(&self.draft.root) == library || !here.join(&library).exists();
         for file in around {
-            let file = file.strip_prefix(&here).unwrap_or(&file);
-            let name = self.draft.name(file.display().to_string());
-            self.draft.around.push(name);
+            let named = file.strip_prefix(&here).unwrap_or(&file);
+            let name = self.draft.name(named.display().to_string());
+            let below = named.strip_prefix(&package).unwrap_or(named);
+            let words = match keeps
+                && !self.draft.files.contains(&name)
+                && !stands_apart(below)
+            {
+                true => self.words_of(&file),
+                false => BTreeSet::new(),
+            };
+            let words = words.into_iter().map(|word| self.draft.name(word));
+            let words = words.collect();
+            self.draft.around.push(Beside { file: name, words });
         }
         self.draft.package = package.display().to_string();
         Ok(())

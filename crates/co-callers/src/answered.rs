@@ -63,6 +63,8 @@ pub struct Question {
     pub maker: String,
     /// The features that are on beside those that cargo has on by itself.
     pub features: BTreeSet<Feature>,
+    /// Whether the index keeps the code of its functions.
+    pub functions: bool,
     /// What the build gets beside the toolchain: the variable of each folder that it reads, and the place in the home folder
     /// of each whose programs it starts.
     pub lent: BTreeSet<String>,
@@ -214,6 +216,10 @@ impl Question {
             (self.tree == question.tree, "other files were read"),
             (self.maker == question.maker, "another version made it"),
             (self.features == question.features, "other features were on"),
+            (
+                self.functions == question.functions,
+                "the code of functions was asked for otherwise",
+            ),
             (self.lent == question.lent, "the build got other folders"),
             (
                 self.target == question.target,
@@ -246,6 +252,10 @@ impl Question {
             (
                 index.remarks.is_some() || !is_rust,
                 "what clippy says of its Rust",
+            ),
+            (
+                index.flows.is_some() || !is_rust || !self.functions,
+                "the code of its functions",
             ),
             // What that machine had not may be here, and a later try may give it: it is no fault of the commit.
             (
@@ -313,6 +323,12 @@ impl Index {
             match tree.is_below_submodule(&item.at.file) {
                 true => Tree::is_shown_whole(&item.at.file)?,
                 false => tree.holds(&item.at.file)?,
+            }
+        }
+        for one in self.flows.iter().flatten() {
+            match tree.is_below_submodule(&one.root) {
+                true => Tree::is_shown_whole(&one.root)?,
+                false => tree.holds(&one.root)?,
             }
         }
         let files = self.files.iter().flatten().map(String::as_str);

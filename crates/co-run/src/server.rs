@@ -303,12 +303,16 @@ impl Server {
         let order = Order::read(&mut caller.input)?;
         let answer = match &order.asks {
             Asks::Run { .. } => None,
-            Asks::Read(reading) | Asks::Give(reading) | Asks::Forget(reading) => {
-                Some(self.answer(&order.repo, reading)?)
-            }
+            Asks::Read(reading)
+            | Asks::Give(reading)
+            | Asks::Code(reading, _)
+            | Asks::Forget(reading) => Some(self.answer(&order.repo, reading)?),
         };
         match (&order.asks, &answer) {
             (Asks::Give(_), Some(answer)) => return answer.goes_to(&mut caller.output),
+            (Asks::Code(_, names), Some(answer)) => {
+                return answer.code_goes_to(names, &mut caller.output);
+            }
             (Asks::Forget(_), Some(answer)) => return answer.is_let_go(),
             (Asks::Read(_), Some(answer)) if answer.is_there() => {
                 caller.says(BEGINS)?;
@@ -370,7 +374,9 @@ impl Server {
                 let turn = caller.one_of(&self.readings(), self.says)?;
                 (command, Some(turn))
             }
-            (Asks::Give(_) | Asks::Forget(_), _) => return Err(ServerError::Left),
+            (Asks::Give(_) | Asks::Forget(_) | Asks::Code(..), _) => {
+                return Err(ServerError::Left);
+            }
         };
         place.runs()?;
         let (taken, laid) = (taken.as_millis(), laid.as_millis());

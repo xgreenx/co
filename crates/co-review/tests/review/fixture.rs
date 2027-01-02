@@ -112,6 +112,7 @@ use co_review::{
         UncheckedHead,
     },
     wanted::Wanted,
+    worded::WordAnswer,
 };
 use co_store::{
     Next,
@@ -1091,6 +1092,7 @@ impl Desk {
             base,
             same: &[],
             split: SplitAnswer::Missing,
+            word: WordAnswer::Missing,
             steps: &[],
         }
     }

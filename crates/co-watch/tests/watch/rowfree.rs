@@ -382,6 +382,7 @@ impl Case {
     /// The peer's question to the lead, open since [`AT`].
     fn ask(&self, what: &str) {
         let question = Question {
+            difference: None,
             id: "Q-0001".parse().unwrap(),
             at: AT.parse().unwrap(),
             asker: PEER.to_owned(),
