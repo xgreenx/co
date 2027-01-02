@@ -24,7 +24,6 @@ use co_facts::flow::{
     ENDING,
     Flow,
     Inside,
-    Kind,
     MOST,
     Name,
     digest,
@@ -79,7 +78,7 @@ impl Code {
             let mut reader = Reader::new(tcx, draft, apart.clone());
             let written = all
                 .iter()
-                .map(|(id, body)| (*id, reader.inside(*id, Kind::Async, body)))
+                .map(|(id, body)| (*id, reader.awaited(*id, body)))
                 .collect();
             Begun {
                 draft: reader.draft,

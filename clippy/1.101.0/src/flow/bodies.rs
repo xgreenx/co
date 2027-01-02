@@ -318,8 +318,51 @@ impl<'tcx> Reader<'tcx> {
         self.inside(id, kind, &steal.borrow())
     }
 
+    /// What `body` holds, the code of the async function or block `id` as it is written. Whoever waits for it reads what it
+    /// answers out of a `Poll::Ready`, which the compiler puts around it only as it makes a state machine of it.
+    pub(crate) fn awaited(
+        &mut self,
+        id: LocalDefId,
+        body: &mir::Body<'tcx>,
+    ) -> (Body<Name>, Inside<Name>) {
+        let (head, mut inside) = self.inside(id, Kind::Async, body);
+        let ready = self.tcx.lang_items().poll_ready_variant();
+        if let Some(ready) = ready.filter(|_| self.tcx.coroutine_is_async(id.to_def_id()))
+        {
+            let ready = self.path(ready);
+            let whole = |local| Place {
+                local,
+                steps: Vec::new(),
+            };
+            let answer = inside.locals.len();
+            let holds = inside.locals.first().is_none_or(|one| one.holds);
+            inside.locals.push(Local {
+                name: None,
+                may_change: false,
+                holds,
+            });
+            for (block, read) in inside.blocks.iter_mut().zip(body.basic_blocks.iter()) {
+                if !matches!(block.end, End::Return) {
+                    continue;
+                }
+                let line = self.line(read.terminator().source_info.span);
+                let mut write = |to, makes, of| {
+                    block.writes.push(Write {
+                        to: whole(to),
+                        makes,
+                        of: vec![Value::Place(whole(of))],
+                        line,
+                    });
+                };
+                write(answer, Makes::Same, 0);
+                write(0, Makes::Made(ready), answer);
+            }
+        }
+        (head, inside)
+    }
+
     /// What `body`, the code of `id`, holds.
-    pub(crate) fn inside(
+    fn inside(
         &mut self,
         id: LocalDefId,
         kind: Kind,
