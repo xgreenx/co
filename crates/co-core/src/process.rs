@@ -399,9 +399,25 @@ impl fmt::Debug for Env {
 }
 
 impl Env {
+    /// The folders of the system's own programs, as a PATH.
+    pub const SYSTEM_PATH: &str = "/usr/bin:/bin";
+
     /// This process's environment, a variable that is not UTF-8 included.
     pub fn current() -> Env {
         Env(env::vars_os().collect())
+    }
+
+    /// The environment of a program that gets nothing of this process's own, as one that is given a secret: the system's
+    /// programs on its PATH, and a home that holds no settings.
+    pub fn system() -> Env {
+        Env::default().with([("PATH", Env::SYSTEM_PATH), ("HOME", "/var/empty")])
+    }
+
+    /// This environment with each variable of `set` at its value there.
+    pub fn with<const N: usize>(mut self, set: [(&str, &str); N]) -> Env {
+        self.0
+            .extend(set.map(|(name, value)| (name.into(), value.into())));
+        self
     }
 
     /// The environment for the gh and git co runs itself: [`Env::real_with`] the developer tools this machine uses.
@@ -456,14 +472,11 @@ impl Env {
                 && name != "SSH_ASKPASS"
         };
         self.0.retain(|name, _| kept(name));
-        let set = [
+        self.with([
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
             ("GIT_CONFIG_NOSYSTEM", "1"),
             ("GIT_TERMINAL_PROMPT", "0"),
-        ];
-        self.0
-            .extend(set.map(|(name, value)| (name.into(), value.into())));
-        self
+        ])
     }
 
     /// The environment for a gh that acts as its own stored login: without the tokens gh takes over it.

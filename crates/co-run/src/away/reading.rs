@@ -153,10 +153,8 @@ impl Reads<'_> {
             branch: wanted.line.to_owned(),
             asks,
         };
-        let env = [("PATH", "/usr/bin:/bin"), ("HOME", "/var/empty")];
-        let env = Env(env.map(|(name, value)| (name.into(), value.into())).into());
         let call = Command::new(self.program.iter().cloned(), COMES)
-            .env(env)
+            .env(Env::system())
             .input(order.said()?)
             .at_most("an answer", most);
         let done = self.away.runner.run(&call);
