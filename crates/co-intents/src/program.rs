@@ -2,6 +2,7 @@
 
 pub(crate) use crate::facts::Spot;
 use crate::{
+    closures::Ran,
     facts::{
         Block,
         Body,
@@ -18,6 +19,7 @@ use crate::{
         Place,
         Step,
         Type,
+        Unseen,
         Value,
         Variant,
         Write,
@@ -63,6 +65,48 @@ pub(crate) struct Code<'f> {
     put: OnceCell<HashMap<usize, BTreeSet<usize>>>,
     perhaps: OnceCell<Vec<(Spot, Place<&'f str>)>>,
     runs: OnceCell<(BTreeSet<Spot>, Option<String>)>,
+    uses: OnceCell<Vec<Vec<Used>>>,
+    pub(crate) ran: OnceCell<Ran>,
+}
+
+/// How a body uses what lies in a local.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum By {
+    /// As this argument of a call, from 0.
+    Arg(usize),
+    /// As this one of the values of a write.
+    Value(usize),
+    /// It branches by it.
+    Switch,
+}
+
+/// A use of a local.
+#[derive(Clone, Copy)]
+pub(crate) struct Used {
+    pub(crate) block: usize,
+    pub(crate) at: usize,
+    pub(crate) by: By,
+}
+
+impl Used {
+    /// What is used there: the local or a part of it.
+    pub(crate) fn place<'c, 'f>(&self, code: &'c Code<'f>) -> &'c Place<&'f str> {
+        const NONE: &Place<&str> = &Place {
+            local: 0,
+            steps: Vec::new(),
+        };
+        let block = &code.blocks()[self.block];
+        let value = match (self.by, &block.end) {
+            (By::Value(number), _) => &block.writes[self.at].of[number],
+            (By::Arg(number), End::Call(call)) => &call.args[number],
+            (_, End::Switch { on, .. }) => on,
+            _ => return NONE,
+        };
+        match value {
+            Value::Place(place) => place,
+            _ => NONE,
+        }
+    }
 }
 
 /// What may lie in a local.
@@ -98,6 +142,11 @@ pub(crate) struct Lent<'f> {
 }
 
 impl<'f> Code<'f> {
+    /// The number of its crate.
+    pub(crate) fn home(&self) -> usize {
+        self.home
+    }
+
     fn inside(&self) -> &Inside<&'f str> {
         self.inside.get_or_init(|| self.of.inside(self.number))
     }
@@ -180,6 +229,51 @@ impl<'f> Code<'f> {
                     && names::fits("Future::poll", call.to)
                     && self.behind(at)[block]
             })
+    }
+
+    /// Where a local or a part of it is used.
+    pub(crate) fn uses(&self, local: usize) -> &[Used] {
+        let uses = self.uses.get_or_init(|| {
+            let mut uses = vec![Vec::new(); self.locals().len()];
+            let mut put = |value: &Value<&str>, used: Used| {
+                if let Value::Place(place) = value {
+                    uses[place.local].push(used);
+                }
+            };
+            for (block, one) in self.blocks().iter().enumerate() {
+                for (at, write) in one.writes.iter().enumerate() {
+                    for (number, value) in write.of.iter().enumerate() {
+                        let by = By::Value(number);
+                        put(value, Used { block, at, by });
+                    }
+                }
+                let at = one.writes.len();
+                match &one.end {
+                    End::Call(call) => {
+                        for (number, value) in call.args.iter().enumerate() {
+                            let by = By::Arg(number);
+                            put(value, Used { block, at, by });
+                        }
+                    }
+                    End::Switch { on, .. } => {
+                        let by = By::Switch;
+                        put(on, Used { block, at, by });
+                    }
+                    End::Drop { .. } | End::Go(_) | End::Return | End::Dead => {}
+                }
+            }
+            uses
+        });
+        &uses[local]
+    }
+
+    /// The end of a block of this body, which has this number.
+    pub(crate) fn end_of(&self, body: usize, block: usize) -> Spot {
+        Spot {
+            body,
+            block,
+            at: self.blocks()[block].writes.len(),
+        }
     }
 
     /// Its calls, each with its block.
@@ -305,7 +399,7 @@ impl<'f> Code<'f> {
     }
 
     /// Where each local is given something, by block and place there.
-    fn given_at(&self, local: usize) -> &[(usize, usize)] {
+    pub(crate) fn given_at(&self, local: usize) -> &[(usize, usize)] {
         let all = self.given.get_or_init(|| {
             let mut all = vec![Vec::new(); self.locals().len()];
             for (block, at, write) in self.writes() {
@@ -550,6 +644,8 @@ impl<'f> Code<'f> {
 
 /// All crates that were read.
 pub struct Program<'f> {
+    facts: &'f [CrateFacts],
+    unread: OnceCell<BTreeSet<Unseen>>,
     crates: Vec<Home<'f>>,
     pub(crate) bodies: Vec<Code<'f>>,
     types: HashMap<&'f str, Type<&'f str>>,
@@ -568,6 +664,8 @@ impl<'f> Program<'f> {
     /// The crates whose facts these are.
     pub fn new(facts: &'f [CrateFacts]) -> Self {
         let mut program = Self {
+            facts,
+            unread: OnceCell::new(),
             crates: Vec::new(),
             bodies: Vec::new(),
             types: HashMap::new(),
@@ -593,6 +691,8 @@ impl<'f> Program<'f> {
                 perhaps: OnceCell::new(),
                 once: OnceCell::new(),
                 runs: OnceCell::new(),
+                uses: OnceCell::new(),
+                ran: OnceCell::new(),
             });
             program.bodies.extend(codes);
             let types = of.types().map(|one| (one.path, one));
@@ -652,6 +752,11 @@ impl<'f> Program<'f> {
     pub(crate) fn is_read(&self, path: &str) -> bool {
         let krate = path.split("::").next().unwrap_or(path);
         self.crates.iter().any(|home| home.facts.name() == krate)
+    }
+
+    /// The code that no facts tell of.
+    pub fn unread(&self) -> &BTreeSet<Unseen> {
+        self.unread.get_or_init(|| Unseen::of(self.facts))
     }
 
     /// Whether tests were read.
@@ -808,6 +913,11 @@ impl<'f> Program<'f> {
         self.spots(field, |index| &index.setters)
     }
 
+    /// Where a field is read.
+    pub(crate) fn readers(&self, field: &str) -> Vec<Spot> {
+        self.spots(field, |index| &index.read)
+    }
+
     /// Where a field is lent to be changed.
     pub(crate) fn lenders(&self, field: &str) -> Vec<Spot> {
         self.spots(field, |index| &index.lenders)
@@ -905,7 +1015,8 @@ impl<'f> Program<'f> {
 
     /// The functions whose code was read.
     pub(crate) fn own(&self) -> BTreeSet<&'f str> {
-        let own = self.bodies.iter().filter(|code| !code.is_closure());
+        let own = self.bodies.iter();
+        let own = own.filter(|code| code.facts.kind == Kind::Function);
         own.map(|code| code.facts.path).collect()
     }
 
@@ -923,8 +1034,35 @@ impl<'f> Program<'f> {
         of.map(|(path, _)| *path).collect()
     }
 
+    /// The structs whose fields are known.
+    pub(crate) fn structs(&self) -> BTreeSet<&'f str> {
+        let of = self.types.iter().filter(|(_, of)| !of.fields.is_empty());
+        of.map(|(path, _)| *path).collect()
+    }
+
     /// The fields that are read somewhere.
     pub(crate) fn fields(&self) -> BTreeSet<&'f str> {
-        self.texts(|index| index.read.iter().copied())
+        self.texts(|index| index.read.names())
+    }
+
+    /// The fields that are set somewhere by themselves, or lent to be changed.
+    pub(crate) fn fields_set(&self) -> BTreeSet<&'f str> {
+        self.texts(|index| index.setters.names().chain(index.lenders.names()))
+    }
+
+    /// The constants and statics that the code has or names.
+    pub(crate) fn constants(&self) -> BTreeSet<&'f str> {
+        let own = self.bodies.iter().map(|code| &code.facts);
+        let own = own.filter(|one| one.kind == Kind::Constant && one.path == one.item);
+        let mut all = self.texts(|index| index.constants.iter().copied());
+        all.retain(|path| {
+            let bodies = self.bodies_of(path);
+            bodies.iter().all(|one| {
+                let facts = &self.bodies[*one].facts;
+                facts.path == facts.item
+            })
+        });
+        all.extend(own.map(|one| one.path));
+        all
     }
 }

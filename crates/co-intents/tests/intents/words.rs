@@ -1,0 +1,342 @@
+//! The words of the language, over the facts of `small.rs`.
+
+use super::{
+    Says::{
+        Holds,
+        Not,
+        Open,
+    },
+    lay_all,
+    says_of,
+    told,
+};
+use co_intents::{
+    Answer,
+    Check,
+    CrateFacts,
+    Outcome,
+    Program,
+};
+use tempfile::TempDir;
+
+/// What the check of these lines finds in `small.rs`.
+fn run(lines: &str) -> Answer {
+    let folder = TempDir::new().expect("a folder");
+    lay_all(folder.path(), "small.facts", include_str!("small.hex"));
+    let facts = CrateFacts::read(folder.path()).expect("facts");
+    let checks = Check::read(&format!("check it\n{lines}")).expect("a check");
+    let program = Program::new(&facts);
+    checks[0].run(&program).expect("an answer")
+}
+
+/// What it says of each place that is meant.
+fn says(lines: &str) -> Vec<(String, super::Says)> {
+    says_of(run(lines))
+}
+
+/// How many places are left aside since it is not known whether they are meant.
+fn unclear(lines: &str) -> usize {
+    run(lines).unclear.iter().map(|(_, of)| of.len()).sum()
+}
+
+/// One way to the second way out is behind the commit and the other is not: it fails on both.
+#[test]
+fn a_mixed_where_hides_no_failure() {
+    assert_eq!(
+        says(
+            "find way out of landed\nwhere after call of Db::commit gave Ok\nmust not an error"
+        ),
+        told([("landed", Not), ("landed", Holds)])
+    );
+    assert_eq!(
+        says(
+            "find call of Store::write\nwhere in inner\nwhere after call of checked\n\
+             must not arg path from a fixed value"
+        ),
+        told([("inner", Not)])
+    );
+}
+
+#[test]
+fn each_way_does_one_of_two() {
+    let check = |function: &str| {
+        says(&format!(
+            "find call of Db::act\nwhere in {function}\n\
+             must after call of asked or after call of owner"
+        ))
+    };
+    assert_eq!(check("either"), told([("either", Holds)]));
+    assert_eq!(check("same_way"), told([("same_way", Holds)]));
+    assert_eq!(check("neither"), told([("neither", Not)]));
+}
+
+#[test]
+fn a_case_is_followed_through_the_branches() {
+    let gave = |function: &str, case: &str| {
+        says(&format!(
+            "find call of Db::act\nwhere in {function}\nmust after call of Db::commit gave {case}"
+        ))
+    };
+    assert_eq!(gave("by_const", "Ok(true)"), told([("by_const", Holds)]));
+    assert_eq!(gave("by_const", "Ok"), told([("by_const", Holds)]));
+    assert_eq!(gave("by_const", "Ok(false)"), told([("by_const", Not)]));
+    assert_eq!(gave("by_const", "Err"), told([("by_const", Not)]));
+    // It is kept in a `bool`, and it stands in a helper.
+    assert_eq!(gave("by_bool", "Ok"), told([("by_bool", Open)]));
+    assert_eq!(gave("helped", "Ok"), told([("helped", Open)]));
+}
+
+#[test]
+fn an_answer_that_is_thrown_away_has_no_case() {
+    let check = "find way out of swallowed\nmust after call of checked";
+    let answer = run(check);
+    assert_eq!(answer.by_order, ["checked"]);
+    assert_eq!(
+        says(check),
+        told([("swallowed", Holds), ("swallowed", Holds)])
+    );
+    assert_eq!(
+        says(&format!("{check} gave Ok")),
+        told([("swallowed", Open), ("swallowed", Open)])
+    );
+}
+
+#[test]
+fn a_part_from_elsewhere_is_told() {
+    let p = |function: &str, asks: &str| {
+        says(&format!(
+            "find call of Db::act\nwhere in {function}\nmust {asks}"
+        ))
+    };
+    assert_eq!(
+        p("mixed", "arg p from call of clean"),
+        told([("mixed", Open)])
+    );
+    assert_eq!(
+        p("mixed", "maybe arg p from call of clean"),
+        told([("mixed", Open)])
+    );
+    assert_eq!(
+        p("mixed", "not arg p from call of raw"),
+        told([("mixed", Not)])
+    );
+    assert_eq!(
+        p("whole", "arg p from call of clean"),
+        told([("whole", Holds)])
+    );
+    // `taint` may write what it is lent.
+    assert_eq!(
+        p("lent_local", "not arg p from call of raw"),
+        told([("lent_local", Open)])
+    );
+    assert_eq!(
+        says(
+            "find call of Store::write\nwhere in looped\nmust arg path from call of Home::path"
+        ),
+        told([("looped", Open)])
+    );
+}
+
+#[test]
+fn a_constant_counts_by_its_name_and_by_its_value() {
+    let d = |asks: &str| {
+        says(&format!(
+            "find call of Db::wait\nwhere not in in_list\nmust {asks}"
+        ))
+    };
+    assert_eq!(
+        d("not arg d from const Duration::MAX"),
+        told([("long", Not), ("max", Not), ("short", Holds)])
+    );
+    assert_eq!(
+        d("arg d from const SHORT"),
+        told([("long", Open), ("max", Open), ("short", Holds)])
+    );
+    assert_eq!(
+        d("arg d from a fixed value"),
+        told([("long", Holds), ("max", Holds), ("short", Holds)])
+    );
+}
+
+/// A value's end may do a step, and is told as what may be.
+#[test]
+fn a_step_stands_behind_a_place() {
+    let check = "find call of Db::act\nwhere in dropped or in scoped or in plain\n\
+                 must then call of Db::save";
+    assert_eq!(
+        says(check),
+        told([("dropped", Open), ("scoped", Open), ("plain", Holds)])
+    );
+    assert_eq!(
+        says("find fn plain\nmust then call of Db::save"),
+        told([("plain", Holds)])
+    );
+    assert_eq!(
+        says("find fn by_const\nmust then call of Db::act here"),
+        told([("by_const", Not)])
+    );
+}
+
+#[test]
+fn a_closure_runs_where_it_is_used_up() {
+    let after = |function: &str, what: &str| {
+        let check = format!("find call of Db::act\nwhere in {function}\nmust {what}");
+        says(&check)
+    };
+    for (function, says) in [
+        ("iterated", Holds),
+        ("used_up", Holds),
+        ("lately_plain", Holds),
+        ("spawned", Open),
+        ("boxed", Open),
+        ("shared", Open),
+        ("lazy", Open),
+        ("perhaps", Open),
+        ("lately_asked", Open),
+    ] {
+        assert_eq!(
+            after(function, "after call of asked"),
+            told([(function, says)])
+        );
+    }
+    for (function, asks, says) in [
+        ("lately", "then call of Db::save", Open),
+        ("lately", "after call of Db::save", Open),
+        ("lately_plain", "then call of Db::save", Holds),
+    ] {
+        assert_eq!(after(function, asks), told([(function, says)]));
+    }
+}
+
+#[test]
+fn the_order_in_an_async_function_is_not_known() {
+    for function in ["awaited", "unpolled"] {
+        assert_eq!(
+            says(&format!(
+                "find call of Db::save\nwhere in {function}\nmust after call of Db::act"
+            )),
+            told([(function, Open)])
+        );
+    }
+}
+
+#[test]
+fn a_field_is_set_and_read() {
+    let check = "find set of Tip.at\nmust then call of Db::save";
+    assert_eq!(says(check), told([("moved", Not), ("moved_first", Holds)]));
+    assert_eq!(
+        says("find set of Tip.at\nmust after call of Db::save"),
+        told([("moved", Holds), ("moved_first", Not)])
+    );
+    assert_eq!(
+        says(
+            "find call of Db::save\nwhere in moved or in moved_first or in logged\n\
+              must after set of Tip.at"
+        ),
+        told([("moved", Not), ("moved_first", Holds), ("logged", Not)])
+    );
+    // It is lent there, and what has it may change it.
+    assert_eq!(
+        says("find call of Db::save\nwhere in logged\nmust after set of Tip.log"),
+        told([("logged", Open)])
+    );
+    assert_eq!(
+        says("find set of Tip.at\nmust arg at from a fixed value"),
+        told([("moved", Holds), ("moved_first", Holds)])
+    );
+}
+
+#[test]
+fn cases_and_fields_are_named() {
+    assert_eq!(
+        says("find fn lists\nmust names every case of Kind"),
+        told([("lists", Holds)])
+    );
+    assert_eq!(
+        says("find fn names\nmust names every case of Kind"),
+        told([("names", Not)])
+    );
+    assert_eq!(
+        says("find fn reads_all\nmust reads every field of Row"),
+        told([("reads_all", Holds)])
+    );
+    assert_eq!(
+        says("find fn checked\nmust reads every field of Row"),
+        told([("checked", Not)])
+    );
+}
+
+/// What is made in a constant that the compiler drew out of the function counts as made there.
+#[test]
+fn a_constant_of_a_function_is_made_in_it() {
+    assert_eq!(
+        says("find make of Kind::Two\nmust in named_kind"),
+        told([("named_kind", Holds), ("lists", Not)])
+    );
+}
+
+#[test]
+fn a_failure_is_lost_or_handed_on() {
+    let lost = says(
+        "find call of Store::write\nwhere in swallowed or in hidden or in looked or in on \
+         or in good or in handed\nmust not result lost",
+    );
+    assert_eq!(
+        lost,
+        told([
+            ("good", Holds),
+            ("swallowed", Not),
+            ("handed", Not),
+            ("hidden", Not),
+            ("looked", Holds),
+            ("on", Holds),
+        ])
+    );
+    let on = "find call of Store::write\nwhere in on or in looked\nmust result handed on";
+    assert_eq!(says(on), told([("looked", Not), ("on", Holds)]));
+}
+
+/// A closure that is run for each thing of a list repeats.
+#[test]
+fn a_place_repeats_in_a_loop() {
+    assert_eq!(
+        says(
+            "find call of Store::write\nwhere in each or in on or in handed\nmust not in a loop"
+        ),
+        told([("handed", Not), ("each", Not), ("on", Holds)])
+    );
+    assert_eq!(
+        says("find call of Db::wait\nwhere in in_list\nmust in a loop"),
+        told([("in_list", Holds)])
+    );
+}
+
+/// `inner` runs in each of its callers, and in `outer2` without the look.
+#[test]
+fn a_place_is_in_what_runs_its_function() {
+    let check = |must: &str| {
+        says(&format!(
+            "find call of Store::write\nwhere in inner\nmust {must}"
+        ))
+    };
+    assert_eq!(check("in outer"), told([("inner", Not)]));
+    assert_eq!(check("maybe in outer"), told([("inner", Holds)]));
+    assert_eq!(check("in outer or in outer2"), told([("inner", Holds)]));
+    assert_eq!(check("after call of checked here"), told([("inner", Not)]));
+}
+
+#[test]
+fn a_place_that_may_not_be_meant_is_counted_apart() {
+    let check = "find call of Db::act\nwhere after call of Db::commit gave Ok(true)\n\
+                 must not in either";
+    let answer = run(check);
+    assert_eq!(answer.outcome(), Outcome::Open, "{answer}");
+    assert_eq!(answer.counted().1, 0, "{answer}");
+    assert_ne!(unclear(check), 0, "{answer}");
+    assert!(
+        answer
+            .to_string()
+            .contains(" more: not known whether they are meant: "),
+        "{answer}"
+    );
+}

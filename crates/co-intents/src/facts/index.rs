@@ -14,9 +14,12 @@ use serde::{
     Deserialize,
     Serialize,
 };
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    slice,
 };
 
 /// A list for each of some names, by their order.
@@ -68,8 +71,10 @@ pub(crate) struct Index {
     pub(crate) closures: Lists<Spot>,
     /// Where the variant of an enum's value is asked for.
     pub(crate) asked: Lists<Spot>,
-    /// The fields that are read somewhere.
-    pub(crate) read: Vec<Name>,
+    /// Where a field is read.
+    pub(crate) read: Lists<Spot>,
+    /// The constants and statics that the code names.
+    pub(crate) constants: Vec<Name>,
 }
 
 impl Index {
@@ -94,7 +99,8 @@ impl Index {
             lenders: found.lenders.into(),
             closures: found.closures.into(),
             asked: found.asked.into(),
-            read: found.read.into_iter().collect(),
+            read: found.read.into(),
+            constants: found.constants.into_iter().collect(),
         }
     }
 }
@@ -115,7 +121,8 @@ struct Found {
     lenders: Spots,
     closures: Spots,
     asked: Spots,
-    read: BTreeSet<Name>,
+    read: Spots,
+    constants: BTreeSet<Name>,
 }
 
 impl Found {
@@ -152,6 +159,9 @@ impl Found {
                     list.push(spot(one.writes.len()));
                 }
             }
+            if let End::Switch { on, .. } = &one.end {
+                self.values(slice::from_ref(on), spot(one.writes.len()));
+            }
             if let End::Call(call) = &one.end {
                 let end = spot(one.writes.len());
                 self.callers.entry(call.to).or_default().push(end);
@@ -176,16 +186,16 @@ impl Found {
                     self.handed.entry(*path).or_default().push(spot);
                 }
                 Value::Place(place) => {
-                    self.read
-                        .extend(place.steps.iter().filter_map(|step| match step {
-                            Step::Field(path) => Some(*path),
-                            Step::Behind
-                            | Step::Variant(_)
-                            | Step::Part(_)
-                            | Step::Element => None,
-                        }));
+                    for step in &place.steps {
+                        if let Step::Field(path) = step {
+                            self.read.entry(*path).or_default().push(spot);
+                        }
+                    }
                 }
-                Value::Fixed(_) | Value::Named(_) | Value::Untold => {}
+                Value::Named(path) => {
+                    self.constants.insert(*path);
+                }
+                Value::Fixed(_) | Value::Untold => {}
             }
         }
     }

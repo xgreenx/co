@@ -691,6 +691,7 @@ dependencies = [
  "indexmap",
  "postcard",
  "serde",
+ "strsim",
  "tempfile",
  "thiserror 2.0.21",
 ]

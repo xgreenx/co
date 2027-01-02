@@ -11,7 +11,11 @@ use super::{
     says,
     told,
 };
-use co_intents::Bound;
+use co_intents::{
+    Bound,
+    Shown,
+    Truth,
+};
 use std::time::Duration;
 
 /// A call by the trait may be of this function, and who is handed it gives the arguments.
@@ -31,26 +35,26 @@ fn a_function_is_called_by_its_trait_and_handed_on() {
 #[test]
 fn a_match_names_each_variant() {
     assert_eq!(
-        says("find match on Kind\nmust names every variant"),
+        says("find match on Kind\nmust names every case"),
         told([("names_one", Not), ("names_all", Holds)])
     );
 }
 
-/// The `?` of the write itself is no later step.
+/// The `?` of the write itself is the other case of its answer.
 #[test]
 fn nothing_fails_once_the_write_is_done() {
     assert_eq!(
         says(
-            "find way out of land\nwhere by ?\nmust not maybe after call of Store::write"
+            "find way out of land\nwhere after call of Store::write gave Ok\nmust not an error"
         ),
-        told([("land", Holds), ("land", Not)])
+        told([("land", Not), ("land", Holds)])
     );
 }
 
 /// What an async function sets is a future; the ways out of that are others.
 #[test]
 fn the_ways_out_of_an_async_function_are_not_known() {
-    for must in ["by ?", "not by ?"] {
+    for must in ["an error", "not an error"] {
         assert_eq!(
             says(&format!("find way out of lands\nmust {must}")),
             told([("lands", Open)])
@@ -61,11 +65,12 @@ fn the_ways_out_of_an_async_function_are_not_known() {
 #[test]
 fn a_failure_ends_a_loop() {
     assert_eq!(
-        says("find way out of each\nwhere out of a loop\nmust not by ?"),
+        says("find way out of each\nwhere in a loop\nmust not an error"),
         told([("each", Not), ("each", Not), ("each", Holds)])
     );
 }
 
+/// `parse` runs `Word::from_str`, which writes as well, and nothing tells from where.
 #[test]
 fn an_answer_says_what_it_read_and_what_it_left_out() {
     let answer = run(
@@ -73,15 +78,22 @@ fn an_answer_says_what_it_read_and_what_it_left_out() {
                       must arg path from call of Home::path",
     )
     .expect("an answer");
+    let shown = Shown {
+        yes: true,
+        ..Shown::default()
+    };
     assert_eq!(
-        answer.to_string(),
+        answer.told(shown).to_string(),
         "check writes\n\
-         \x20 read: 1 crates, without tests and without what a `cfg` leaves out\n\
          \x20 Store::write: cases::Store::write\n\
          \x20 from_path: cases::writes::from_path\n\
          \x20 Home::path: cases::Home::path\n\
-         \x20 holds          cases.rs:44  in writes::from_path\n\
-         \x20 1 hold, 0 do not hold, 0 not known, 211 left out by `where`\n"
+         \x20 yes         cases.rs:44  writes::from_path\n\
+         \x20 1 more: not known whether they are meant: Word::from_str is a trait's function, which other code runs\n\
+         \x20 0 no, 1 yes, 1 can't tell; 210 of 212 places are not meant\n\
+         \x20 read: 1 crates\n\
+         \x20 not read: for tests, measurements or examples (1 file); needs #[cfg(windows)] (1 file); \
+         a macro's call with a `cfg`, not looked into (1 file)\n"
     );
 }
 
@@ -91,7 +103,9 @@ fn a_check_about_no_place_says_so() {
                       must after call of checked")
     .expect("an answer");
     assert!(
-        answer.to_string().contains("\n  NO PLACE: "),
+        answer
+            .to_string()
+            .contains("\n  nothing is meant: `where` leaves out all places\n"),
         "it says: {answer}"
     );
 }
@@ -118,13 +132,12 @@ fn a_check_ends_at_its_bound() {
     ] {
         let check = format!("check it\n{lines}");
         let held = run(&check).expect("an answer");
-        assert_eq!((held.counted(), held.finished), ((1, 0, 0), true), "{held}");
+        assert_eq!((held.places.len(), held.finished), (1, true), "{held}");
+        assert_eq!(held.places[0].truth, Truth::Holds, "{held}");
         let ended = run_within(&check, bound).expect("an answer");
-        assert_eq!(
-            (ended.counted(), ended.finished),
-            ((0, 0, 1), finished),
-            "{ended}"
-        );
+        let (yes, no, open) = ended.counted();
+        assert_eq!((yes, no, ended.finished), (0, 0, finished), "{ended}");
+        assert!(open > 0, "{ended}");
         assert!(ended.to_string().contains("ended at its bound"), "{ended}");
     }
 }
@@ -137,7 +150,7 @@ fn a_function_that_others_run_by_its_trait_says_so() {
     assert_eq!(answer.counted(), (1, 0, 0), "{answer}");
     assert_eq!(answer.elsewhere.len(), 1, "{answer}");
     assert!(
-        answer.to_string().contains("ALSO RUN ELSEWHERE"),
+        answer.to_string().contains("code that was not read runs "),
         "{answer}"
     );
 }

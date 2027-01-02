@@ -32,7 +32,7 @@ fn one_call_stands_behind_another() {
             ("behind_trait", Open),
             ("kept", Open),
             ("waited_for", Open),
-            ("behind_kept", Holds),
+            ("behind_kept", Open),
             ("behind_end", Open),
             ("behind_end_of_any", Open),
             ("behind_end_of_given", Open),
@@ -52,7 +52,8 @@ fn one_call_stands_behind_another() {
     );
 }
 
-/// What a closure, a function that was handed on or a trait's function may run is no "never".
+/// What a closure, a function that was handed on or a trait's function may run is no "never". A step that is done on some
+/// ways alone stands before it all the same.
 #[test]
 fn one_call_never_stands_behind_another() {
     assert_eq!(
@@ -63,9 +64,9 @@ fn one_call_never_stands_behind_another() {
             ("before", Holds),
             ("behind_on_one_way", Not),
             ("behind_another", Not),
-            ("behind_some", Open),
+            ("behind_some", Not),
             ("inner", Not),
-            ("behind_closure", Open),
+            ("behind_closure", Not),
             ("behind_handed", Open),
             ("behind_given", Open),
             ("behind_a_made_closure", Holds),
@@ -74,15 +75,15 @@ fn one_call_never_stands_behind_another() {
             ("behind_trait", Open),
             ("kept", Open),
             ("waited_for", Open),
-            ("behind_kept", Not),
+            ("behind_kept", Open),
             ("behind_end", Open),
             ("behind_end_of_any", Open),
             ("behind_end_of_given", Open),
             ("behind_drop", Open),
             ("before_end", Holds),
             ("handed", Open),
-            ("behind_variable", Open),
-            ("behind_borrowed", Open),
+            ("behind_variable", Not),
+            ("behind_borrowed", Not),
             ("behind_boxed", Open),
             ("behind_borrowed_function", Open),
             ("behind_a_trait_of_the_language", Open),
@@ -104,7 +105,8 @@ fn one_call_stands_behind_another_on_some_way() {
         told([
             ("before", Not),
             ("behind_on_one_way", Holds),
-            ("inner", Holds)
+            ("inner", Holds),
+            ("from_str", Holds),
         ])
     );
 }
@@ -123,9 +125,9 @@ fn what_may_run_it_unseen_is_named() {
             why("behind_trait")
         ],
         [
-            "Iter::for_each is handed a function that runs it, line 242",
-            "a function that was handed on runs there, line 254",
-            "Gate::pass is a trait's function, and one type's runs it, line 298",
+            "Iter::for_each is handed a function that does it, cases.rs:242",
+            "a function that was handed on runs there, cases.rs:254",
+            "Gate::pass is a trait's function, and one type's does it, cases.rs:298",
         ]
     );
 }

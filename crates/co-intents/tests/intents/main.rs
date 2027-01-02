@@ -1,7 +1,8 @@
 //! Checks as they are written and run, over the compiler's facts of `cases.rs`.
 //!
 //! `cases.hex` is what the program that writes the facts says of `cases.rs`, compiled as a library called `cases` in
-//! edition 2024, and `program.hex` the same of it as a program. Whoever changes `cases.rs` has it written anew, as `driver/README.md` says.
+//! edition 2024, and `program.hex` the same of it as a program; `small.hex` is that of `small.rs`. Whoever changes one of them has
+//! its facts written anew, as `driver/README.md` says.
 
 mod language;
 mod library;
@@ -10,6 +11,7 @@ mod order;
 mod origin;
 mod places;
 mod program;
+mod words;
 
 use std::{
     fs,
@@ -76,7 +78,11 @@ enum Says {
 
 /// What the check of these lines says of each function, in the order of the code.
 fn says(lines: &str) -> Vec<(String, Says)> {
-    let answer = run(&format!("check it\n{lines}")).expect("an answer");
+    says_of(run(&format!("check it\n{lines}")).expect("an answer"))
+}
+
+/// What an answer says of each of its places.
+fn says_of(answer: Answer) -> Vec<(String, Says)> {
     let places = answer.places.into_iter().map(|place| {
         let says = match place.truth {
             Truth::Holds => Says::Holds,

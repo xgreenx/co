@@ -278,7 +278,7 @@ impl<'ast> Visitor<'ast> for Left<'_> {
                 name: call.path.segments.last().map(|last| last.ident.to_string()),
                 needs: None,
                 test: false,
-                words: BTreeSet::new(),
+                words: call.args.tokens.words(),
                 module: None,
             });
         }
@@ -315,6 +315,8 @@ impl<'ast> Visitor<'ast> for Words {
 trait NamesCfg {
     /// Whether `cfg` stands among these words.
     fn names_cfg(&self) -> bool;
+    /// The names among them.
+    fn words(&self) -> BTreeSet<String>;
 }
 
 impl NamesCfg for TokenStream {
@@ -323,6 +325,18 @@ impl NamesCfg for TokenStream {
             TokenTree::Token(word, _) => word.is_ident_named(sym::cfg),
             TokenTree::Delimited(.., within) => within.names_cfg(),
         })
+    }
+
+    fn words(&self) -> BTreeSet<String> {
+        let words = self.iter().flat_map(|one| match one {
+            TokenTree::Token(word, _) => word
+                .ident()
+                .map(|(name, _)| name.to_string())
+                .into_iter()
+                .collect(),
+            TokenTree::Delimited(.., within) => within.words(),
+        });
+        words.collect()
     }
 }
 

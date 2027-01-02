@@ -1,30 +1,56 @@
 //! What a check found, as types and as a text.
 
-use crate::truth::Truth;
+use crate::{
+    facts::Why,
+    truth::Truth,
+};
 use std::fmt;
 
 /// How many paths of one name the text shows.
 const SHOWN: usize = 4;
+/// How many places it shows that are not known, and how many reasons why it is not known whether places are meant.
+const OPEN: usize = 20;
+const REASONS: usize = 3;
 
 /// What a check found.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Answer {
     /// The check's name.
     pub check: String,
-    /// The crates that were read. It holds for them alone, and for no code that a `cfg` leaves out.
+    /// The crates that were read.
     pub crates: Vec<String>,
-    /// Whether tests were read.
-    pub tests: bool,
     /// What each name in the check stands for.
     pub meant: Vec<Meant>,
     /// The places that the check is about, by file and line.
     pub places: Vec<Found>,
     /// How many places its lines `where` leave out.
     pub left: usize,
+    /// The places of which it is not known whether they are meant, and which it would not hold at: for each reason where
+    /// they are, the reason with the most first.
+    pub unclear: Vec<(String, Vec<String>)>,
+    /// How many places stand in code that a `derive` wrote, which are left aside.
+    pub derived: usize,
+    /// The functions of which a line `must after` asks that they ran, and whose answer tells how they ended.
+    pub by_order: Vec<String>,
     /// The functions named in `find call of` that code which was not read runs too: those runs are no places here.
     pub elsewhere: Vec<String>,
+    /// What was not read.
+    pub not_read: NotRead,
     /// Whether it came to its end. Where the time ended it, another run may know more.
     pub finished: bool,
+}
+
+/// The code that an answer does not rest on.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct NotRead {
+    /// For each reason how many files have code that was not read.
+    pub kinds: Vec<(Why, usize)>,
+    /// Where a name of the check stands in code that serves and was not read.
+    pub named: Vec<String>,
+    /// The last words of names in the check that stand there too, and which several functions share.
+    pub shared: Vec<String>,
+    /// Whether tests were read.
+    pub tests: bool,
 }
 
 /// A name in a check and what it stands for.
@@ -49,6 +75,34 @@ pub struct Found {
     pub truth: Truth,
 }
 
+/// What an answer comes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// It holds at each place.
+    Yes,
+    /// It does not hold at one.
+    No,
+    /// None is a no, and something is not known, nothing is meant, or code that serves was not read.
+    Open,
+    /// It did not come to its end.
+    Unfinished,
+}
+
+/// Which places the text lists beside those at which a check does not hold.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shown {
+    /// Those at which it holds.
+    pub yes: bool,
+    /// All that are not known, in the place of the first ones.
+    pub open: bool,
+}
+
+/// An answer with the places that are to be listed.
+pub struct Told<'a> {
+    answer: &'a Answer,
+    shown: Shown,
+}
+
 impl Answer {
     /// How many places it holds at, does not hold at, and is not known at.
     pub fn counted(&self) -> (usize, usize, usize) {
@@ -60,20 +114,73 @@ impl Answer {
                 Truth::NotKnown(_) => counted.2 += 1,
             }
         }
+        counted.2 += self.unclear.iter().map(|(_, of)| of.len()).sum::<usize>();
         counted
+    }
+
+    /// What it comes to.
+    pub fn outcome(&self) -> Outcome {
+        match self.counted() {
+            _ if !self.finished => Outcome::Unfinished,
+            (_, 1.., _) => Outcome::No,
+            (1.., 0, 0)
+                if self.not_read.named.is_empty() && self.elsewhere.is_empty() =>
+            {
+                Outcome::Yes
+            }
+            _ => Outcome::Open,
+        }
+    }
+
+    /// Its text with these places.
+    pub fn told(&self, shown: Shown) -> Told<'_> {
+        Told {
+            answer: self,
+            shown,
+        }
     }
 }
 
 impl fmt::Display for Answer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "check {}", self.check)?;
-        writeln!(
-            f,
-            "  read: {} crates, {} tests and without what a `cfg` leaves out",
-            self.crates.len(),
-            if self.tests { "with" } else { "without" }
-        )?;
-        for Meant { said, paths } in &self.meant {
+        self.told(Shown::default()).fmt(f)
+    }
+}
+
+impl Told<'_> {
+    /// Lists those places among the answer's that `is` picks, by one word, at most so many.
+    fn list(
+        &self,
+        f: &mut fmt::Formatter<'_>,
+        word: &str,
+        most: usize,
+        is: impl Fn(&Truth) -> Option<&str>,
+    ) -> fmt::Result {
+        let places = self.answer.places.iter();
+        let places: Vec<_> = places
+            .filter_map(|place| Some((place, is(&place.truth)?)))
+            .collect();
+        for (place, why) in places.iter().take(most) {
+            let Found {
+                file,
+                line,
+                function,
+                ..
+            } = place;
+            write!(f, "  {word:<10}  {file}:{line}  {function}")?;
+            if !why.is_empty() {
+                write!(f, ": {why}")?;
+            }
+            writeln!(f)?;
+        }
+        if let Some(more @ 1..) = places.len().checked_sub(most) {
+            writeln!(f, "  {word:<10}  and {more} more places")?;
+        }
+        Ok(())
+    }
+
+    fn names(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for Meant { said, paths } in &self.answer.meant {
             let more = match paths.len().saturating_sub(SHOWN) {
                 0 => String::new(),
                 more => format!(" and {more} more"),
@@ -81,39 +188,118 @@ impl fmt::Display for Answer {
             let shown = &paths[..paths.len().min(SHOWN)];
             writeln!(f, "  {said}: {}{more}", shown.join(", "))?;
         }
-        for place in &self.places {
-            let (word, why) = match &place.truth {
-                Truth::Holds => ("holds", ""),
-                Truth::DoesNotHold(why) => ("DOES NOT HOLD", why.as_str()),
-                Truth::NotKnown(why) => ("not known", why.as_str()),
-            };
-            write!(
-                f,
-                "  {word:<13}  {}:{}  in {}",
-                place.file, place.line, place.function
-            )?;
-            if !why.is_empty() {
-                write!(f, ": {why}")?;
+        Ok(())
+    }
+
+    fn unclear(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let all = &self.answer.unclear;
+        let most = if self.shown.open { all.len() } else { REASONS };
+        for (why, of) in all.iter().take(most) {
+            let count = of.len();
+            writeln!(f, "  {count} more: not known whether they are meant: {why}")?;
+            if self.shown.open {
+                for place in of {
+                    writeln!(f, "    {place}")?;
+                }
             }
-            writeln!(f)?;
         }
-        if self.places.is_empty() {
-            writeln!(f, "  NO PLACE: the check is about nothing in this code")?;
-        }
-        for path in &self.elsewhere {
+        let rest: usize = all.iter().skip(most).map(|(_, of)| of.len()).sum();
+        if rest > 0 {
             writeln!(
                 f,
-                "  ALSO RUN ELSEWHERE: {path}, by its trait, in code that was not read"
+                "  {rest} more: not known whether they are meant, for other reasons"
             )?;
         }
-        if !self.finished {
-            writeln!(f, "  NOT FINISHED: the time was over")?;
+        Ok(())
+    }
+
+    fn not_read(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let NotRead {
+            kinds,
+            named,
+            shared,
+            tests,
+        } = &self.answer.not_read;
+        for one in named {
+            writeln!(f, "  not read: {one}")?;
         }
-        let (holds, not, open) = self.counted();
-        writeln!(
-            f,
-            "  {holds} hold, {not} do not hold, {open} not known, {} left out by `where`",
-            self.left
-        )
+        if !shared.is_empty() {
+            let shared = shared.join("`, `");
+            writeln!(
+                f,
+                "  not read: code that serves and holds `{shared}`, which several functions are called"
+            )?;
+        }
+        let mut all: Vec<_> = kinds
+            .iter()
+            .map(|(why, files)| {
+                let plural = if *files == 1 { "" } else { "s" };
+                format!("{why} ({files} file{plural})")
+            })
+            .collect();
+        if !tests && !kinds.iter().any(|(why, _)| *why == Why::Test) {
+            all.push("tests".to_owned());
+        }
+        if !all.is_empty() {
+            writeln!(f, "  not read: {}", all.join("; "))?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Told<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let answer = self.answer;
+        writeln!(f, "check {}", answer.check)?;
+        self.names(f)?;
+        self.list(f, "no", usize::MAX, |truth| match truth {
+            Truth::DoesNotHold(why) => Some(why),
+            _ => None,
+        })?;
+        let most = if self.shown.open { usize::MAX } else { OPEN };
+        self.list(f, "can't tell", most, |truth| match truth {
+            Truth::NotKnown(why) => Some(why),
+            _ => None,
+        })?;
+        if self.shown.yes {
+            self.list(f, "yes", usize::MAX, |truth| match truth {
+                Truth::Holds => Some(""),
+                _ => None,
+            })?;
+        }
+        self.unclear(f)?;
+        let (yes, no, open) = answer.counted();
+        let all = yes + no + open + answer.left;
+        write!(f, "  {no} no, {yes} yes, {open} can't tell")?;
+        if answer.left > 0 {
+            write!(f, "; {} of {all} places are not meant", answer.left)?;
+        }
+        if answer.derived > 0 {
+            write!(
+                f,
+                "; {} in code that a `derive` wrote are left aside",
+                answer.derived
+            )?;
+        }
+        writeln!(f)?;
+        if all == 0 {
+            writeln!(f, "  nothing is meant: no place does what `find` names")?;
+        } else if yes + no + open == 0 {
+            writeln!(f, "  nothing is meant: `where` leaves out all places")?;
+        }
+        for name in &answer.by_order {
+            writeln!(
+                f,
+                "  by order alone: what {name} answered is not looked at; `gave` asks for it"
+            )?;
+        }
+        for path in &answer.elsewhere {
+            writeln!(f, "  code that was not read runs {path} too, by its trait")?;
+        }
+        if !answer.finished {
+            writeln!(f, "  not finished: the time was over")?;
+        }
+        writeln!(f, "  read: {} crates", answer.crates.len())?;
+        self.not_read(f)
     }
 }

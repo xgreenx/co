@@ -139,7 +139,7 @@ fn says(drafts: Vec<Draft>, check: &str) -> (Vec<(String, Says)>, bool) {
         let name = place.function.rsplit("::").next().unwrap_or_default();
         (name.to_owned(), says)
     });
-    (places.collect(), answer.tests)
+    (places.collect(), answer.not_read.tests)
 }
 
 /// A crate that is built with its tests and without them holds each function twice.
@@ -297,14 +297,15 @@ fn each_kind_of_the_facts_has_an_answer() {
         asked.put(draft, &name);
         want.push((name, says));
     };
+    // What is made of both is from there in part alone.
     for (makes, of, says) in [
         (Makes::Same, vec![path.clone()], Holds),
         (Makes::Borrow, vec![path.clone()], Holds),
-        (Makes::Made(other), both.clone(), Holds),
+        (Makes::Made(other), both.clone(), Open),
         (Makes::Closure(other), vec![path.clone()], Open),
-        (Makes::Tuple, both.clone(), Holds),
+        (Makes::Tuple, both.clone(), Open),
         (Makes::VariantOf(other), vec![path.clone()], Holds),
-        (Makes::Computed, both.clone(), Holds),
+        (Makes::Computed, both.clone(), Open),
         (Makes::Untold, vec![path.clone()], Open),
     ] {
         let name = format!("makes_{}", makes.kind());

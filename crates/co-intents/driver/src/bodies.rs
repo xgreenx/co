@@ -201,6 +201,8 @@ pub(crate) struct Reader<'tcx> {
     fields: HashMap<(DefId, FieldIdx), Name>,
     /// Whether constants and statics are made without a function that is not the language's.
     plain: HashMap<DefId, bool>,
+    /// The constants that the compiler drew out of functions and that have a body here.
+    drawn: HashSet<(DefId, mir::Promoted)>,
     /// What runs where a value of a type ends.
     drops: HashMap<ty::Ty<'tcx>, Vec<Name>>,
 }
@@ -216,6 +218,7 @@ impl<'tcx> Reader<'tcx> {
             paths: HashMap::new(),
             fields: HashMap::new(),
             plain: HashMap::new(),
+            drawn: HashSet::new(),
             drops: HashMap::new(),
         }
     }
@@ -789,6 +792,13 @@ impl<'tcx> Reader<'tcx> {
         if let Some(of) = one.check_static_ptr(self.tcx) {
             return Value::Named(self.path(of));
         }
+        if let Const::Unevaluated(of, _) = value
+            && let Some(at) = of.promoted
+            && let Some(id) = of.def.as_local()
+            && self.tcx.promoted_mir(of.def)[at].makes_a_type()
+        {
+            return Value::Named(self.drawn(id, at));
+        }
         let text = match value {
             // The compiler drew it out of the function: what it is made of says more than its name.
             Const::Unevaluated(of, _) if let Some(at) = of.promoted => {
@@ -802,6 +812,25 @@ impl<'tcx> Reader<'tcx> {
             _ => with_no_trimmed_paths!(value.to_string()),
         };
         Value::Fixed(self.draft.name(text.chars().take(SHOWN).collect()))
+    }
+
+    /// The path of a constant that the compiler drew out of a function, which gets a body of its own.
+    fn drawn(&mut self, id: LocalDefId, at: mir::Promoted) -> Name {
+        let of = id.to_def_id();
+        let path = format!("{}::{{constant#{}}}", self.path_of(of), at.as_usize());
+        let path = self.draft.name(path);
+        if self.drawn.insert((of, at)) {
+            let made = &self.tcx.promoted_mir(of)[at];
+            let (head, inside) = self.inside(id, Kind::Constant, made);
+            let head = Body {
+                path,
+                implements: None,
+                of_type: None,
+                ..head
+            };
+            self.draft.bodies.push((head, inside));
+        }
+        path
     }
 
     fn made(
@@ -921,6 +950,23 @@ struct Operands<'tcx>(Vec<ConstOperand<'tcx>>);
 impl<'tcx> Visitor<'tcx> for Operands<'tcx> {
     fn visit_const_operand(&mut self, one: &ConstOperand<'tcx>, _: mir::Location) {
         self.0.push(*one);
+    }
+}
+
+trait MakesAType {
+    /// Whether a struct or an enum's variant is put together there.
+    fn makes_a_type(&self) -> bool;
+}
+
+impl MakesAType for mir::Body<'_> {
+    fn makes_a_type(&self) -> bool {
+        let blocks = self.basic_blocks.iter();
+        let mut all = blocks.flat_map(|block| &block.statements);
+        all.any(|one| {
+            matches!(&one.kind, StatementKind::Assign(both)
+                if matches!(&both.1, Rvalue::Aggregate(kind, _)
+                    if matches!(**kind, AggregateKind::Adt(..))))
+        })
     }
 }
 

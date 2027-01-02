@@ -1,0 +1,357 @@
+//! What the tests of the language's words ask about. Nothing here runs: the facts of it stand in `small.hex`.
+
+use std::time::Duration;
+
+pub struct Home {
+    pub root: String,
+}
+pub struct Row {
+    pub id: String,
+    pub owner: String,
+}
+pub enum Kind {
+    One,
+    Two,
+    Three,
+}
+pub struct Store;
+impl Home {
+    pub fn path(&self) -> String {
+        format!("{}/x", self.root)
+    }
+}
+pub fn checked(row: &Row) -> Result<(), String> {
+    if row.id.is_empty() {
+        Err("no".into())
+    } else {
+        Ok(())
+    }
+}
+impl Store {
+    pub fn write(&self, path: &str, n: u32) -> Result<u32, String> {
+        let _ = path;
+        Ok(n)
+    }
+    pub fn tip(&self) -> Result<u32, String> {
+        Ok(1)
+    }
+}
+pub fn good(s: &Store, h: &Home, r: &Row) -> Result<u32, String> {
+    checked(r)?;
+    let p = h.path();
+    s.write(&p, 1)
+}
+pub fn unchecked(s: &Store, h: &Home) -> Result<u32, String> {
+    s.write(&h.path(), 2)
+}
+pub fn wrong(s: &Store, r: &Row) -> Result<u32, String> {
+    checked(r)?;
+    s.write("/tmp", 3)
+}
+pub fn swallowed(s: &Store, h: &Home, r: &Row) {
+    if checked(r).is_ok() {
+        let _ = s.write(&h.path(), 4);
+    }
+}
+fn inner(s: &Store, p: &str) -> Result<u32, String> {
+    s.write(p, 5)
+}
+pub fn outer(s: &Store, h: &Home, r: &Row) -> Result<u32, String> {
+    checked(r)?;
+    inner(s, &h.path())
+}
+pub fn outer2(s: &Store) -> Result<u32, String> {
+    inner(s, "fixed")
+}
+pub fn field(s: &Store, r: &Row) -> Result<u32, String> {
+    s.write(&r.owner, 6)
+}
+pub fn handed(s: &Store, v: Vec<String>) -> Vec<u32> {
+    v.iter().filter_map(|p| s.write(p, 7).ok()).collect()
+}
+pub fn names(k: &Kind) -> u32 {
+    match k {
+        Kind::One => 1,
+        _ => 0,
+    }
+}
+pub fn all(k: &Kind) -> u32 {
+    match k {
+        Kind::One => 1,
+        Kind::Two | Kind::Three => 0,
+    }
+}
+pub fn land(s: &Store) -> Result<u32, String> {
+    let a = s.write("a", 8)?;
+    let t = s.tip()?;
+    Ok(a + t)
+}
+pub fn each(s: &Store, v: &[String]) -> Result<u32, String> {
+    let mut n = 0;
+    for p in v {
+        n += s.write(p, 9)?;
+    }
+    s.tip()?;
+    Ok(n)
+}
+pub fn looped(s: &Store, h: &Home) -> Result<u32, String> {
+    let mut p = h.path();
+    for _ in 0..3 {
+        p = format!("{p}/a");
+    }
+    s.write(&p, 10)
+}
+pub fn sometimes(s: &Store, h: &Home, b: bool) -> Result<u32, String> {
+    let p = if b { h.path() } else { "/fixed".to_string() };
+    s.write(&p, 11)
+}
+fn part(r: Result<u32, String>) -> u32 {
+    r.unwrap_or_default()
+}
+pub fn hidden(s: &Store) -> u32 {
+    part(s.write("x", 12))
+}
+pub fn looked(s: &Store) -> u32 {
+    match s.write("x", 13) {
+        Ok(n) => n,
+        Err(_) => 7,
+    }
+}
+pub struct Bag {
+    pub items: Vec<String>,
+    pub name: String,
+}
+pub fn fill(h: &Home) -> Bag {
+    let mut b = Bag {
+        items: Vec::new(),
+        name: String::new(),
+    };
+    b.items.push(h.path());
+    b
+}
+pub fn lent(s: &Store, b: &Bag) -> Result<u32, String> {
+    s.write(&b.items[0], 14)
+}
+pub fn twice(s: &Store, r: &Row, on: bool) -> Result<u32, String> {
+    if on {
+        checked(r)?;
+    }
+    if on { s.write("x", 15) } else { Ok(0) }
+}
+pub const LONG: Duration = Duration::MAX;
+pub const SHORT: Duration = Duration::from_secs(3);
+pub struct Db;
+impl Db {
+    pub fn commit(&self) -> Result<bool, String> {
+        Ok(true)
+    }
+    pub fn tip(&self) -> Result<u32, String> {
+        Ok(1)
+    }
+    pub fn act(&self, p: &str) {
+        let _ = p;
+    }
+    pub fn save(&self) {}
+    pub fn wait(&self, d: Duration) {
+        let _ = d;
+    }
+}
+pub fn raw() -> String {
+    String::new()
+}
+pub fn clean(s: &str) -> String {
+    s.to_owned()
+}
+pub fn asked(n: u32) -> bool {
+    n > 1
+}
+pub fn owner(n: u32) -> bool {
+    n > 2
+}
+pub fn landed(s: &Db, dry: bool) -> Result<u32, String> {
+    let _held = if dry { false } else { s.commit()? };
+    let t = s.tip()?;
+    Ok(t)
+}
+pub fn either(s: &Db, a: bool) {
+    if a {
+        asked(3);
+    } else {
+        owner(3);
+    }
+    s.act("a")
+}
+pub fn neither(s: &Db, a: bool) {
+    if a {
+        asked(3);
+    }
+    s.act("b")
+}
+fn guard(s: &Db) -> Result<(), String> {
+    s.commit()?;
+    Ok(())
+}
+pub fn helped(s: &Db) -> Result<(), String> {
+    guard(s)?;
+    s.act("c");
+    Ok(())
+}
+pub fn mixed(s: &Db) {
+    s.act(&format!("{}{}", clean("a"), raw()))
+}
+pub fn whole(s: &Db, r: &Row) {
+    s.act(&clean(&r.id))
+}
+pub fn long(s: &Db) {
+    s.wait(LONG)
+}
+pub fn max(s: &Db) {
+    s.wait(Duration::MAX)
+}
+pub fn short(s: &Db) {
+    s.wait(SHORT)
+}
+fn taint(p: &mut String) {
+    *p = raw();
+}
+pub fn lent_local(s: &Db) {
+    let mut p = clean("a");
+    taint(&mut p);
+    s.act(&p)
+}
+pub struct Saves<'a>(pub &'a Db);
+impl Drop for Saves<'_> {
+    fn drop(&mut self) {
+        self.0.save();
+    }
+}
+pub fn dropped(s: &Db) {
+    let g = Saves(s);
+    s.act("d");
+    drop(g);
+}
+pub fn scoped(s: &Db) {
+    let _g = Saves(s);
+    s.act("e");
+}
+pub fn plain(s: &Db) {
+    s.act("f");
+    s.save();
+}
+pub fn iterated(s: &Db, v: &[u32]) {
+    asked(1);
+    v.iter().for_each(|_| s.act("g"));
+}
+pub fn spawned() {
+    asked(1);
+    std::thread::spawn(|| Db.act("h"));
+}
+pub async fn later(s: &Db) {
+    s.act("i")
+}
+pub async fn awaited(s: &Db) {
+    later(s).await;
+    s.save()
+}
+pub fn unpolled(s: &Db) {
+    let _ = later(s);
+    s.save()
+}
+pub type Job = Box<dyn Fn() + Send + Sync>;
+pub fn boxed() -> Job {
+    asked(1);
+    Box::new(|| Db.act("j"))
+}
+pub fn shared(v: &mut Vec<std::sync::Arc<dyn Fn()>>) {
+    asked(1);
+    v.push(std::sync::Arc::new(|| Db.act("k")));
+}
+pub fn lazy<'a>(s: &'a Db, v: &'a [u32]) -> impl Iterator<Item = ()> + 'a {
+    asked(1);
+    v.iter().map(move |_| s.act("l"))
+}
+pub fn used_up(s: &Db, v: &[u32]) -> usize {
+    asked(1);
+    v.iter().map(|_| s.act("m")).count()
+}
+pub fn perhaps(s: &Db, row: Option<u32>) {
+    row.map(|n| asked(n));
+    s.act("n")
+}
+pub fn by_bool(s: &Db) -> u32 {
+    let ok = matches!(s.commit(), Ok(true));
+    if !ok {
+        return 0;
+    }
+    s.act("o");
+    1
+}
+pub fn lately(s: &Db, v: &[u32]) -> usize {
+    let it = v.iter().map(|_| s.act("p"));
+    s.save();
+    it.count()
+}
+pub fn lately_asked(s: &Db, v: &[u32]) -> usize {
+    let it = v.iter().map(|_| s.act("q"));
+    asked(1);
+    it.count()
+}
+pub fn lately_plain(s: &Db, v: &[u32]) -> usize {
+    asked(1);
+    let it = v.iter().map(|_| s.act("r"));
+    let n = it.count();
+    s.save();
+    n
+}
+
+pub fn by_const(s: &Db) -> Result<bool, String> {
+    let done = s.commit();
+    if let Ok(true) = done {
+        s.act("s");
+    }
+    done
+}
+pub fn same_way(s: &Db, k: &Kind) {
+    match k {
+        Kind::One => {
+            asked(1);
+        }
+        Kind::Two | Kind::Three => {
+            owner(1);
+        }
+    }
+    s.act("t")
+}
+pub fn named_kind(s: &Db) -> &'static Kind {
+    s.act("u");
+    &Kind::Two
+}
+pub struct Tip {
+    pub at: u32,
+    pub log: Vec<u32>,
+}
+pub fn moved(t: &mut Tip, s: &Db) {
+    s.save();
+    t.at = 1;
+}
+pub fn moved_first(t: &mut Tip, s: &Db) {
+    t.at = 2;
+    s.save();
+}
+pub fn logged(t: &mut Tip, s: &Db) {
+    t.log.push(1);
+    s.save();
+}
+pub fn reads_all(r: &Row) -> usize {
+    r.id.len() + r.owner.len()
+}
+pub fn lists() -> [Kind; 3] {
+    [Kind::One, Kind::Two, Kind::Three]
+}
+pub fn on(s: &Store) -> Result<u32, String> {
+    s.write("y", 16)
+}
+pub fn in_list(s: &Db, v: &[u32]) {
+    v.iter()
+        .for_each(|n| s.wait(Duration::from_secs(u64::from(*n))))
+}

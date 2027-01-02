@@ -63,7 +63,7 @@ fn every_caller_gives_a_function_what_another_one_answers() {
             ("one_of_two_elements", Open),
             ("each_element", Holds),
             ("from_a_file", Open),
-            ("with_an_ending", Holds),
+            ("with_an_ending", Open),
             ("emptied", Open),
             ("first_removed", Open),
             ("resized", Open),
@@ -145,7 +145,12 @@ fn a_value_may_come_from_another_source_on_each_way() {
              where in from_one_of_two or in from_path_or_fixed\n\
              must arg path from call of Home::path or arg path from call of other_path"
         ),
-        told([("from_one_of_two", Holds), ("from_path_or_fixed", Not)])
+        told([
+            ("from_one_of_two", Holds),
+            ("from_path_or_fixed", Not),
+            // It is run in there.
+            ("in_closure", Holds),
+        ])
     );
 }
 
@@ -153,7 +158,7 @@ fn a_value_may_come_from_another_source_on_each_way() {
 #[test]
 fn not_from_means_on_no_way() {
     assert_eq!(
-        says("find make of Record\nmust not field word from field Question::what"),
+        says("find make of Record\nmust not arg word from read of Question.what"),
         told([
             ("from_what", Not),
             ("from_either", Not),
@@ -166,7 +171,7 @@ fn not_from_means_on_no_way() {
 fn an_argument_is_named_by_its_number_too() {
     assert_eq!(
         says(
-            "find make of Record\nwhere in from_what\nmust arg 2 from field Question::what"
+            "find make of Record\nwhere in from_what\nmust arg 2 from read of Question.what"
         ),
         told([("from_what", Holds)])
     );
@@ -225,7 +230,7 @@ fn a_field_of_a_variant_is_named() {
     assert_eq!(
         says(
             "find make of Event::Sent\nwhere not in Event::clone\n\
-             must field to from call of Home::path"
+             must arg to from call of Home::path"
         ),
         told([("to_home", Holds), ("by_home", Not)])
     );

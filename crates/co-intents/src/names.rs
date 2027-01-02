@@ -1,5 +1,7 @@
 //! What a path of the compiler is called in a check.
 
+use crate::facts::Call;
+
 /// The crates of the language.
 const LANGUAGE: [&str; 3] = ["alloc", "core", "std"];
 /// The modules of `std` whose functions answer what lies outside of the program.
@@ -75,6 +77,11 @@ pub(crate) fn called(path: &str) -> Vec<Vec<&str>> {
     of.into_iter()
         .map(|of| [names(of), names(rest)].concat())
         .collect()
+}
+
+/// The last name of a path, without what its crate is.
+pub(crate) fn last(path: &str) -> &str {
+    label(path.rsplit("::").next().unwrap_or(path))
 }
 
 /// A name without what its crate is.
@@ -342,6 +349,270 @@ impl Leaves {
     }
 }
 
+/// Those that run a closure which they are handed before they answer, once or not at all.
+const RUNNING: [Named; 39] = [
+    ("Entry", "or_insert_with"),
+    ("Fn", "call"),
+    ("FnMut", "call_mut"),
+    ("FnOnce", "call_once"),
+    ("OnceCell", "get_or_init"),
+    ("OnceLock", "get_or_init"),
+    ("Option", "and_then"),
+    ("Option", "filter"),
+    ("Option", "get_or_insert_with"),
+    ("Option", "inspect"),
+    ("Option", "is_none_or"),
+    ("Option", "is_some_and"),
+    ("Option", "map"),
+    ("Option", "map_or"),
+    ("Option", "map_or_else"),
+    ("Option", "ok_or_else"),
+    ("Option", "or_else"),
+    ("Option", "take_if"),
+    ("Option", "unwrap_or_else"),
+    ("Ordering", "then_with"),
+    ("Peekable", "next_if"),
+    ("Peekable", "peek"),
+    ("Result", "and_then"),
+    ("Result", "inspect"),
+    ("Result", "inspect_err"),
+    ("Result", "is_err_and"),
+    ("Result", "is_ok_and"),
+    ("Result", "map"),
+    ("Result", "map_err"),
+    ("Result", "map_or"),
+    ("Result", "map_or_else"),
+    ("Result", "or_else"),
+    ("Result", "unwrap_or_else"),
+    ("Scope", "spawn"),
+    ("bool", "then"),
+    ("DoubleEndedIterator", "next_back"),
+    ("Iterator", "next"),
+    ("scoped", "scope"),
+    ("thread", "scope"),
+];
+/// Those that run it for each thing in a list or a text.
+const RUNNING_EACH: [Named; 57] = [
+    ("BTreeMap", "retain"),
+    ("DoubleEndedIterator", "rfind"),
+    ("Extend", "extend"),
+    ("FromIterator", "from_iter"),
+    ("HashMap", "retain"),
+    ("HashSet", "retain"),
+    ("BTreeSet", "retain"),
+    ("VecDeque", "retain"),
+    ("Iterator", "all"),
+    ("Iterator", "any"),
+    ("Iterator", "collect"),
+    ("Iterator", "count"),
+    ("Iterator", "eq"),
+    ("Iterator", "find"),
+    ("Iterator", "find_map"),
+    ("Iterator", "fold"),
+    ("Iterator", "for_each"),
+    ("Iterator", "last"),
+    ("Iterator", "max"),
+    ("Iterator", "max_by"),
+    ("Iterator", "max_by_key"),
+    ("Iterator", "min"),
+    ("Iterator", "min_by"),
+    ("Iterator", "min_by_key"),
+    ("Iterator", "nth"),
+    ("Iterator", "partition"),
+    ("Iterator", "position"),
+    ("Iterator", "product"),
+    ("Iterator", "reduce"),
+    ("Iterator", "rposition"),
+    ("Iterator", "sum"),
+    ("Iterator", "try_fold"),
+    ("Iterator", "try_for_each"),
+    ("Iterator", "unzip"),
+    ("Vec", "retain"),
+    ("Vec", "retain_mut"),
+    ("[T; N]", "map"),
+    ("[T]", "binary_search_by"),
+    ("[T]", "binary_search_by_key"),
+    ("[T]", "partition_point"),
+    ("[T]", "sort_by"),
+    ("[T]", "sort_by_cached_key"),
+    ("[T]", "sort_by_key"),
+    ("[T]", "sort_unstable_by"),
+    ("[T]", "sort_unstable_by_key"),
+    ("str", "contains"),
+    ("str", "ends_with"),
+    ("str", "find"),
+    ("str", "rfind"),
+    ("str", "starts_with"),
+    ("str", "trim_end_matches"),
+    ("str", "trim_matches"),
+    ("str", "trim_start_matches"),
+    ("Vec", "dedup_by_key"),
+    ("Vec", "dedup_by"),
+    ("Iterator", "is_sorted_by_key"),
+    ("[T]", "is_sorted_by_key"),
+];
+/// Those that keep it in the iterator with which they answer.
+const KEEPING_LAZY: [Named; 26] = [
+    ("IntoIterator", "into_iter"),
+    ("Iterator", "by_ref"),
+    ("Iterator", "chain"),
+    ("Iterator", "cloned"),
+    ("Iterator", "copied"),
+    ("Iterator", "enumerate"),
+    ("Iterator", "filter"),
+    ("Iterator", "filter_map"),
+    ("Iterator", "flat_map"),
+    ("Iterator", "flatten"),
+    ("Iterator", "fuse"),
+    ("Iterator", "inspect"),
+    ("Iterator", "map"),
+    ("Iterator", "map_while"),
+    ("Iterator", "peekable"),
+    ("Iterator", "rev"),
+    ("Iterator", "scan"),
+    ("Iterator", "skip"),
+    ("Iterator", "skip_while"),
+    ("Iterator", "step_by"),
+    ("Iterator", "take"),
+    ("Iterator", "take_while"),
+    ("Iterator", "zip"),
+    ("[T]", "chunk_by"),
+    ("str", "split"),
+    ("str", "split_inclusive"),
+];
+
+/// What a function of the language does with a closure, or with an iterator that holds one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hands {
+    /// It runs it before it answers.
+    Runs,
+    /// It runs it for each of several things.
+    RunsEach,
+    /// It keeps it in the iterator that it answers.
+    Keeps,
+    /// That is not told here.
+    Untold,
+}
+
+impl Hands {
+    pub(crate) fn of(call: &Call<&str>) -> Self {
+        // A type of ours may have its own.
+        if !is_language(call.to) || !is_language(call.real) {
+            return Self::Untold;
+        }
+        let rules = [
+            (&RUNNING[..], Self::Runs),
+            (&RUNNING_EACH, Self::RunsEach),
+            (&KEEPING_LAZY, Self::Keeps),
+        ];
+        let found = rules.into_iter().find(|(list, _)| among(call.to, list));
+        found.map_or(Self::Untold, |(_, hands)| hands)
+    }
+}
+
+/// Those that answer with the same case as what they are given, and with what lies in it.
+const PASSING_WHOLE: [Named; 15] = [
+    ("IntoFuture", "into_future"),
+    ("Option", "as_deref"),
+    ("Option", "as_mut"),
+    ("Option", "as_ref"),
+    ("Option", "cloned"),
+    ("Option", "copied"),
+    ("Option", "inspect"),
+    ("Result", "as_mut"),
+    ("Result", "as_ref"),
+    ("Result", "cloned"),
+    ("Result", "copied"),
+    ("Result", "inspect"),
+    ("Result", "inspect_err"),
+    ("Result", "as_deref"),
+    ("Try", "branch"),
+];
+/// Those that answer with the same case, in which something else may lie.
+const PASSING_CASE: [Named; 5] = [
+    ("Option", "map"),
+    ("Option", "ok_or"),
+    ("Option", "ok_or_else"),
+    ("Result", "map"),
+    ("Result", "map_err"),
+];
+
+/// What of a case goes through a function of the language.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Passes {
+    /// The case and what lies in it.
+    Whole,
+    /// The case alone.
+    Case,
+    Not,
+}
+
+impl Passes {
+    pub(crate) fn of(path: &str) -> Self {
+        match () {
+            () if !is_language(path) => Self::Not,
+            () if among(path, &PASSING_WHOLE) => Self::Whole,
+            () if among(path, &PASSING_CASE) => Self::Case,
+            () => Self::Not,
+        }
+    }
+}
+
+/// Those that drop a failure or put something else in its place.
+const LOSING: [Named; 18] = [
+    ("Option", "map_or"),
+    ("Option", "map_or_else"),
+    ("Option", "unwrap_or"),
+    ("Option", "unwrap_or_default"),
+    ("Option", "unwrap_or_else"),
+    ("Result", "is_err"),
+    ("Result", "is_err_and"),
+    ("Result", "is_ok"),
+    ("Result", "is_ok_and"),
+    ("Result", "iter"),
+    ("Result", "map_or"),
+    ("Result", "map_or_else"),
+    ("Result", "ok"),
+    ("Result", "or"),
+    ("Result", "unwrap_or"),
+    ("Result", "unwrap_or_default"),
+    ("Result", "unwrap_or_else"),
+    ("mem", "drop"),
+];
+/// Those whose answer still holds the failure.
+const KEEPING_FAILURE: [Named; 5] = [
+    ("Future", "poll"),
+    ("Option", "and_then"),
+    ("Option", "filter"),
+    ("Pin", "new_unchecked"),
+    ("Result", "and_then"),
+];
+
+/// What a function of the language does with a failure that it is given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Keeps {
+    /// Its answer still holds it.
+    All,
+    /// It is a `?`, by which the caller has it.
+    Handed,
+    /// It is gone.
+    Lost,
+    Untold,
+}
+
+impl Keeps {
+    pub(crate) fn of(path: &str) -> Self {
+        match () {
+            () if !is_language(path) => Self::Untold,
+            () if among(path, &[("Try", "branch")]) => Self::Handed,
+            () if among(path, &LOSING) => Self::Lost,
+            () if among(path, &KEEPING_FAILURE) => Self::All,
+            () if Passes::of(path) != Passes::Not => Self::All,
+            () => Self::Untold,
+        }
+    }
+}
+
 /// Whether a path is of the language itself, whose functions work with what they are given alone.
 pub(crate) fn is_language(path: &str) -> bool {
     let first = |path: &str| {
@@ -374,4 +645,20 @@ pub(crate) fn fits(pattern: &str, path: &str) -> bool {
                 .zip(&want)
                 .all(|(have, want)| *want == "*" || have == want)
     })
+}
+
+/// The names among `of` that are nearest to `said` by their letters, at most three.
+pub(crate) fn near<'t>(
+    said: &str,
+    of: impl IntoIterator<Item = &'t str>,
+) -> Vec<&'t str> {
+    let asked = last(said);
+    let mut all: Vec<(usize, &str)> = of
+        .into_iter()
+        .map(|name| (strsim::damerau_levenshtein(asked, last(name)), name))
+        .filter(|(far, name)| *far * 3 <= asked.len().max(last(name).len()))
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all.into_iter().take(3).map(|(_, name)| name).collect()
 }
