@@ -105,6 +105,7 @@ case $order in
     head -c "$size" > /dev/null
     sleep 0.2
     echo "$order" >> "$at/orders"
+    [ ! -e "$at/gone" ] || exit 255
     [ ! -e "$at/lacking" ] || { echo 'refused: it is full'; exit 2; }
     touch "$at/read"
     echo begins ;;
@@ -316,6 +317,37 @@ fn a_commit_of_ours_is_read_once_and_on_the_other_machine() -> Outcome {
     });
     assert_eq!(world.orders(), 1);
     assert!(compiler.under_way.lock().expect("them").is_empty());
+    Ok(())
+}
+
+/// Breaks: call a reading lost that the machine ended with a word of its own; or call one by any other name that it gave no end.
+#[test]
+fn a_reading_without_an_end_is_lost() -> Outcome {
+    let world = World::new()?;
+    let compiler = world.compiler(false)?;
+    let by = World::settings(&compiler, "acme/station")?;
+    for (file, is_lost) in [("server/gone", true), ("server/lacking", false)] {
+        fs::write(world.at(file), "")?;
+        let made = world.made(&compiler, (Place::Main, &by))?;
+        assert_eq!(matches!(made, Err(Unmade::Lost(_))), is_lost, "{made:?}");
+        fs::remove_file(world.at(file))?;
+    }
+    Ok(())
+}
+
+/// Breaks: miss a change of one of the files that say what a commit is read with; or tell one where none was.
+#[test]
+fn a_change_of_the_settings_is_known_by_their_sum() -> Outcome {
+    let world = World::new()?;
+    let compiler = world.compiler(false)?;
+    let mut sums = vec![compiler.settings_sum().ok_or("no sum")?];
+    for file in ["build/compiles.toml", "build/server.toml"] {
+        fs::write(world.at(file), "# one\n")?;
+        let sum = compiler.settings_sum().ok_or("no sum")?;
+        assert_eq!(compiler.settings_sum().as_ref(), Some(&sum));
+        assert!(!sums.contains(&sum), "{file}");
+        sums.push(sum);
+    }
     Ok(())
 }
 

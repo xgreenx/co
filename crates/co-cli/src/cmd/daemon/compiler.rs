@@ -48,6 +48,7 @@ use std::{
 use super::lacking::Lacking;
 use crate::cmd::{
     compiles::{
+        self,
         Given,
         Machine,
     },
@@ -81,6 +82,7 @@ use co_core::{
     StartsAlone as _,
     System,
     Whole as _,
+    attached::Sum,
 };
 use co_github::{
     Hooks,
@@ -92,6 +94,7 @@ use co_run::{
     PastBuilds as _,
     Runs,
 };
+use co_server::ServerTable;
 use co_sys::{
     Bytes,
     FreeSpace as _,
@@ -333,6 +336,19 @@ impl Compiles for OwnCompiler {
             }
         });
         made
+    }
+
+    fn settings_sum(&self) -> Option<Sum> {
+        let mut read = Sha256::new();
+        for file in [compiles::FILE, ServerTable::FILE] {
+            let path = self.build.path().join(file);
+            let text = fs::read(&path).if_there().inspect_err(|error| {
+                tracing::warn!(path = %path.display(), %error, "whether the settings of the indexes changed is not known");
+            });
+            // By its own sum, so that no text goes over from one file to the other.
+            read.update(Sha256::digest(text.ok()?.unwrap_or_default()));
+        }
+        Some(<[u8; 32]>::from(read.finalize()).into())
     }
 
     fn settings(&self, repos: &BTreeSet<Repo>) -> BTreeMap<Repo, ReadBy> {
@@ -757,7 +773,8 @@ impl OwnCompiler {
                 .and_then(|()| folder.held().map_err(folder.refused()));
             let (made, had) = match begun {
                 Ok(had) => (site.build(&folder, build), had),
-                Err(error) => (Err(error), 0),
+                // Whatever commit comes next meets the same until this machine has room.
+                Err(error) => (Ok(Err(Unmade::Lost(error.to_string()))), 0),
             };
             let made = made.unwrap_or_else(|error| Err(for_now(error)));
             let lacked_room = match give_back(had) {

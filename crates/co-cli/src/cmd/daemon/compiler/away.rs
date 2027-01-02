@@ -39,6 +39,7 @@ use co_core::{
     Sha,
     System,
     Whole as _,
+    attached::Sum,
     company::PROGRAM_REPOSITORY,
 };
 use co_github::Mirrors;
@@ -167,7 +168,7 @@ impl AwayCompiler {
         let lints = AwayCompiler::lints();
         let reads = |packed: &[u8]| question.read(packed, files, &lints);
         let answered = self.answered((repo, place), files.clone, read, &reads);
-        match answered.map_err(|why| Unmade::ForNow(why.to_string()))? {
+        match answered? {
             Answered::Index(index) => Ok(index),
             Answered::Never(why) => Err(self.lacking(repo).told(Unmade::ByCommit(why))),
             Answered::NotNow(why) => Err(Unmade::ForNow(why)),
@@ -202,10 +203,11 @@ impl AwayCompiler {
         copy: &Path,
         read: ToRead<'_>,
         reads_as: &dyn Fn(&[u8]) -> Result<Answered, NotRead>,
-    ) -> Result<Answered, Refusal> {
+    ) -> Result<Answered, Unmade> {
         let own = &self.own;
         let nowhere = || Refusal::new("the settings name no machine that reads it now");
-        let lanes = Lanes::if_there(&own.build)?.ok_or_else(nowhere)?;
+        let lanes = Lanes::if_there(&own.build).map_err(Refusal::of)?;
+        let lanes = lanes.ok_or_else(nowhere)?;
         let (leaves, folder) = lanes.reads(repo).ok_or_else(nowhere)?;
         let co = self.co.as_ref().ok_or_else(nowhere)?;
         let names = Names::of(&own.build, &own.home, own.env.clone());
@@ -237,7 +239,7 @@ impl AwayCompiler {
                     (_, true) => "the code of a crate is not there as it says".to_owned(),
                 },
                 // The answer may be good.
-                Err(why @ NotRead::Git(_)) => return Err(why.into()),
+                Err(why @ NotRead::Git(_)) => return Err(Refusal::of(why).into()),
                 Err(why) => why.to_string(),
             };
             tracing::warn!(%repo, commit = %read.commit, %why, "the other machine reads a commit anew: its answer is refused");
@@ -249,7 +251,8 @@ impl AwayCompiler {
             Refusal::new("the other machine read it, and has no answer of it")
         })?;
         // Another build would leave the same.
-        let (answered, _) = self.with_code(reads_as(&packed)?, (&reads, &wanted))?;
+        let (answered, _) =
+            self.with_code(reads_as(&packed).map_err(Refusal::of)?, (&reads, &wanted))?;
         Ok(answered)
     }
 
@@ -410,6 +413,10 @@ impl Compiles for AwayCompiler {
             }
         });
         settings
+    }
+
+    fn settings_sum(&self) -> Option<Sum> {
+        self.own.settings_sum()
     }
 
     fn builds_for_one_before(&self) -> bool {

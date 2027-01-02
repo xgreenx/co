@@ -4,6 +4,7 @@
 //! [`MAKER`]: crate::MAKER
 
 use crate::{
+    Conditions,
     Index,
     Limits,
     flows::FlowName,
@@ -128,6 +129,9 @@ pub struct Note {
     /// How many tries, one after the other, something ended that may pass.
     #[serde(default)]
     pub tries: u32,
+    /// When the last of them was lost, for a cause that is not the commit's. An older version kept none, and passes this over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost: Option<Timestamp>,
     /// How much the last build of it might take.
     #[serde(default, skip_serializing_if = "Limits::is_usual")]
     pub limits: Limits,
@@ -173,9 +177,12 @@ impl Reading {
 }
 
 impl Note {
-    /// Whether the commit is to be read again at `now`, where a build may take as much as the `limits` say.
-    pub fn is_due(&self, now: Timestamp, limits: Limits) -> bool {
-        if limits.allow_more_than(self.limits) && self.reading.is_short() {
+    /// Whether the commit is to be read again at `now`, by the `conditions` of its shelf.
+    pub fn is_due(&self, now: Timestamp, conditions: Conditions) -> bool {
+        let Conditions { limits, mended } = conditions;
+        if limits.allow_more_than(self.limits) && self.reading.is_short()
+            || self.is_freed(mended)
+        {
             return true;
         }
         match &self.reading {

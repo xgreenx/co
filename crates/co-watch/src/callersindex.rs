@@ -51,6 +51,7 @@ use co_core::{
     Sha,
     System,
     Whole as _,
+    attached::Sum,
 };
 use co_github::{
     GitHub,
@@ -73,6 +74,7 @@ use co_messages::{
 use co_run::{
     Runs,
     RunsError,
+    Stays,
 };
 use jiff::{
     SignedDuration,
@@ -270,9 +272,40 @@ pub enum Unmade {
     /// Something else stood in the way, which may pass.
     #[error("{0}")]
     ForNow(String),
+    /// It was lost for a cause that is not the commit's: one that ends well shows that this is gone.
+    #[error("{0}")]
+    Lost(String),
     /// Another one wanted its place: [`Compiles::stop`] or [`Compiles::yields`] ended it.
     #[error("it was stopped, and goes on later")]
     Stopped,
+}
+
+impl Unmade {
+    /// Whether another try may give one.
+    pub(crate) fn may_pass(&self) -> bool {
+        match self {
+            Unmade::ByCommit(_) => false,
+            Unmade::ForNow(_) | Unmade::Lost(_) | Unmade::Stopped => true,
+        }
+    }
+}
+
+impl From<Stays> for Unmade {
+    fn from(why: Stays) -> Unmade {
+        match why {
+            Stays::Lost(_) | Stays::Shut(_) => Unmade::Lost(why.to_string()),
+            // The commit may be the cause, which a good reading of another says nothing of.
+            Stays::Here(_) | Stays::Amiss(_) | Stays::Unsigned(_) | Stays::Cut(_) => {
+                Unmade::ForNow(why.to_string())
+            }
+        }
+    }
+}
+
+impl From<Refusal> for Unmade {
+    fn from(why: Refusal) -> Unmade {
+        Unmade::ForNow(why.to_string())
+    }
 }
 
 /// The folder that a build goes on in: each holds what the last build there left.
@@ -356,6 +389,10 @@ pub trait Compiles: Send + Sync {
     /// What the settings say of the indexes of each of `repos`; nothing where they do not read, and then what they said last
     /// holds on.
     fn settings(&self, repos: &BTreeSet<Repo>) -> BTreeMap<Repo, ReadBy>;
+
+    /// By which a change of the settings is known that say what a commit is read with, whichever machine reads it; none where
+    /// they do not read.
+    fn settings_sum(&self) -> Option<Sum>;
 
     /// Whether a build goes on that a daemon before this one began, or it is not known.
     fn builds_for_one_before(&self) -> bool;
@@ -710,6 +747,9 @@ impl Builder {
     }
 }
 
+/// The heads that a pass tried, each with when the cause of a lost reading had last been seen gone as its try began.
+type Tried = BTreeMap<Head, Option<Timestamp>>;
+
 /// Where the outcome of a build is kept.
 pub(crate) struct Built<'s> {
     pub(crate) shelf: &'s Shelf,
@@ -730,28 +770,32 @@ impl Built<'_> {
     }
 
     /// Keeps what the build of `commit`, compared with `base`, `made`; of one that was stopped nothing. An index that lacks a
-    /// part stays where the next try gives none.
+    /// part stays where the next try gives none. One that ends well makes those due that were lost.
     pub(crate) fn keep(
         self,
         made: Result<Index, Unmade>,
         (commit, base): (&Sha, Option<&Sha>),
     ) -> Result<Ended, CallersIndexError> {
         let again = self.shelf.next_try(commit, self.now)?;
+        let is_lost = matches!(made, Err(Unmade::Lost(_)));
         let why = match made {
             Ok(index) => {
                 self.keep_index(&index, base)?;
+                self.shelf.ended_well()?;
                 return Ok(Ended::Answered);
             }
             Err(Unmade::Stopped) => return Ok(Ended::Stopped),
             Err(Unmade::ByCommit(why)) => NoIndex::Never(Why::Hindered(why)),
-            Err(Unmade::ForNow(why)) => match again {
+            Err(Unmade::ForNow(why) | Unmade::Lost(why)) => match again {
                 Some(again) => NoIndex::NotNow { why, again },
                 None => NoIndex::Never(Why::Hindered(format!(
                     "{why}; it was tried {TRIES} times"
                 ))),
             },
         };
-        if !self.shelf.put_off(commit, base, again)? {
+        if is_lost {
+            self.shelf.keep_lost(commit, base, (why, again))?;
+        } else if !self.shelf.put_off(commit, base, again)? {
             self.shelf.keep_none(commit, base, why)?;
         }
         Ok(Ended::Answered)
@@ -940,7 +984,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
             kept = kept.and(self.watched(repo).trace());
         }
         kept = kept.and(judged.map(drop));
-        let mut tried = BTreeSet::new();
+        let mut tried = Tried::new();
         let first = Round::First;
         let time = Passing {
             began: now,
@@ -1039,6 +1083,7 @@ impl<G: GitHub> CallersIndex<G> {
     /// Keeps what the settings say now of the indexes of each of `repos`, for the builds that follow. No other machine reads a
     /// repository with submodules.
     fn keep_settings(&self, repos: &BTreeSet<Repo>) -> Result<(), CallersIndexError> {
+        let sum = self.compiler.settings_sum();
         for (repo, mut read_by) in self.compiler.settings(repos) {
             let shelf = Shelf::of(&self.state, &repo);
             if read_by.target.is_some() {
@@ -1052,6 +1097,9 @@ impl<G: GitHub> CallersIndex<G> {
                 }
             }
             shelf.keep_settings(&read_by)?;
+            if let Some(sum) = &sum {
+                shelf.settings_are(sum)?;
+            }
         }
         Ok(())
     }
@@ -1191,11 +1239,12 @@ impl<G: GitHub> CallersIndex<G> {
     }
 
     /// Builds the head of each open request of ours that is due in `round` and not among `tried`, in the order that [`Waiting::ours`]
-    /// gives before each build: one that comes while another is built has its turn too. What no build needs any more goes
-    /// before each as well, since in a busy hour one always comes.
+    /// gives before each build: one that comes while another is built has its turn too, and so has one that was lost and whose
+    /// cause was seen gone since its try began. What no build needs any more goes before each as well, since in a busy hour one
+    /// always comes.
     fn build_ours(
         &mut self,
-        (turns, tried): (&mut Turns, &mut BTreeSet<Head>),
+        (turns, tried): (&mut Turns, &mut Tried),
         round: Round,
         named: &Named,
         time: &Passing,
@@ -1219,7 +1268,9 @@ impl<G: GitHub> CallersIndex<G> {
             }
             let waits = |one: &&UnderReview| {
                 self.mains.last(one.name.repo()).is_some()
-                    && !tried.contains(&Head::of(one))
+                    && tried.get(&Head::of(one)).is_none_or(|mended| {
+                        self.watched(one.name.repo()).is_freed(one, *mended)
+                    })
             };
             let left: Vec<_> = due.of(round).iter().filter(waits).collect();
             // The end of the push's build brings the next look.
@@ -1237,11 +1288,12 @@ impl<G: GitHub> CallersIndex<G> {
             });
             kept = kept.and(turns.save().map_err(CallersIndexError::from));
             let watched = self.watched(repo);
+            let mended = watched.shelf().conditions()?.mended;
             let began = Instant::now();
             let build = || watched.build_request(next, now);
             let built = self.heard.ends.during_own(build);
             if !matches!(built, Ok(Ended::Stopped)) {
-                tried.insert(head);
+                tried.insert(head, mended);
                 self.heard.drafts.ring();
             }
             kept = kept.and(built.map(drop));
@@ -1335,7 +1387,7 @@ impl<G: GitHub> CallersIndex<G> {
     /// of the others back.
     fn build_pointed(
         &mut self,
-        (turns, tried): (&mut Turns, &mut BTreeSet<Head>),
+        (turns, tried): (&mut Turns, &mut Tried),
         named: &Named,
         time: &Passing,
     ) -> Result<(), CallersIndexError> {
@@ -1550,6 +1602,19 @@ impl<G: GitHub> Watched<'_, G> {
             copy.hold(&commits)?;
         }
         Ok(gone)
+    }
+
+    /// Whether the head of `request`, one of ours, or the commit that it is compared with was lost, and the cause was seen gone
+    /// since it was `mended` last.
+    fn is_freed(&self, request: &UnderReview, mended: Option<Timestamp>) -> bool {
+        let shelf = self.shelf();
+        let freed = shelf.conditions().and_then(|conditions| {
+            Ok(conditions.mended != mended && shelf.is_freed(&request.head)?)
+        });
+        freed.unwrap_or_else(|error| {
+            tracing::warn!(repo = %self.repo, %error, "a lost head waits for the next pass");
+            false
+        })
     }
 
     /// Fetches the branch `main` alone: its newest commit.

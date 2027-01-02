@@ -56,6 +56,9 @@ pub struct ServerTable {
 }
 
 impl ServerTable {
+    /// The file's name in the build folder.
+    pub const FILE: &str = FILE;
+
     /// The table in `build`; none without the file.
     pub fn of(build: &Build) -> Result<Option<ServerTable>, TableError> {
         let Some(table) = build.read_if_there::<ServerTable>(FILE)? else {

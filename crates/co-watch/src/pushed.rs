@@ -443,7 +443,9 @@ impl PushBuilds {
         }
         let read = ToRead::of(base, shelf.read_by());
         let made = self.compiler.index(repo, place, copy, read);
-        if let Err(why @ (Unmade::ForNow(_) | Unmade::Stopped)) = &made {
+        if let Err(why) = &made
+            && why.may_pass()
+        {
             tracing::warn!(%repo, %base, %why, "a base was not read");
             return Ok(false);
         }
@@ -589,7 +591,9 @@ impl PushBuilds {
         };
         drop(copy);
         // What may pass is not kept: the head of the request is tried again at once.
-        if let Err(why @ (Unmade::ForNow(_) | Unmade::Stopped)) = &made {
+        if let Err(why) = &made
+            && why.may_pass()
+        {
             return Ok(Looked::NotHere(why.to_string()));
         }
         let built = Built {

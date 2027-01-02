@@ -228,7 +228,7 @@ fn a_full_disk_gets_back_what_every_build_left() -> Outcome {
         )
         .expect_err("the disk is full");
     assert!(
-        matches!(&why, Unmade::ForNow(why) if why.ends_with("no build starts with fewer than 1000000002")),
+        matches!(&why, Unmade::Lost(why) if why.ends_with("no build starts with fewer than 1000000002")),
         "{why}"
     );
     for folder in left {

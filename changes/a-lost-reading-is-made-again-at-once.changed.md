@@ -1,0 +1,3 @@
+- **A commit whose reading was lost is read again as soon as the cause is gone:** once another reading of its repository ends well, or
+  `compiles.toml` or `server.toml` changes, ready requests first. Where neither happens it waits an hour, as before, and it is tried five
+  times at the most.

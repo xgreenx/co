@@ -66,6 +66,7 @@ pub use sent::{
 pub use shelf::{
     Brought,
     CodeShelves,
+    Conditions,
     LastRecord,
     Look,
     NO_BASE,
