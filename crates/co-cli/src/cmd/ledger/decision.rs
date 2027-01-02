@@ -90,7 +90,6 @@ use co_review::{
     split::SplitAnswer,
 };
 use co_store::{
-    log::LogRow as _,
     order::Subtask,
     roster::{
         Directory,
