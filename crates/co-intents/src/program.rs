@@ -32,6 +32,7 @@ use std::{
     collections::{
         BTreeSet,
         HashMap,
+        HashSet,
     },
     rc::Rc,
 };
@@ -65,7 +66,9 @@ pub(crate) struct Code<'f> {
     given: OnceCell<Vec<Vec<(usize, usize)>>>,
     /// The calls that are lent a local.
     put: OnceCell<HashMap<usize, BTreeSet<usize>>>,
-    perhaps: OnceCell<Vec<(Spot, Place<&'f str>)>>,
+    perhaps: OnceCell<HashMap<usize, Vec<Perhaps<'f>>>>,
+    /// Whether the call at the end of each block runs a function of ours, as far as its name tells.
+    ours: OnceCell<Vec<bool>>,
     /// What may lie in each local that was asked about.
     held: RefCell<HashMap<usize, Rc<Held<'f>>>>,
     runs: OnceCell<(BTreeSet<Spot>, Option<String>)>,
@@ -74,8 +77,6 @@ pub(crate) struct Code<'f> {
 /// What may lie in a local.
 #[derive(Default)]
 pub(crate) struct Held<'f> {
-    /// The places that whoever has it may change.
-    pub(crate) lent: BTreeSet<Place<&'f str>>,
     /// The functions and closures that whoever has it may run.
     pub(crate) runs: BTreeSet<&'f str>,
     /// The functions that are not the language's and answered something of it.
@@ -84,12 +85,22 @@ pub(crate) struct Held<'f> {
     pub(crate) untold: bool,
 }
 
+/// Where something may be changed through a borrow that is not followed, and what.
+pub(crate) type Perhaps<'f> = (Spot, Rc<Place<&'f str>>);
+
+/// What a local is given that may be changed through it.
+#[derive(Default)]
+struct Lends<'c, 'f> {
+    /// What it borrows itself.
+    places: Vec<&'c Place<&'f str>>,
+    /// The locals that it is given and that may hold a borrow.
+    through: Vec<usize>,
+}
+
 /// A local on the way to what another one holds.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Way {
     local: usize,
-    /// Whether all on the way to it may hold a borrow.
-    holds: bool,
     /// Whether it went into a closure, or into a function of ours, whose answer is looked at by itself.
     taken: bool,
 }
@@ -257,8 +268,8 @@ impl<'f> Code<'f> {
         {
             times[to.local] += 2;
         }
-        for (_, place) in self.perhaps() {
-            times[place.local] += 2;
+        for local in self.perhaps.get_or_init(|| self.all_perhaps()).keys() {
+            times[*local] += 2;
         }
         for (times, once) in times.iter().zip(&mut once) {
             if *times != 1 {
@@ -375,7 +386,6 @@ impl<'f> Code<'f> {
         let mut held = Held::default();
         let first = Way {
             local,
-            holds: true,
             taken: false,
         };
         let mut seen = BTreeSet::from([first]);
@@ -409,11 +419,9 @@ impl<'f> Code<'f> {
                 held.untold |= !taken && place.field().is_some();
                 let next = Way {
                     local: place.local,
-                    holds: way.holds && self.locals()[place.local].holds,
                     taken,
                 };
                 let more = Way {
-                    holds: true,
                     taken: false,
                     ..next
                 };
@@ -425,41 +433,33 @@ impl<'f> Code<'f> {
         held
     }
 
-    /// Takes into `held` what is lent and may run where a local is given something, and answers what it is given, and whether
+    /// Takes into `held` what may run where a local is given something, and answers what it is given, and whether
     /// that went into a closure or a function of ours.
     fn holding(
         &self,
         held: &mut Held<'f>,
-        (block, at): (usize, usize),
+        (number, at): (usize, usize),
         way: Way,
     ) -> (&[Value<&'f str>], bool) {
-        let block = &self.blocks()[block];
+        let block = &self.blocks()[number];
         match (block.writes.get(at), &block.end) {
             (Some(write), _) => {
-                match (&write.makes, write.of.as_slice()) {
-                    (Makes::Borrow, [Value::Place(of)])
-                        if way.holds && self.changes(&write.to) =>
-                    {
-                        held.lent.insert(of.clone());
-                    }
-                    (Makes::Closure(path), _) => {
+                match &write.makes {
+                    Makes::Closure(path) => {
                         held.runs.insert(path);
                     }
-                    (Makes::Untold, _) => held.untold |= !way.taken,
-                    (
-                        Makes::Borrow
-                        | Makes::Same
-                        | Makes::Made(_)
-                        | Makes::Tuple
-                        | Makes::VariantOf(_)
-                        | Makes::Computed,
-                        _,
-                    ) => {}
+                    Makes::Untold => held.untold |= !way.taken,
+                    Makes::Borrow
+                    | Makes::Same
+                    | Makes::Made(_)
+                    | Makes::Tuple
+                    | Makes::VariantOf(_)
+                    | Makes::Computed => {}
                 }
                 (&write.of, matches!(write.makes, Makes::Closure(_)))
             }
             (None, End::Call(call)) => {
-                let ours = !names::is_language(call.real);
+                let ours = self.is_ours(number);
                 if !way.taken && ours {
                     held.answered.insert(call.real);
                 }
@@ -477,12 +477,15 @@ impl<'f> Code<'f> {
         }
     }
 
-    /// Where something may be changed through a borrow that leads to several places or came out of a call, and what.
-    pub(crate) fn perhaps(&self) -> &[(Spot, Place<&'f str>)] {
-        self.perhaps.get_or_init(|| self.all_perhaps())
+    /// Where this local or a part of it may be changed through a borrow that leads to several places or came out of a call,
+    /// and what.
+    pub(crate) fn perhaps(&self, local: usize) -> &[Perhaps<'f>] {
+        let all = self.perhaps.get_or_init(|| self.all_perhaps());
+        all.get(&local).map_or(&[], Vec::as_slice)
     }
 
-    fn all_perhaps(&self) -> Vec<(Spot, Place<&'f str>)> {
+    /// The same of all locals.
+    fn all_perhaps(&self) -> HashMap<usize, Vec<Perhaps<'f>>> {
         let writes = self.writes().filter_map(|(block, at, write)| {
             let through = write.to.steps.contains(&Step::Behind);
             through.then_some((block, at, &write.to))
@@ -498,18 +501,93 @@ impl<'f> Code<'f> {
                 .chain(result.then_some(&call.result))
                 .map(move |place| (block, at, place))
         });
-        let mut all = Vec::new();
+        let mut all: HashMap<usize, Vec<Perhaps<'f>>> = HashMap::new();
+        let mut lends: HashMap<usize, Lends<'_, 'f>> = HashMap::new();
+        let mut lent: HashMap<usize, Vec<Rc<Place<&'f str>>>> = HashMap::new();
         for (block, at, place) in writes.chain(calls) {
             // What a borrow of one place changes is followed; what that one holds is not.
             let sure = self.borrows().get(&place.local);
             let from = sure.map_or(place.local, |sure| sure.local);
             let spot = Spot { body: 0, block, at };
             if self.locals()[from].holds {
-                let held = self.held(from);
-                all.extend(held.lent.iter().map(|place| (spot, place.clone())));
+                let places = lent
+                    .entry(from)
+                    .or_insert_with(|| self.lent_through(from, &mut lends));
+                for place in places {
+                    all.entry(place.local)
+                        .or_default()
+                        .push((spot, Rc::clone(place)));
+                }
             }
         }
         all
+    }
+
+    /// The places that whoever has a local may change, in their order.
+    fn lent_through<'c>(
+        &'c self,
+        local: usize,
+        lends: &mut HashMap<usize, Lends<'c, 'f>>,
+    ) -> Vec<Rc<Place<&'f str>>> {
+        let mut places = BTreeSet::new();
+        let mut seen = HashSet::from([local]);
+        let mut todo = vec![local];
+        while let Some(local) = todo.pop() {
+            let lends = lends.entry(local).or_insert_with(|| self.lends_by(local));
+            places.extend(lends.places.iter().copied());
+            let new = lends.through.iter().filter(|local| seen.insert(**local));
+            todo.extend(new);
+        }
+        places.into_iter().cloned().map(Rc::new).collect()
+    }
+
+    /// What a local is given that may be changed through it.
+    fn lends_by(&self, local: usize) -> Lends<'_, 'f> {
+        let mut lends = Lends::default();
+        let mut through = BTreeSet::new();
+        let mut take = |value: &Value<&'f str>| {
+            if let Value::Place(place) = value
+                && self.locals()[place.local].holds
+            {
+                through.insert(place.local);
+            }
+        };
+        for (block, at) in self.given_at(local) {
+            let block = &self.blocks()[*block];
+            if let Some(write) = block.writes.get(*at) {
+                if let (Makes::Borrow, [Value::Place(of)]) =
+                    (&write.makes, write.of.as_slice())
+                    && self.changes(&write.to)
+                {
+                    lends.places.push(of);
+                }
+                write.of.iter().for_each(&mut take);
+            } else if let End::Call(call) = &block.end {
+                call.args.iter().for_each(&mut take);
+            }
+        }
+        if self.locals()[local].holds {
+            self.put_into(local).for_each(&mut take);
+        }
+        lends.through = through.into_iter().collect();
+        lends
+    }
+
+    /// Whether the call at the end of a block runs a function of ours, as far as its name tells.
+    fn is_ours(&self, block: usize) -> bool {
+        let all = self.ours.get_or_init(|| {
+            let blocks = self.blocks().iter();
+            let ours = blocks.map(|block| match &block.end {
+                End::Call(call) => !names::is_language(call.real),
+                End::Switch { .. }
+                | End::Drop { .. }
+                | End::Go(_)
+                | End::Return
+                | End::Dead => false,
+            });
+            ours.collect()
+        });
+        all[block]
     }
 
     /// What each borrow in this body that may change something borrows, where that is one place.
@@ -602,6 +680,7 @@ impl<'f> Program<'f> {
                 given: OnceCell::new(),
                 put: OnceCell::new(),
                 perhaps: OnceCell::new(),
+                ours: OnceCell::new(),
                 held: RefCell::new(HashMap::new()),
                 once: OnceCell::new(),
                 runs: OnceCell::new(),

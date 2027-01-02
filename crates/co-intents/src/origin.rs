@@ -1250,7 +1250,7 @@ impl<'f> Code<'f> {
         at: Spot,
         place: &'l Place<&'f str>,
     ) -> impl Iterator<Item = Spot> + use<'c, 'l, 'f> {
-        let all = self.perhaps().iter();
+        let all = self.perhaps(place.local).iter();
         let all = all.filter(|(_, of)| of.meets(place));
         all.filter_map(move |(spot, _)| {
             let spot = Spot {
