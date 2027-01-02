@@ -415,7 +415,7 @@ impl Answers {
     }
 
     /// What happened without it: a line of the session that is not its source already, else what the writer says, else the
-    /// source itself, where that is a step of the session or a decision.
+    /// source itself, where that is a step of the session, or a decision.
     pub fn without(&self) -> Result<Harm, Wrong> {
         if self.first(Field::Without).is_none() {
             return self.harm();
@@ -444,12 +444,16 @@ impl Answers {
             Shows::Told(line) => Some(*line),
             Shows::At(..) => None,
         });
+        let decision = proofs.iter().find_map(|shows| match shows {
+            Shows::At(Said::Decision(id), _) => Some(*id),
+            _ => None,
+        });
         let apart = session.filter(|_| source != Some(Said::Session));
-        match (apart, told, session, source) {
+        match (apart, told, session, decision) {
             (Some(words), ..) | (None, None, Some(words), _) => Ok(quoted(words)),
             (None, Some(line), ..) => Ok(Harm::Line(Line::of(line))),
-            (None, None, None, Some(Said::Decision(id))) => Ok(Harm::Said(id)),
-            (None, None, None, None) => Err(Field::Proof.wrong("it has no answer")),
+            (None, None, None, Some(id)) => Ok(Harm::Said(id)),
+            _ if proofs.is_empty() => Err(Field::Proof.wrong("it has no answer")),
             _ => Err(Field::Proof.wrong(
                 "nothing says what went wrong without the note: add a second line `proof`, a sentence on it",
             )),

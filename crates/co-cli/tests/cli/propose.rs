@@ -119,6 +119,7 @@ struct Member {
     closed: ClosedTasks,
     github: FakeGitHub,
     told: ToldLines,
+    works_on: Vec<String>,
 }
 
 impl Member {
@@ -141,6 +142,7 @@ impl Member {
             closed: Build::compiled().closed_tasks()?,
             github,
             told: ToldLines::default(),
+            works_on: Vec::new(),
         })
     }
 
@@ -190,6 +192,7 @@ impl Member {
                 by: Named,
             }),
             by: "dev-3".to_owned(),
+            works_on: self.works_on.clone(),
             now: NOW.parse().expect("a moment"),
         };
         let proposal = Proposal {
@@ -558,6 +561,37 @@ fn a_wrong_answer_in_plain_words_names_its_own_line() -> Outcome {
         "{refused}"
     );
     assert_eq!(member.notes()?.waiting().count(), 0);
+    Ok(())
+}
+
+/// Nothing of a task whose texts stay with its members becomes a note, and the refusal names neither. Breaks: look at the decision
+/// alone; or ask the questions of somebody who works there.
+#[test]
+fn nothing_of_a_closed_task_becomes_a_note() -> Outcome {
+    let mut member = Member::new()?;
+    let proved =
+        |by: &str| format!("text: It stays dry.\nwhen: I go down\nproof: {by}\n");
+    let forms = [
+        proved("P-0004"),
+        proved("ada/company/docs/git.md: merge main into\nproof: P-0004 was missed"),
+        proved("P-0001").replace("dry", "dry, as T-0008 found"),
+        format!("{GOOD}when: I go down to T-0008\n"),
+    ];
+    for form in &forms {
+        let refused = member.propose(form, true).expect_err(form);
+        let told = refused.reason();
+        assert!(told.contains("stay with its members"), "{form}: {told}");
+        assert!(
+            !told.contains("T-0008") && !told.contains("cellar"),
+            "{told}"
+        );
+    }
+    member.propose(&proved("P-0001"), true)?;
+    member.works_on = vec!["developer/work/T-0008/Cellar".to_owned()];
+    for body in ["It stays dry, too.", &proved("P-0001")] {
+        assert!(member.propose(body, true).is_err(), "{body}");
+    }
+    assert_eq!(member.notes()?.waiting().count(), 1);
     Ok(())
 }
 

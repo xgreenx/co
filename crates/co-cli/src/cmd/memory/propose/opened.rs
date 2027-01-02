@@ -10,13 +10,16 @@ use co_core::{
         ask,
     },
 };
-use co_ledger::notes::{
-    Notes,
-    Place,
-    Shown,
-    Source,
-    Standing,
-    Without,
+use co_ledger::{
+    decisions::Ledger,
+    notes::{
+        Notes,
+        Place,
+        Shown,
+        Source,
+        Standing,
+        Without,
+    },
 };
 use co_messages::envelope::ShowRoute;
 use co_reader::{
@@ -27,6 +30,7 @@ use co_store::store::ReadStore;
 
 use super::{
     have::Have,
+    kept::KeptTexts,
     witness::Steps,
 };
 use crate::{
@@ -73,6 +77,22 @@ impl Evidence {
             },
         };
         let standing = notes.note(id)?;
+        let ledger = Ledger::of(store)?;
+        let kept = KeptTexts {
+            closed: &closed,
+            decisions: &ledger,
+            daemon: opening.daemon,
+        };
+        let work = standing.note.task.as_deref();
+        if let Err(refusal) = kept
+            .admit_work(work)
+            .and_then(|()| kept.admit(&standing.note.form))
+        {
+            return Ok(Evidence {
+                kept: Some(refusal),
+                ..Evidence::default()
+            });
+        }
         let have = Have {
             company,
             store,

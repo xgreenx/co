@@ -2,6 +2,7 @@
 
 mod answers;
 mod have;
+mod kept;
 mod log;
 mod opened;
 mod sources;
@@ -54,6 +55,7 @@ use co_session::{
     transcript::Transcript,
 };
 use co_store::{
+    roster::Roster,
     stamp::UtcDay as _,
     store::Store,
 };
@@ -98,6 +100,7 @@ use answers::{
     Line,
     Said,
 };
+use kept::KeptTexts;
 use sources::Untold;
 use witness::{
     Asked,
@@ -390,6 +393,8 @@ pub struct Desk<'d> {
     pub workplace: Option<Workplace>,
     /// The member.
     pub by: String,
+    /// What its conversation works on, each by its name.
+    pub works_on: Vec<String>,
     /// The time.
     pub now: At,
 }
@@ -460,6 +465,10 @@ impl Proposal<'_> {
             folder,
             workplace,
             by: company.caller(store)?,
+            works_on: Roster::of(store)?
+                .works_on(&company.session()?.id)
+                .map(ToString::to_string)
+                .collect(),
             now: At::from(company.now()),
         };
         self.run(&desk, &checks)
@@ -470,6 +479,12 @@ impl Proposal<'_> {
     pub fn run(self, desk: &Desk<'_>, checks: &Checks<'_>) -> Result<String, Refusal> {
         // Before anything of it is kept, in a log too.
         refuse_secret([self.body], desk.screen.approvals)?;
+        let kept = KeptTexts {
+            closed: desk.screen.closed,
+            decisions: &checks.sources.decisions,
+            daemon: checks.sources.daemon,
+        };
+        kept.admit_work(self.task.iter().chain(&desk.works_on).map(String::as_str))?;
         let answers = Answers::from(self.body);
         if answers.only_the_note() {
             let wrong = answers.text().err();
@@ -499,6 +514,11 @@ impl Proposal<'_> {
                     fields: wrong.iter().map(|wrong| wrong.field.name()).collect(),
                 });
             }
+        })?;
+        kept.admit(&form).inspect_err(|_| {
+            desk.log(Outcome::Back {
+                fields: vec![answers.given_in(Field::Source).name()],
+            });
         })?;
         let told = match &event {
             None => String::new(),

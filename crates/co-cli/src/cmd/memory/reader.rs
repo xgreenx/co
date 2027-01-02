@@ -67,6 +67,8 @@ pub(crate) struct Evidence {
     pub(crate) fired: Option<u32>,
     /// Places where it fired.
     pub(crate) places: Vec<Opened>,
+    /// Why no reader may see the note, whatever it says; none when one may.
+    pub(crate) kept: Option<Refusal>,
 }
 
 /// The reader for one command's company.
@@ -132,6 +134,13 @@ impl<'c, 'a> NoteReader<'c, 'a> {
                 standing.state
             )));
         }
+        if let Some(why) = shown.kept {
+            let refused = Move::Ended {
+                why: Ending::Refused,
+            };
+            self.moves(store, id, refused, why.reason())?;
+            return out.print(format_args!("{id} is turned away: {}\n", why.reason()));
+        }
         let replaces = standing
             .note
             .form
@@ -194,6 +203,32 @@ impl<'c, 'a> NoteReader<'c, 'a> {
         self.move_note(store, (&asked, when), &judged, out)
     }
 
+    /// Moves the note `id` `to`, as the reader.
+    fn moves(
+        &self,
+        store: &Store,
+        id: NoteId,
+        to: Move,
+        because: &str,
+    ) -> Result<(), Refusal> {
+        let now = At::from(self.company.now());
+        let approvals = &self.company.config()?.approvals;
+        store.write(|write| {
+            let notes = Notes::of(write)?;
+            let moving = Moving {
+                to: to.clone(),
+                because,
+            };
+            let signature = Signature {
+                by: READER,
+                at: now,
+            };
+            let (_, line) = notes.move_to(id, moving, signature, approvals)?;
+            write.add_rows(&[line], "note read")?;
+            Ok::<_, Refusal>(())
+        })
+    }
+
     /// Moves the note `asked` about where `judged` puts it, and says so. A live one keeps the reader's topic beside what its
     /// writer named, so a question finds it too, and one whose event fell keeps what it says of `when` it matters.
     fn move_note(
@@ -238,22 +273,7 @@ impl<'c, 'a> NoteReader<'c, 'a> {
                 )
             }
         };
-        let now = At::from(self.company.now());
-        let approvals = &self.company.config()?.approvals;
-        store.write(|write| {
-            let notes = Notes::of(write)?;
-            let moving = Moving {
-                to: to.clone(),
-                because: &because,
-            };
-            let signature = Signature {
-                by: READER,
-                at: now,
-            };
-            let (_, line) = notes.move_to(id, moving, signature, approvals)?;
-            write.add_rows(&[line], "note read")?;
-            Ok::<_, Refusal>(())
-        })?;
+        self.moves(store, id, to, &because)?;
         match &judged.verdict {
             Verdict::Live { mended, fallen } => {
                 let why = match mended {

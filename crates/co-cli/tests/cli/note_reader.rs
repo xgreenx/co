@@ -297,8 +297,8 @@ fn a_note_that_passes_goes_live_and_one_that_does_not_ends_with_the_reason() -> 
     Ok(())
 }
 
-/// The reader sees the decision a note rests on, and of one that stays with a closed task's members only that it does.
-/// Break: print the line of either.
+/// The reader sees the decision a note rests on. A note on one that stays with a closed task's members is turned away before any
+/// session reads it. Break: hand it to the reader.
 #[test]
 fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
     let desk = Desk::open()?;
@@ -338,13 +338,14 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
         let done =
             desk.read(&Found::Sound.stream(r#""program":"","say":"","changes":[]"#))?;
         assert_eq!(done.status.code(), Some(0), "{done:?}");
-        let asked = fs::read_to_string(desk.folder("home/asked"))?;
+        let asked = fs::read_to_string(desk.folder("home/asked")).unwrap_or_default();
         assert_eq!(asked.contains("the cellar key"), shown, "{asked}");
-        assert_eq!(
-            asked.contains("it stays with the members of T-0008"),
-            !shown,
-            "{asked}"
-        );
+        assert_eq!(desk.note()?.0 == State::Live, shown);
+        if shown {
+            fs::remove_file(desk.folder("home/asked"))?;
+        } else {
+            assert_eq!(asked, "", "no session began");
+        }
     }
     Ok(())
 }
