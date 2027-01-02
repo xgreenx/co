@@ -464,10 +464,7 @@ impl<'p, 'f> Looks<'p, 'f> {
             of.several |= given.len() > 1;
             for (block, at) in given {
                 let values = of.takes_in(program, &code.blocks()[block], at);
-                let places = values.iter().filter_map(|value| match value {
-                    Value::Place(place) => Some(place),
-                    _ => None,
-                });
+                let places = values.iter().filter_map(Value::place);
                 for place in places {
                     of.places.insert(place.clone());
                     todo.extend(seen.insert(place.local).then_some(place.local));

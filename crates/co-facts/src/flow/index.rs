@@ -177,10 +177,7 @@ impl Inside<Name> {
         let values = writes().flat_map(|write| &write.of);
         let values =
             values.chain(calls().flat_map(|call| call.args.iter().chain(&call.by)));
-        let read = values.filter_map(|value| match value {
-            Value::Place(place) => Some(place),
-            _ => None,
-        });
+        let read = values.filter_map(Value::place);
         let mut times = BTreeMap::new();
         for place in given.chain(read) {
             *times.entry(place.local).or_insert(0) += 1;

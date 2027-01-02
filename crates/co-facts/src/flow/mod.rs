@@ -555,6 +555,14 @@ pub enum Value<T> {
 }
 
 impl<T> Value<T> {
+    /// The place that it is, where it is one.
+    pub fn place(&self) -> Option<&Place<T>> {
+        match self {
+            Self::Place(place) => Some(place),
+            Self::Function(_) | Self::Fixed(_) | Self::Named(_) | Self::Untold(_) => None,
+        }
+    }
+
     fn map<U>(&self, to: &mut impl FnMut(&T) -> U) -> Value<U> {
         match self {
             Self::Place(place) => Value::Place(place.map(to)),

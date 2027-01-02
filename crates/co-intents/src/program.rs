@@ -275,6 +275,28 @@ struct Way {
     taken: bool,
 }
 
+/// The walk from a local to all that may lie in it.
+struct HeldWalk<'f> {
+    held: Held<'f>,
+    /// Of each local, whether it was seen untaken and taken.
+    seen: Vec<[bool; 2]>,
+    todo: Vec<Way>,
+}
+
+impl HeldWalk<'_> {
+    /// Whether a local was not seen so; from now on it was. What was seen untaken told all that it tells taken.
+    fn is_new(&mut self, local: usize, taken: bool) -> bool {
+        let seen = &mut self.seen[local];
+        !seen[0] && !mem::replace(&mut seen[usize::from(taken)], true)
+    }
+
+    fn goes_to(&mut self, way: Way) {
+        if self.is_new(way.local, way.taken) {
+            self.todo.push(way);
+        }
+    }
+}
+
 /// What a call is lent and may change.
 pub(crate) struct Lent<'f> {
     /// The block that ends with the call.
@@ -611,56 +633,55 @@ impl<'f> Code<'f> {
     }
 
     fn all_held(&self, local: usize) -> Held<'f> {
-        let mut held = Held::default();
-        let first = Way {
+        let mut walk = HeldWalk {
+            held: Held::default(),
+            seen: vec![[false; 2]; self.locals().len()],
+            todo: Vec::new(),
+        };
+        walk.goes_to(Way {
             local,
             taken: false,
-        };
-        // Of each local, whether it was seen untaken and taken.
-        let mut seen = vec![[false; 2]; self.locals().len()];
-        seen[local][0] = true;
+        });
         // What is put somewhere is looked at once for all that it may lie in.
         let mut put = [Marks::default(), Marks::default()];
-        let mut todo = vec![first];
-        while let Some(way) = todo.pop() {
-            held.given |= !way.taken && (1..=self.facts.args).contains(&way.local);
+        while let Some(way) = walk.todo.pop() {
+            walk.held.given |= !way.taken && (1..=self.facts.args).contains(&way.local);
             let made = self.given_at(way.local).iter();
             let made = made.map(|(block, at)| Puts::Made(*block, *at));
             let put = &mut put[usize::from(way.taken)];
             for one in made.chain(self.put_into(way.local, put)) {
-                let (values, closure, by) = match one {
-                    Puts::Made(block, at) => {
-                        let (values, closure) = self.holding(&mut held, (block, at), way);
-                        (values, closure, None)
-                    }
-                    Puts::Given(block, by) => (self.args_of(block), false, Some(by)),
-                };
-                let taken = way.taken || closure;
-                for (arg, value) in values.iter().enumerate() {
-                    if by == Some(arg) {
-                        continue;
-                    }
-                    let Some(Place { local, .. }) = held.take(value, taken) else {
-                        continue;
-                    };
-                    // What was seen untaken told all that it tells taken.
-                    let seen = &mut seen[*local];
-                    if seen[0] || seen[usize::from(taken)] {
-                        continue;
-                    }
-                    seen[usize::from(taken)] = true;
-                    if let Some(known) = self.helds()[*local].get() {
-                        held.take_all(known, taken);
-                    } else {
-                        todo.push(Way {
-                            local: *local,
-                            taken,
-                        });
-                    }
-                }
+                self.goes_on(&mut walk, one, way);
             }
         }
-        held
+        walk.held
+    }
+
+    /// Goes from a local to what it is given at one place.
+    fn goes_on(&self, walk: &mut HeldWalk<'f>, one: Puts, way: Way) {
+        let (values, closure, by) = match one {
+            Puts::Made(block, at) => {
+                let (values, closure) = self.holding(&mut walk.held, (block, at), way);
+                (values, closure, None)
+            }
+            Puts::Given(block, by) => (self.args_of(block), false, Some(by)),
+        };
+        let taken = way.taken || closure;
+        let values = values.iter().enumerate();
+        for (_, value) in values.filter(|(arg, _)| by != Some(*arg)) {
+            let Some(place) = walk.held.take(value, taken) else {
+                continue;
+            };
+            match self.helds()[place.local].get() {
+                Some(known) if walk.is_new(place.local, taken) => {
+                    walk.held.take_all(known, taken);
+                }
+                Some(_) => {}
+                None => walk.goes_to(Way {
+                    local: place.local,
+                    taken,
+                }),
+            }
+        }
     }
 
     /// Takes into `held` what may run where a local is given something, and answers what it is given, and whether
@@ -792,11 +813,8 @@ impl<'f> Code<'f> {
             }
             for lends in [&*by_name, &by_others] {
                 places.extend(lends.places.iter().copied());
-                for local in &lends.through {
-                    if !mem::replace(&mut seen[*local], true) {
-                        todo.push(*local);
-                    }
-                }
+                let new = lends.through.iter();
+                todo.extend(new.filter(|local| !mem::replace(&mut seen[**local], true)));
             }
         }
         let others = places.into_iter().filter(|place| place.local != first);

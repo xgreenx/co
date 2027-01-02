@@ -228,7 +228,8 @@ impl<'f> Code<'f> {
             let (to, known) = to[local].get_or_insert_with(|| {
                 let given = self.given_at(local).iter();
                 let given = given.flat_map(|(block, at)| self.given_by(*block, *at));
-                (given.filter_map(place_of).collect(), Marks::default())
+                let to = given.filter_map(Value::place).map(|place| place.local);
+                (to.collect(), Marks::default())
             });
             let marks = mem::take(&mut into[local]);
             for number in known.take_each(&put.taken(&marks, of)) {
@@ -236,10 +237,15 @@ impl<'f> Code<'f> {
                 match one.by {
                     Way::Written(at) => {
                         let values = self.given_by(one.block, at).iter();
-                        to.extend(values.filter_map(place_of));
+                        to.extend(
+                            values.filter_map(Value::place).map(|place| place.local),
+                        );
                     }
                     Way::Lent { arg, .. } => {
-                        to.extend(self.beside(one.block, arg).filter_map(place_of));
+                        let values = self.beside(one.block, arg);
+                        to.extend(
+                            values.filter_map(Value::place).map(|place| place.local),
+                        );
                     }
                 }
             }
@@ -322,11 +328,4 @@ impl Put {
 fn may_lie(values: &[Value<&str>]) -> bool {
     let mut values = values.iter();
     values.any(|value| !matches!(value, Value::Fixed(_) | Value::Named(_)))
-}
-
-fn place_of(value: &Value<&str>) -> Option<usize> {
-    match value {
-        Value::Place(place) => Some(place.local),
-        Value::Function(_) | Value::Fixed(_) | Value::Named(_) | Value::Untold(_) => None,
-    }
 }
