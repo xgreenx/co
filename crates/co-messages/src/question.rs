@@ -9,6 +9,7 @@ use std::{
 use co_core::{
     At,
     DecisionId,
+    DifferenceId,
     Instead,
     MemberName,
     PointId,
@@ -27,6 +28,7 @@ use co_core::{
     },
 };
 use co_ledger::decisions::{
+    DifferenceStates,
     RowName,
     RowNameError,
 };
@@ -233,6 +235,36 @@ impl Change {
             told: Vec::new(),
         })
     }
+}
+
+/// `question.differ`: whether something may be done otherwise than an order of the owner's says, which the owner alone
+/// answers. Asked again it gives the question that is out.
+pub struct DifferRoute;
+
+impl Route for DifferRoute {
+    const NAME: &'static str = "question.differ";
+    type Ask = Differ;
+    type Answer = QuestionId;
+}
+
+/// A difference to put to the owner: the ledger holds what it says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Differ {
+    /// The difference.
+    pub difference: DifferenceId,
+    /// The task that the question stands under, and the row that waits for it.
+    pub about: About,
+}
+
+/// `question.states`: how differences from the owner's orders stand, whoever asks and whatever task they are of: bare, with
+/// none of their words.
+pub struct StatesRoute;
+
+impl Route for StatesRoute {
+    const NAME: &'static str = "question.states";
+    type Ask = Vec<DifferenceId>;
+    type Answer = DifferenceStates;
+    const WRITES: bool = false;
 }
 
 /// Where a question is now.

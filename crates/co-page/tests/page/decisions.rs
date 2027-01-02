@@ -55,6 +55,7 @@ pub(crate) fn cart() -> Draft {
         task: Some("T-0001".into()),
         source: "chat:1".parse().expect("a source"),
         supersedes: None,
+        owes_word: false,
         reach: None,
         word: None,
         message: None,

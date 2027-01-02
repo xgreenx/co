@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 
+use co_cli::cmd::hook::long::Whole;
 use co_core::{
     Config,
     Decision,
@@ -59,9 +60,11 @@ use co_messages::{
     send::Sending,
 };
 use co_review::kept::{
+    Given,
     Kept,
     Known,
     Look,
+    mark,
 };
 use co_store::{
     roster::{
@@ -1344,26 +1347,53 @@ fn the_first_call_records_a_verdict_and_brings_what_people_wrote() {
     assert!(said.contains(&left), "{said}");
 }
 
-/// The change was laid in the auditor's chat in one part. Breaks: say nothing of a shortened chat to whoever reads the verdict, to its
-/// writer or to the lead; say it of a chat that holds the change, or of one that had it printed again since; or take the look at another
-/// commit for one at this; say it where only a look that a subagent read is missing; or end its writer's turn over it.
+/// The change was laid in the auditor's chat in one part. Breaks: take a verdict from a chat that lost the change, or lost another commit
+/// of it and never had this one, or one that was laid behind an earlier compaction and that nobody wrote down; or refuse one from a chat that holds it: printed again since, kept by the compaction or laid behind
+/// it, or where only a look that a subagent read is missing; or take one where the file of what the chat was given does not read.
 #[test]
-fn a_verdict_says_that_the_chat_was_shortened_behind_the_change()
--> Result<(), Box<dyn Error>> {
+fn no_verdict_is_taken_from_a_summary() -> Result<(), Box<dyn Error>> {
     const COMPACTED: &str = "{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n";
+    /// The case in which the file of what the chat was given is cut off.
+    const UNREAD: &str = "{}\n";
+    const REVIEW: &str = "the whole change\n";
     let other = "b".repeat(40);
+    let laid = Whole(REVIEW.to_owned()).to_string();
+    let laid = serde_json::to_string(&laid)?;
+    let laid = format!(
+        "{{\"type\":\"user\",\"message\":{{\"content\":[{{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_1\",\"content\":{laid}}}]}}}}\n"
+    );
+    let laid_again = format!("{COMPACTED}{laid}");
+    let lost_again = format!("{laid}{COMPACTED}");
     // The change was printed when the transcript had each of these lengths.
     let first = 3;
     let again = first + COMPACTED.len();
-    for (head, behind, lengths, for_another, is_told) in [
-        (HEAD, "", vec![first], false, false),
-        (HEAD, "", vec![], false, false),
-        (HEAD, COMPACTED, vec![first], false, true),
-        (HEAD, COMPACTED, vec![first, again], false, false),
-        (HEAD, "", vec![first], true, false),
-        (HEAD, COMPACTED, vec![first], true, true),
-        (&*other, COMPACTED, vec![first], false, false),
+    let at = |length: usize| Some(Given::At(length as u64));
+    for (head, behind, lengths, for_another, given, is_taken) in [
+        (HEAD, "", vec![first], false, None, true),
+        (HEAD, "", vec![], false, None, true),
+        (HEAD, COMPACTED, vec![first], false, None, false),
+        (HEAD, COMPACTED, vec![first, again], false, None, true),
+        (HEAD, &*laid_again, vec![first], false, None, true),
+        (HEAD, &*lost_again, vec![first], false, None, false),
+        (
+            HEAD,
+            &*lost_again,
+            vec![],
+            false,
+            Some(Given::Relaid),
+            false,
+        ),
+        // Its compaction did not take place.
+        (HEAD, "", vec![], false, Some(Given::Relaid), false),
+        // Its reader read it from a file, before the compaction or behind it.
+        (HEAD, COMPACTED, vec![], false, at(first), false),
+        (HEAD, COMPACTED, vec![], false, at(again), true),
+        (HEAD, "", vec![first], true, None, true),
+        (HEAD, COMPACTED, vec![first], true, None, false),
+        (&*other, COMPACTED, vec![first], false, None, false),
+        (HEAD, UNREAD, vec![first], false, None, false),
     ] {
+        let case = format!("{head}, {behind}, {lengths:?}, {for_another}, {given:?}");
         let spoken = Spoken::new();
         let home = Home::at(spoken.desk.case.home.path());
         let conversation = spoken.desk.conversation.clone().ok_or("a conversation")?;
@@ -1371,49 +1401,54 @@ fn a_verdict_says_that_the_chat_was_shortened_behind_the_change()
             head: commit_id(head),
             base: commit_id(HEAD),
             known: Known::default(),
-            parts: vec![["a-mark".to_owned()].into()],
+            parts: vec![[mark(REVIEW)].into()],
             words: Default::default(),
+            given,
         };
         let file = format!("{}-9.json", REPO.replace('/', "-"));
         let another = Look {
             parts: vec![["another-mark".to_owned()].into()],
             ..look.clone()
         };
-        let kept = match for_another {
-            true => Kept {
-                before: Some(look),
-                last: another,
-            },
-            false => Kept {
-                before: None,
-                last: look,
-            },
+        let looks = match for_another {
+            true => vec![look, another],
+            false => vec![look],
         };
-        kept.write(&home.cache("co/looks").join(&conversation).join(file))?;
+        let file = home.cache("co/looks").join(&conversation).join(file);
+        Kept { looks }.write(&file)?;
         fs::write(&spoken.transcript, format!("{{}}\n{behind}"))?;
         let seen: String = lengths
             .iter()
-            .map(|length| format!("{{\"mark\":\"a-mark\",\"length\":{length}}}\n"))
+            .map(|length| {
+                format!("{{\"mark\":\"{}\",\"length\":{length}}}\n", mark(REVIEW))
+            })
             .collect();
         fs::create_dir_all(home.cache("co/seen"))?;
         fs::write(home.cache("co/seen").join(&conversation), seen)?;
 
-        spoken.desk.inbox("team-lead");
-        let (left, said) = spoken.approves();
-        let task = spoken
-            .desk
-            .case
-            .folder
-            .store()
-            .load(&spoken.desk.case.task)?;
-        let given = task.verdicts().next_back().ok_or("a verdict")?;
-        assert_eq!(given.body.from_summary, is_told, "{said}");
-        assert_eq!(left == Leaves::More, is_told, "{said}");
-        assert_eq!(said.contains("This chat was shortened"), is_told, "{said}");
-        let thread = fs::read_to_string(spoken.desk.thread())?;
-        assert_eq!(thread.contains("from a summary: "), is_told, "{thread}");
-        let inbox = spoken.desk.inbox("team-lead").join("\n");
-        assert_eq!(inbox.contains("approve on "), is_told, "{inbox}");
+        let given = || -> Result<usize, Box<dyn Error>> {
+            let case = &spoken.desk.case;
+            Ok(case.folder.store().load(&case.task)?.verdicts().count())
+        };
+        if behind == UNREAD {
+            fs::write(&file, "{")?;
+        }
+        let before = given()?;
+        spoken.fills(&[(r#""components": []"#, HELD)]);
+        let line = ["approve", "--sha", HEAD, "--checks", "not-critical"];
+        let (handed, said) = spoken.hands_in(&line);
+        assert_eq!(given()? - before, usize::from(is_taken), "{case}: {said}");
+        match handed {
+            Ok(_) => assert!(is_taken, "{case}"),
+            Err(why) => {
+                let why = why.to_string();
+                assert!(!is_taken, "{case}: {why}");
+                assert!(
+                    why.contains(&format!("`co pr take {URL}` prints it again")),
+                    "{why}"
+                );
+            }
+        }
     }
     Ok(())
 }

@@ -55,6 +55,7 @@ use crate::{
         Rewrite,
     },
     split::SplitAnswer,
+    worded::WordAnswer,
 };
 
 /// A file of new features, and whose work they are.
@@ -415,6 +416,7 @@ impl Company<'_> {
         task_id: &TaskId,
         new: &NewFeatures,
         split: SplitAnswer<'_>,
+        word: WordAnswer<'_>,
     ) -> Result<Vec<Planned>, CompanyError> {
         if new.task != Whose::Standing(task_id.clone()) {
             return Err(Refusal::new(format!(
@@ -424,7 +426,7 @@ impl Company<'_> {
             .into());
         }
         let store = self.store;
-        store.write(|write| self.write_features(write, task_id, (new, split), None))
+        store.write(|write| self.write_features(write, task_id, (new, split, word), None))
     }
 
     /// The features that words recorded for `own` name: `stays`, which stand, and `new`, whose task is opened in
@@ -547,7 +549,7 @@ impl Company<'_> {
         &mut self,
         write: &mut Write<'_>,
         task_id: &TaskId,
-        (new, split): (&NewFeatures, SplitAnswer<'_>),
+        (new, split, word): (&NewFeatures, SplitAnswer<'_>, WordAnswer<'_>),
         decision: Option<DecisionId>,
     ) -> Result<Vec<Planned>, CompanyError> {
         if !write.load(task_id.as_str())?.open() {
@@ -571,6 +573,10 @@ impl Company<'_> {
                 base: None,
                 same: &[],
                 split,
+                word: match file {
+                    HandFile::Plan => word,
+                    _ => WordAnswer::Beside,
+                },
                 steps: match file {
                     HandFile::Plan => &steps,
                     _ => &[],

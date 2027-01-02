@@ -44,6 +44,7 @@ use co_fixtures::{
 use co_github::RunStand;
 use co_ledger::decisions::{
     Draft,
+    KeptLedger,
     RowName,
 };
 use co_messages::{
@@ -235,6 +236,7 @@ impl Desk {
             },
             store: Arc::clone(company.store().reading()),
             deciding: Arc::new(Deciding::by(Arc::new(Unasked), Arc::clone(&words))),
+            ledger: Arc::new(KeptLedger::of(Arc::clone(company.store().reading()))),
             build: company.build(),
         };
         let mail = WordMail {
@@ -404,6 +406,7 @@ fn sundays() -> Outcome<Awaited> {
 /// carries.
 pub(crate) fn asked(item: Awaited, ask: MessageId) -> Outcome<Vec<Record>> {
     let question = Question {
+        difference: None,
         id: "Q-0001".parse()?,
         at: item.at,
         asker: LEAD.into(),
@@ -471,6 +474,7 @@ fn told() -> Outcome<Told> {
             task: Some("T-0001".into()),
             source: "chat:1".parse()?,
             supersedes: supersedes.map(str::parse).transpose()?,
+            owes_word: false,
             reach: None,
             word: None,
             message: None,

@@ -52,6 +52,7 @@ impl Desk {
             task: None,
             source: "chat:1".parse()?,
             supersedes: None,
+            owes_word: false,
             reach: Some(Reach::of(level, ends)?),
             word: None,
             message: None,

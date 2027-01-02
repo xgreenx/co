@@ -1712,7 +1712,8 @@ pub struct Verdict {
     /// The rounds of the review, for one that was asked in rounds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rounds: Vec<ReviewRound>,
-    /// Whether it rests on a summary: the conversation of its reviewer was shortened behind the change.
+    /// Whether it rests on a summary: the conversation of its reviewer was shortened behind the change. Only older ones do: none
+    /// is taken of such a change any more.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub from_summary: bool,
 }

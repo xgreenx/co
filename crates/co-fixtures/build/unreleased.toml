@@ -31,6 +31,14 @@ by = "team-lead"
 switch = { file = "routing.toml", key = "asks_steps" }
 
 [[feature]]
+name = "what will be otherwise"
+does = "asks whoever records an order of the owner's or plans a row for it what will be otherwise than the words, and puts each difference to the owner before the work"
+why = "each order then costs its recorder a place for every sentence"
+needs = "rows that name their features, then `true`"
+by = "manager"
+switch = { file = "routing.toml", key = "asks_word" }
+
+[[feature]]
 name = "the next piece of work"
 does = "tells a member, as a turn ends, which piece of work is next"
 why = "the members of a new company have no rows yet"

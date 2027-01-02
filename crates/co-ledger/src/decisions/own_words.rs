@@ -142,7 +142,7 @@ impl Ledger {
     }
 
     /// What tells the message that `decision` stands on from every other.
-    fn stands_on(&self, decision: &Decision) -> String {
+    pub(crate) fn stands_on(&self, decision: &Decision) -> String {
         match (self.message_of(decision), &decision.word) {
             (Some(message), _) => message.id.to_string(),
             (None, Some(word)) => word.id.to_string(),

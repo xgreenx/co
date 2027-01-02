@@ -49,6 +49,7 @@ pub mod pressing;
 pub mod questions;
 pub mod readies;
 pub mod reads;
+pub mod relaying;
 pub mod removable;
 pub mod rests;
 pub mod ringer;

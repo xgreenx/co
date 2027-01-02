@@ -487,6 +487,7 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
             task: Some(task.to_owned()).filter(|task| !task.is_empty()),
             source: "chat:1".parse()?,
             supersedes: None,
+            owes_word: false,
             reach: None,
             keeps: None,
             wanted: None,
@@ -1110,6 +1111,7 @@ impl Desk {
     ) -> Outcome {
         let level = Level::Repository("ada/company".parse()?);
         let decision = Decision {
+            owes_word: false,
             id: "P-0001".parse()?,
             at: AT.parse()?,
             said: "2026-12-20".parse()?,

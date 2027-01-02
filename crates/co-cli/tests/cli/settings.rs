@@ -666,6 +666,30 @@ fn the_sizes_at_which_conversations_are_compacted_need_their_variable_and_hook()
     Ok(())
 }
 
+/// Break: ask for the hook for the size of a role alone, and a review is compacted where work is.
+#[test]
+fn a_later_size_for_reviews_needs_the_hook_too() -> Outcome {
+    let checkout = Checkout::open()?;
+    let roles = checkout.0.path().join("build/roles.toml");
+    let named = fs::read_to_string(&roles)?.replacen(
+        "[common]\n",
+        "[common]\ncompact_at = 400000\nreview_compact_at = 600000\n",
+        1,
+    );
+    fs::write(&roles, named)?;
+    let faults = checkout.faults()?.join("\n");
+    assert!(
+        faults.contains("prints it: PreCompact for auto: "),
+        "{faults}"
+    );
+    let said = checkout.said()?;
+    assert!(
+        said.contains("compacted at 400000 tokens, those of a review at 600000"),
+        "{said}"
+    );
+    Ok(())
+}
+
 /// Breaks: let co print more at once than a session shows, by a variable without its setting or by a lower setting; or refuse
 /// the two where they fit.
 #[test]
@@ -3203,6 +3227,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         "`only_read_by` of second-look.toml",
         "`asks_split` of routing.toml",
         "`asks_steps` of routing.toml",
+        "`asks_word` of routing.toml",
         "`next_piece` of routing.toml",
         "`news` of routing.toml",
         "`named_rows_free` of routing.toml",
@@ -3246,6 +3271,7 @@ fn a_switch_that_is_off_has_its_entry() -> Outcome {
         ("second-look.toml", "only_read_by"),
         ("routing.toml", "asks_split"),
         ("routing.toml", "asks_steps"),
+        ("routing.toml", "asks_word"),
         ("routing.toml", "next_piece"),
         ("routing.toml", "news"),
         ("routing.toml", "named_rows_free"),

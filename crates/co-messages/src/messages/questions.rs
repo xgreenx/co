@@ -8,6 +8,7 @@ use std::collections::{
 use co_core::{
     At,
     DecisionId,
+    DifferenceId,
     Lenient,
     QuestionId,
     TaskId,
@@ -18,6 +19,7 @@ use co_core::{
         Say,
     },
 };
+use co_ledger::decisions::DifferenceState;
 use co_store::raised::{
     Answer,
     Raised,
@@ -79,6 +81,9 @@ pub struct Question {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub told: Vec<Whom>,
+    /// The difference from an order of the owner's that it asks about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difference: Option<DifferenceId>,
 }
 
 impl Question {
@@ -98,6 +103,7 @@ impl Question {
             blocks: _,
             needs: _,
             told: _,
+            difference: _,
         } = self;
         let said = choices
             .iter()
@@ -327,6 +333,10 @@ pub struct Undecided {
     pub settles: String,
     /// The decision it replaces.
     pub replaces: Option<DecisionId>,
+    /// Whether it is one of the answers that the question offered.
+    pub chosen: bool,
+    /// The difference from an order that the question puts.
+    pub difference: Option<DifferenceId>,
     /// When it was given.
     pub at: At,
 }
@@ -352,6 +362,8 @@ pub struct Questions {
     /// The question that each item asked which is off the list.
     asked_on: BTreeMap<u32, QuestionId>,
     undecided: BTreeMap<QuestionId, Undecided>,
+    /// The newest question about each difference from an order.
+    on_difference: BTreeMap<DifferenceId, QuestionId>,
     last: Option<QuestionId>,
     changes: u64,
 }
@@ -361,6 +373,9 @@ impl Questions {
         let Asked { question, to, ask } = asked;
         self.changes += 1;
         self.last = self.last.max(Some(question.id));
+        if let Some(difference) = question.difference {
+            self.on_difference.insert(difference, question.id);
+        }
         self.open.insert(
             question.id,
             Open {
@@ -469,6 +484,7 @@ impl Questions {
             word,
             settles: Some(settles),
             replaces,
+            chose,
             ..
         } = &ended.how
         {
@@ -479,6 +495,8 @@ impl Questions {
                 word: *word,
                 settles: settles.clone(),
                 replaces: *replaces,
+                chosen: chose.is_some(),
+                difference: open.question.difference,
                 at: ended.at,
             };
             self.undecided.insert(ended.id, undecided);
@@ -504,6 +522,37 @@ impl Questions {
         };
         let asked = self.asked_on.get(&n).and_then(|id| self.past.get(id));
         asked.map_or(Answer::Wordless, |asked| asked.ended.how.answer())
+    }
+
+    /// The newest question about each difference, ended or not.
+    pub fn on_differences(&self) -> impl Iterator<Item = (DifferenceId, QuestionId)> {
+        self.on_difference.iter().map(|(of, id)| (*of, *id))
+    }
+
+    /// The newest question about `difference`, unless it was taken back.
+    pub fn about_difference(&self, difference: DifferenceId) -> Option<QuestionId> {
+        let id = self.on_difference.get(&difference)?;
+        let is_back = self
+            .past
+            .get(id)
+            .is_some_and(|past| self.answer(past) == Answer::TakenBack);
+        (!is_back).then_some(*id)
+    }
+
+    /// How `difference` stands with the owner, by the newest question about it.
+    pub fn stands(&self, difference: DifferenceId) -> DifferenceState {
+        let Some(id) = self.about_difference(difference) else {
+            return DifferenceState::NotAsked;
+        };
+        let past = self
+            .past
+            .get(&id)
+            .filter(|_| !self.on_items.contains_key(&id));
+        match past.map(|past| self.answer(past)) {
+            None => DifferenceState::Waits,
+            Some(answer) if answer.is_plainly(Answer::YES) => DifferenceState::Agreed,
+            Some(_) => DifferenceState::Refused,
+        }
     }
 
     /// The id the next question gets.

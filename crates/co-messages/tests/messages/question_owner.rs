@@ -27,6 +27,8 @@ use co_core::{
     Build,
     Config,
     DecisionId,
+    DifferenceId,
+    Instead,
     Limit,
     MemberName,
     Never,
@@ -61,12 +63,19 @@ use co_fixtures::{
 use co_ledger::decisions::{
     self,
     Decision,
+    Difference,
+    DifferenceState,
     Ends,
+    KeptLedger,
     Ledger,
     Level,
+    On,
+    Place as SentencePlace,
+    Placed,
     Reach,
     RowName,
     Wanted,
+    WordGiven,
 };
 use co_messages::{
     awaited::{
@@ -112,7 +121,11 @@ use co_messages::{
         Asking,
         Change,
         ChangeRoute,
+        Differ,
+        DifferRoute,
+        RaisedRoute,
         Reply,
+        StatesRoute,
         Whom,
     },
     send::Sending,
@@ -131,6 +144,7 @@ use co_store::{
     log::LogRow as _,
     raised::{
         self,
+        Raised,
         TellsQuestions,
     },
     settings::Settings,
@@ -206,6 +220,7 @@ pub(crate) fn questioning(
         sending,
         store: Arc::clone(folder.shared().reading()),
         deciding: Arc::new(Deciding::by(decides, words)),
+        ledger: Arc::new(KeptLedger::of(Arc::clone(folder.shared().reading()))),
         build: Build::compiled(),
     }
 }
@@ -479,6 +494,7 @@ impl Office {
                 task: Some(task.to_string()),
                 source: "chat:1".parse().expect("a source"),
                 supersedes: None,
+                owes_word: false,
                 reach: Some(reach.clone()),
                 word: None,
                 message: None,
@@ -956,6 +972,7 @@ fn no_member_gives_the_answer_that_ends_a_decision_of_the_owners() {
         ..
     } = office.kitchen.question();
     let question = Question {
+        difference: None,
         id,
         at: office.kitchen.desk.at(),
         asker: DEVELOPER.to_owned(),
@@ -2277,6 +2294,7 @@ fn a_point_built_otherwise_is_asked_of_the_owner_with_what_was_said()
         task: Some(task.to_string()),
         source: "chat:1".parse()?,
         supersedes: None,
+        owes_word: false,
         reach: None,
         keeps: None,
         wanted: Some(Wanted::Features(vec![feature.clone(), talk])),
@@ -2355,5 +2373,206 @@ fn a_point_built_otherwise_is_asked_of_the_owner_with_what_was_said()
     assert_eq!(said("yes"), None);
     office.answers(1, &item, "yes");
     assert_eq!((said("yes"), said("no")), (Some(true), Some(false)));
+    Ok(())
+}
+
+/// Puts each difference once. Breaks: take a yes with a condition for one; tell the words of an answered one; ask twice of one that is out or answered; take another word than yes for one; let one that
+/// was taken back stand as asked; tell its words to a member who may not read the order; or keep its question on the owner's
+/// list once its row is over.
+#[test]
+fn a_difference_from_an_order_is_asked_of_the_owner() -> Result<(), Box<dyn Error>> {
+    let office = Office::new();
+    office.kitchen.plan_of(&office.kitchen.task);
+    let task = &office.kitchen.task;
+    let menu = FeatureName {
+        task: Some(task.clone()),
+        name: "Menu".to_owned(),
+    };
+    let order = |id: &str, of: &str| -> Result<Decision, Box<dyn Error>> {
+        Ok(Decision {
+            id: id.parse()?,
+            at: "2026-12-01T10:00:00+00:00".parse()?,
+            said: "2026-12-01".parse()?,
+            words: "Print the menu. Sing.".to_owned(),
+            settles: "The menu is printed.".to_owned(),
+            task: Some(of.to_owned()),
+            source: "chat:1".parse()?,
+            supersedes: None,
+            owes_word: true,
+            reach: None,
+            keeps: None,
+            wanted: Some(Wanted::Features(vec![menu.clone()])),
+            parts: BTreeMap::new(),
+            named: Vec::new(),
+            word: None,
+            message: None,
+            question: None,
+            by: None,
+            asked: None,
+        })
+    };
+    let differs = |id: &str, proposed: &str| -> Result<Difference, Box<dyn Error>> {
+        Ok(Difference {
+            id: id.parse()?,
+            on: On::Sentence("Print the menu.".to_owned()),
+            instead: Instead {
+                proposed: proposed.to_owned(),
+                why: "the printer is late".to_owned(),
+            },
+            rows: vec![format!("{task}/Menu").parse()?],
+            not_built: false,
+        })
+    };
+    let word =
+        |order: &str, otherwise: Vec<Difference>| -> Result<WordGiven, Box<dyn Error>> {
+            Ok(WordGiven {
+                order: order.parse()?,
+                places: otherwise
+                    .iter()
+                    .filter(|one| one.not_built)
+                    .map(|one| Placed {
+                        sentence: "Sing.".to_owned(),
+                        place: SentencePlace::NotBuilt(one.id),
+                        left: vec!["Sing.".to_owned()],
+                    })
+                    .collect(),
+                otherwise,
+                again: Vec::new(),
+                dropped: Vec::new(),
+                rows: Vec::new(),
+                by: LEAD.to_owned(),
+                at: "2026-12-01T11:00:00+00:00".parse()?,
+            })
+        };
+    let given = [
+        differs("P-0001/d1", "a screen shows it")?,
+        differs("P-0001/d2", "a waiter says it")?,
+        differs("P-0001/d3", "nobody sees it")?,
+        Difference {
+            on: On::Sentence("Sing.".to_owned()),
+            rows: Vec::new(),
+            not_built: true,
+            ..differs("P-0001/d4", "it gets no work")?
+        },
+    ];
+    let lines = [
+        order("P-0001", task.as_str())?.log_line(),
+        order("P-0002", "T-0008")?.log_line(),
+        word("P-0001", given.to_vec())?.line(),
+        word("P-0002", vec![differs("P-0002/d1", "a secret")?])?.line(),
+    ];
+    let lines: Result<Vec<String>, _> = lines.iter().map(|line| line.line()).collect();
+    let folder = office.kitchen.folder.root().join("decisions");
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join("events.jsonl"), lines?.join("\n") + "\n")?;
+
+    let asks = |id: &str| -> Result<QuestionId, String> {
+        let differ = Differ {
+            difference: id.parse().expect("an id"),
+            about: format!("{task}/Menu").parse().expect("a row"),
+        };
+        Desk::ask::<DifferRoute, _>(office.kitchen.questioning.clone(), LEAD, &differ)
+    };
+    let stands = |id: &str| -> DifferenceState {
+        let id: DifferenceId = id.parse().expect("an id");
+        let states = Desk::ask::<StatesRoute, _>(
+            office.kitchen.questioning.clone(),
+            DEVELOPER,
+            &vec![id],
+        );
+        states.expect("how it stands").of(id)
+    };
+
+    assert_eq!(stands("P-0001/d1"), DifferenceState::NotAsked);
+    assert!(asks("P-0001/d9").is_err_and(|why| why.contains("nobody gave")));
+    let first = asks("P-0001/d1")?;
+    let item = office.items().pop().ok_or("an item")?;
+    assert_eq!(
+        item.what,
+        "May it be done otherwise than you said (P-0001/d1), so: a screen shows it?"
+    );
+    let details = item.details.as_ref().ok_or("its details")?;
+    assert_eq!(details.why, "You said: “Print the menu.”");
+    assert_eq!(asks("P-0001/d1")?, first, "it is out");
+    assert_eq!(stands("P-0001/d1"), DifferenceState::Waits);
+    office.answers(1, &item, "yes");
+    assert_eq!(stands("P-0001/d1"), DifferenceState::Agreed);
+    assert_eq!(asks("P-0001/d1")?, first, "it is answered");
+
+    let second = asks("P-0001/d2")?;
+    let item = office.items().pop().ok_or("an item")?;
+    let said = office.answers(2, &item, "Yes, but print it too");
+    let word = Reply::Word { word: said.id };
+    office.kitchen.act(LEAD, second, word)?;
+    assert_eq!(stands("P-0001/d2"), DifferenceState::Refused);
+
+    let third = asks("P-0001/d3")?;
+    office.kitchen.act(LEAD, third, Reply::TakeBack)?;
+    assert_eq!(stands("P-0001/d3"), DifferenceState::NotAsked);
+    assert_ne!(asks("P-0001/d3")?, third, "a new one");
+
+    let secret = asks("P-0002/d1")?;
+    let wish = asks("P-0001/d4")?;
+    let raised = Desk::ask::<RaisedRoute, _>(
+        office.kitchen.questioning.clone(),
+        DEVELOPER,
+        &vec![task.clone()],
+    )?;
+    let what = |id: QuestionId| {
+        let asked = raised.asked(task.as_str());
+        let mut asked = asked.filter(move |one| one.id.question() == Some(id));
+        asked.next().and_then(Raised::what).unwrap_or_default()
+    };
+    assert_eq!(what(secret), format!("a question to {OWNER} is open"));
+    let item = office
+        .items()
+        .into_iter()
+        .find(|item| item.what.contains("P-0002/d1"))
+        .ok_or("its item")?;
+    office.answers(3, &item, "yes");
+    assert_eq!(stands("P-0002/d1"), DifferenceState::Agreed);
+    let raised_now = Desk::ask::<RaisedRoute, _>(
+        office.kitchen.questioning.clone(),
+        DEVELOPER,
+        &vec![task.clone()],
+    )?;
+    let answer = raised_now.answer(&secret).ok_or("its answer")?;
+    assert_eq!(answer.words(), Some("yes"), "the bare state");
+    assert!(
+        what(wish).contains("stay without work (P-0001/d4)"),
+        "{}",
+        what(wish)
+    );
+
+    office.mail.deliver()?;
+    assert_eq!(
+        stands("P-0001/d3"),
+        DifferenceState::Waits,
+        "its row is open"
+    );
+    let plan = office
+        .kitchen
+        .folder
+        .root()
+        .join(task.as_str())
+        .join("plan.md");
+    let over = fs::read_to_string(&plan)?.replace("open", "done");
+    fs::write(&plan, over)?;
+    office.mail.deliver()?;
+    assert_eq!(
+        stands("P-0001/d3"),
+        DifferenceState::NotAsked,
+        "its row is over"
+    );
+    assert_eq!(
+        stands("P-0001/d4"),
+        DifferenceState::Waits,
+        "a wish has no row to rest on"
+    );
+    assert_eq!(
+        stands("P-0001/d1"),
+        DifferenceState::Agreed,
+        "an answer stays"
+    );
     Ok(())
 }

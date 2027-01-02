@@ -761,8 +761,12 @@ impl Found {
             .into_iter()
             .map(|(role, at)| format!(", those of role {role} at {at}"))
             .collect();
+        let review = match all.review > window {
+            true => format!(", those of a review at {}", all.review),
+            false => String::new(),
+        };
         self.told.push(format!(
-            "build/roles.toml: conversations are compacted at {window} tokens{own}"
+            "build/roles.toml: conversations are compacted at {window} tokens{own}{review}"
         ));
     }
 

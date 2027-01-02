@@ -39,7 +39,10 @@ use std::{
         HashSet,
     },
     fmt,
-    ops::Range,
+    ops::{
+        Range,
+        RangeInclusive,
+    },
     path::Path,
 };
 
@@ -79,6 +82,157 @@ pub enum Meant {
     Files(Vec<String>),
     /// Nothing that the index holds.
     Nothing,
+}
+
+impl Meant {
+    /// Whether it is code that has the name, and no file.
+    pub fn is_item(&self) -> bool {
+        matches!(self, Meant::One(..) | Meant::Several(_))
+    }
+}
+
+/// What stands nearest to a path that names nothing, where the index knows the type or the trait before its last name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Nearest {
+    /// That type or trait: the name may be a variant or a field, of which the index does not tell.
+    pub owner: Meant,
+    /// What else has the last name.
+    pub named: Meant,
+}
+
+/// The lines of a commit whose names the compiler told, as that commit has them. Of a script or a contract some calls are missing.
+#[derive(Debug)]
+pub struct CompiledLines<'i> {
+    files: Option<&'i BTreeSet<String>>,
+    /// The lines of the code that the compiler left out, by file.
+    off: BTreeMap<&'i str, Vec<RangeInclusive<u32>>>,
+}
+
+impl CompiledLines<'_> {
+    /// Whether `line` of `file` is one.
+    pub fn holds(&self, file: &str, line: u32) -> bool {
+        let mut off = self.off.get(file).into_iter().flatten();
+        file.ends_with(".rs")
+            && self.files.is_some_and(|read| read.contains(file))
+            && !off.any(|lines| lines.contains(&line))
+    }
+}
+
+/// A name as somebody types it: bare, or as code writes it where it is defined, called or made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Written<'w> {
+    /// The name by its last parts.
+    pub name: &'w str,
+    /// What alone may have it there; none where the code around it does not say.
+    what: Option<What>,
+    /// Whether a value stands before it, so that it is a method.
+    is_method: bool,
+}
+
+impl<'w> Written<'w> {
+    /// The words before a definition that say nothing of what it is. A `const` is one before a `fn`.
+    const BEFORE: [&'static str; 6] =
+        ["pub", "async", "unsafe", "default", "export", "abstract"];
+    /// The words that begin a definition, each with what it defines.
+    const DEFINES: [(&'static str, What); 14] = [
+        ("fn", What::Function),
+        ("function", What::Function),
+        ("modifier", What::Function),
+        ("struct", What::Type),
+        ("enum", What::Type),
+        ("union", What::Type),
+        ("trait", What::Type),
+        ("type", What::Type),
+        ("class", What::Type),
+        ("interface", What::Type),
+        ("contract", What::Type),
+        ("library", What::Type),
+        ("const", What::Value),
+        ("static", What::Value),
+    ];
+
+    /// What `word` names where it is a piece of code around one name; none where it is a bare name, or another text.
+    pub fn of(word: &'w str) -> Option<Written<'w>> {
+        let word = word.trim();
+        Written::defined(word).or_else(|| Written::used(word))
+    }
+
+    /// A definition such as `pub fn judge(` or `struct Question`.
+    fn defined(mut word: &'w str) -> Option<Written<'w>> {
+        loop {
+            let (first, rest) = word.split_once(' ')?;
+            let rest = rest.trim_start();
+            let is_before = Written::BEFORE.contains(&first)
+                || (first.starts_with("pub(") && first.ends_with(')'))
+                || (first == "const" && rest.starts_with("fn "));
+            if is_before {
+                word = rest;
+                continue;
+            }
+            let (_, what) = Written::DEFINES.iter().find(|(head, _)| *head == first)?;
+            let (name, behind) = Written::name_in(rest)?;
+            let behind = behind.trim_start();
+            // A sentence goes on with a word.
+            return (behind.is_empty()
+                || behind.starts_with(['(', '<', '{', ':', '=', ';']))
+            .then_some(Written {
+                name,
+                what: Some(*what),
+                is_method: false,
+            });
+        }
+    }
+
+    /// A call such as `judge(` or `.judge(task`, a value that is made, as `Question {`, an arm, as `Kind::Push =>`, or the
+    /// beginning of a path, as `Kind::`.
+    fn used(word: &'w str) -> Option<Written<'w>> {
+        let receiver = word.find('(').and_then(|end| word[..end].rfind('.'));
+        let (before, path) = match receiver {
+            Some(dot) => (Some(&word[..dot]), &word[dot + 1..]),
+            None => (None, word),
+        };
+        let is_sign = |sign: char| sign.is_alphanumeric() || "_.:&* ()".contains(sign);
+        if before.is_some_and(|before| !before.chars().all(is_sign)) {
+            return None;
+        }
+        let (name, behind) = Written::name_in(path)?;
+        let is_method = before.is_some();
+        // What is handed over is no more of the question than names: another text may be meant.
+        let is_call = behind.strip_prefix('(').is_some_and(|given| {
+            let is_given =
+                |sign: char| sign.is_alphanumeric() || "_.:&*, )".contains(sign);
+            given.chars().all(is_given)
+        });
+        let what = match behind.trim() {
+            _ if is_call => is_method.then_some(What::Function),
+            "{" | "::" if !is_method => Some(What::Type),
+            "=>" if !is_method => None,
+            _ => return None,
+        };
+        Some(Written {
+            name,
+            what,
+            is_method,
+        })
+    }
+
+    /// The name or path that `text` begins with, and what stands behind it.
+    fn name_in(text: &'w str) -> Option<(&'w str, &'w str)> {
+        let end =
+            text.find(|sign: char| !(sign.is_alphanumeric() || "_:".contains(sign)));
+        let name = text[..end.unwrap_or(text.len())].trim_end_matches(':');
+        let is_name = name.starts_with(|sign: char| sign.is_alphabetic() || sign == '_')
+            && name
+                .split("::")
+                .all(|part| !part.is_empty() && !part.contains(':'));
+        is_name.then(|| (name, &text[name.len()..]))
+    }
+
+    /// Whether `item` may be meant.
+    fn may_be(&self, item: &Item) -> bool {
+        self.what.is_none_or(|what| item.what == what)
+            && (!self.is_method || item.bare().contains("::"))
+    }
 }
 
 /// What stands on some lines of a file.
@@ -215,18 +369,24 @@ impl Index {
             }
             (None, _) => {}
         }
-        let named = self.named(word, |item| item.is_within(files));
+        let written = self.read_as(word, files);
+        let word = written.map_or(word, |written| written.name);
+        let is_meant = |item: &Item| {
+            item.is_within(files) && written.is_none_or(|written| written.may_be(item))
+        };
+        let named = self.named(word, is_meant);
         // A name in the index begins below its package.
         let below = word.split_once("::").filter(|_| named.is_empty());
-        let (word, named) = match below {
+        let (bare, named) = match below {
             Some((of, below)) => {
                 let is_there = |item: &Item| {
-                    item.is_within(files) && (of == "crate" || item.is_of_package(of))
+                    is_meant(item) && (of == "crate" || item.is_of_package(of))
                 };
                 (below, self.named(below, is_there))
             }
             None => (word, named),
         };
+        let word = bare;
         let named = named.into_iter();
         let mut named: Vec<(usize, Listed)> = named
             .map(|(number, item)| {
@@ -249,6 +409,58 @@ impl Index {
         match (count, named.next()) {
             (1, Some(one)) => Meant::One(one, named.collect()),
             (_, first) => Meant::Several(first.into_iter().chain(named).collect()),
+        }
+    }
+
+    /// `word` as code around one name, where it is that in `files` and no name by itself: a function of a contract has what it
+    /// takes in its name, which looks like a call.
+    pub fn read_as<'w>(
+        &self,
+        word: &'w str,
+        files: Option<&BTreeSet<String>>,
+    ) -> Option<Written<'w>> {
+        let is_whole = |item: &Item| item.name == word && item.is_within(files);
+        let is_whole = word.contains('(') && self.items.iter().any(is_whole);
+        Written::of(word).filter(|_| !is_whole)
+    }
+
+    /// What stands nearest to the path `word` in `files`; none for a name alone, and for the path of a module or of another
+    /// repository.
+    pub fn nearest(
+        &self,
+        word: &str,
+        files: Option<&BTreeSet<String>>,
+    ) -> Option<Nearest> {
+        let path = Written::of(word).map_or(word, |written| written.name);
+        // A sentence may begin with a path.
+        Written::name_in(path).filter(|(_, behind)| behind.is_empty())?;
+        let (of, name) = path.rsplit_once("::")?;
+        let owner = self.meant(&format!("{of}::"), files);
+        if !owner.is_item() {
+            return None;
+        }
+        // A type of the name is mostly what a variant of that name holds.
+        let is_code = |item: &Item| {
+            item.is_there() && item.is_within(files) && item.what != What::Type
+        };
+        let named = match self.named(name, is_code).is_empty() {
+            true => Meant::Nothing,
+            false => self.meant(name, files),
+        };
+        Some(Nearest { owner, named })
+    }
+
+    /// The lines on which the compiler told it of each name.
+    pub fn compiled_lines(&self) -> CompiledLines<'_> {
+        let mut off: BTreeMap<&str, Vec<RangeInclusive<u32>>> = BTreeMap::new();
+        for item in self.items.iter().filter(|item| item.off) {
+            off.entry(&item.at.file)
+                .or_default()
+                .push(item.first..=item.last);
+        }
+        CompiledLines {
+            files: self.files.as_ref(),
+            off,
         }
     }
 

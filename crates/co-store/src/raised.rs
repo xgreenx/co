@@ -43,6 +43,14 @@ pub enum RaisedId {
 }
 
 impl RaisedId {
+    /// The question; none for a blocker.
+    pub fn question(&self) -> Option<QuestionId> {
+        match self {
+            RaisedId::Question(id) => Some(*id),
+            RaisedId::Blocker(_) => None,
+        }
+    }
+
     /// It with what it is: `blocker B1`, `question Q-0001`.
     pub fn named(&self) -> String {
         match self {
@@ -131,6 +139,30 @@ impl Answer {
         match self {
             Answer::Chosen { words, .. } | Answer::Words(words) => Some(words),
             Answer::Wordless | Answer::TakenBack => None,
+        }
+    }
+
+    /// Whether it is `answer` and nothing beside it: the choice itself, or words that are it alone. `Yes, but not today` is no `yes`.
+    pub fn is_plainly(&self, answer: &str) -> bool {
+        match self {
+            Answer::Chosen { say, .. } => say.is_given_by(answer),
+            Answer::Words(words) => words
+                .trim()
+                .trim_end_matches(['.', '!'])
+                .eq_ignore_ascii_case(answer),
+            Answer::Wordless | Answer::TakenBack => false,
+        }
+    }
+
+    /// It without what follows the choice, and without free words.
+    fn bare(&self) -> Answer {
+        match self {
+            Answer::Chosen { say, .. } => Answer::Chosen {
+                say: say.clone(),
+                words: say.as_str().to_owned(),
+            },
+            Answer::Words(_) => Answer::Wordless,
+            Answer::Wordless | Answer::TakenBack => self.clone(),
         }
     }
 
@@ -225,6 +257,27 @@ impl TaskQuestions {
             if let RaisedId::Question(id) = &raised.id {
                 self.answers.remove(id);
             }
+        }
+        self
+    }
+
+    /// Whether they hold `question`, ended or not.
+    pub fn holds(&self, question: QuestionId) -> bool {
+        let mut all = self.asked.values().flatten();
+        all.any(|raised| raised.id.question() == Some(question))
+    }
+
+    /// These, with `instead` in the place of the texts of `question` while it is open, and its bare answer once it ended.
+    pub fn without_text(mut self, question: QuestionId, instead: &str) -> TaskQuestions {
+        let all = self.asked.values_mut().flatten();
+        for raised in all.filter(|raised| raised.id.question() == Some(question)) {
+            if let Stands::Open { what, beside, .. } = &mut raised.stands {
+                instead.clone_into(what);
+                beside.clear();
+            }
+        }
+        if let Some(answer) = self.answers.get_mut(&question) {
+            *answer = answer.bare();
         }
         self
     }

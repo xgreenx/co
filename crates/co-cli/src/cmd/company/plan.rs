@@ -40,6 +40,7 @@ use crate::{
     Output,
     about::About,
     cmd::{
+        ledger::decision::OtherwiseFlags,
         msg::{
             BodyFile,
             Print,
@@ -86,6 +87,9 @@ pub struct PlanArgs {
     /// behind `- `. `co plan steps` writes those of one row.
     #[arg(long, conflicts_with = "features")]
     steps_file: Option<BodyFile>,
+    /// With a write that opens rows of the plan or changes what they do: what they do otherwise than the owner's orders.
+    #[command(flatten)]
+    otherwise: OtherwiseFlags,
     /// What else to write.
     #[command(subcommand)]
     part: Option<PlanPart>,
@@ -121,6 +125,7 @@ impl Command for PlanArgs {
             same,
             split_file,
             steps_file,
+            otherwise,
             part,
         } = self;
         let place = &ctx.company;
@@ -176,6 +181,8 @@ impl Command for PlanArgs {
         let split = split
             .as_deref()
             .map_or(SplitAnswer::Missing, SplitAnswer::Given);
+        let says = otherwise.says();
+        let word = otherwise.answer(&says);
         let RowLists(steps) = steps_file
             .as_ref()
             .map(BodyFile::parsed)
@@ -190,7 +197,7 @@ impl Command for PlanArgs {
         };
         let planned = match (features, body_file, base_file) {
             (Some(features), _, _) if file == HandFile::Spec => {
-                co.plan_features(&id, &NewFeatures::read(&features)?, split)?
+                co.plan_features(&id, &NewFeatures::read(&features)?, split, word)?
             }
             (None, Some(body_file), Some(base_file)) => {
                 let (text, base) = (body_file.read()?, base_file.read()?);
@@ -201,6 +208,7 @@ impl Command for PlanArgs {
                     base: Some(&base),
                     same: &same,
                     split,
+                    word,
                     steps: &steps,
                 })?]
             }

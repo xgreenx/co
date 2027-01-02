@@ -858,27 +858,34 @@ impl Given {
         reads.collect()
     }
 
-    /// Whether its reviewer's conversation was shortened behind `pr` at the judged commit. Not where that is not known, as for a
-    /// verdict that a member records for another.
-    fn is_from_summary(
+    /// Refuses a verdict on a change that its reviewer's conversation lost to a compaction: a summary alone is no review. Not
+    /// where that is not known, as for a verdict that a member records for another.
+    fn stands(
         &self,
         (place, store): (&crate::Company<'_>, &Store),
         pr: Option<&PullRequestRef>,
-    ) -> bool {
+    ) -> Result<(), Refusal> {
         let Some((pr, sha)) = pr.zip(self.said.sha.as_ref()) else {
-            return false;
+            return Ok(());
         };
         if self.said.on_behalf.is_some() {
-            return false;
+            return Ok(());
         }
         // Whoever is no standing member has no forms.
         let Ok(forms) = Forms::of(place, store, None) else {
-            return false;
+            return Ok(());
         };
-        forms.is_from_summary(place, pr, sha).unwrap_or_else(|error| {
-            tracing::warn!(%error, %pr, "whether a verdict rests on a summary is not known");
+        let is_lost = forms.is_lost(place, pr, sha).unwrap_or_else(|error| {
+            tracing::warn!(%error, %pr, "whether the change stands in its reviewer's conversation is not known");
             false
-        })
+        });
+        match is_lost {
+            true => Err(Refusal::new(format!(
+                "no verdict is recorded: the change of {pr} at {sha} stands in this conversation no more, which was compacted, or what it \
+                 was given does not read. `co pr take {pr}` prints it again: read it, mend your review where it changes that, then the same call again."
+            ))),
+            false => Ok(()),
+        }
     }
 
     /// Records the verdict through `store` as `place`'s session, reading GitHub through `reads`, and prints what it
@@ -975,6 +982,7 @@ impl Given {
             },
             _ => None,
         };
+        self.stands((place, store), pr)?;
         if let Some((pr, sha)) = pr.zip(self.said.sha.as_ref())
             && live.as_ref().is_some_and(|live| live.draft)
         {
@@ -1012,7 +1020,6 @@ impl Given {
         let clone = clone.as_ref().map(AtHand::checkout).or(here.as_ref());
         let taken = self.taken(place);
         let reading = self.reading(place, taken);
-        let from_summary = self.is_from_summary((place, store), pr);
         let judgment = Judgment {
             task_id: self.id.as_str(),
             subject: &self.subject,
@@ -1031,7 +1038,6 @@ impl Given {
             clone,
             taken,
             rounds: &self.rounds,
-            from_summary,
             reading: &reading,
             tasks: None,
         };
@@ -1229,25 +1235,6 @@ impl Given {
                 post.tell(lead, critical, Kind::Prompt),
                 format!("the word to {lead} why {change} is critical"),
             );
-        }
-        if from_summary {
-            leaves = Leaves::More;
-            post.out.print(format_args!(
-                "This chat was shortened after the change was laid in it, and the verdict says so: it rests on a summary. Where you \
-                 judged by that alone, read the place with `co code`, and give another verdict where that changes yours.\n"
-            ))?;
-            let lead = task.lead(&gone).unwrap_or(MANAGER);
-            if lead != member {
-                let text = format!(
-                    "{}: {} gave {} on {change} from a summary: the chat was shortened after the change was laid in it. The verdict \
-                     stands, and says so wherever it is shown.",
-                    task.id, recorded.body.role, recorded.body.decision,
-                );
-                Post::landed(
-                    post.tell(lead, text, Kind::Notice),
-                    format!("the word to {lead} that {change} was judged from a summary"),
-                );
-            }
         }
         let round = written.round(&mut co, &mut post).map(|left| {
             if left == Leaves::More {

@@ -529,8 +529,7 @@ impl HandIn {
             Reading::remove(&forms.text(pr)).map_err(Refusal::of)?;
             return Err(Refusal::new(format!(
                 "no verdict is recorded: {pr} went on from {} to {}. The form {} is brought there and keeps what still \
-                 stands. `co pr take {pr}` prints the change as it is now; where it gives no more time, `co pr diff {pr} --since` prints \
-                 what changed. Fill in what is empty, then `co verdict {pr} --last` again.\n{again}{gaps}",
+                 stands. `co pr take {pr}` prints the change as it is now. Fill in what is empty, then `co verdict {pr} --last` again.\n{again}{gaps}",
                 form.head,
                 now.head_sha,
                 now_written.path.display()

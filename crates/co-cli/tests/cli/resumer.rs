@@ -16,6 +16,7 @@ use std::{
 
 use co_cli::wake::Resumer;
 use co_core::{
+    At,
     Build,
     CompanySession,
     Home,
@@ -33,7 +34,12 @@ use co_session::{
 };
 use co_staff::wake::Resume;
 use co_store::{
-    roster::FOLDER,
+    roster::{
+        Began,
+        Change,
+        FOLDER,
+        Holds,
+    },
     store::{
         Store,
         StoreError,
@@ -278,6 +284,46 @@ fn a_member_s_conversation_is_compacted_at_its_role_s_size() -> Result<(), Box<d
     assert_eq!(fake.waker().compacted_at(&peer()), Some(500_000));
     fs::write(build.join("roles.toml"), roles("compact_at = 300000"))?;
     assert_eq!(fake.waker().compacted_at(&peer()), Some(400_000));
+    Ok(())
+}
+
+/// Break: go by the role alone, and a wake that reviews is told of as too large.
+#[test]
+fn a_wake_that_reviews_has_the_size_of_a_review() -> Result<(), Box<dyn Error>> {
+    let mut fake = Fake::claude("exit 0");
+    let build = fake.dir.root().join("build");
+    fs::create_dir(&build)?;
+    fs::write(
+        build.join("roles.toml"),
+        "[common]\ncompact_at = 400000\nreview_compact_at = 600000\n[role.developer]\n",
+    )?;
+    fs::write(
+        build.join("exchange.toml"),
+        "for = \"all\"\nbegins = \"begins.jsonl\"\n",
+    )?;
+    fake.resume.build = Build::at(&build);
+    let at: At = "2026-12-17T10:34:00+00:00".parse()?;
+    let compacted_at = |action: &str| -> Result<Option<u64>, Box<dyn Error>> {
+        let began = Change::Began(Began {
+            at,
+            session: "local_peer".to_owned(),
+            conversation: RESUMED.to_owned(),
+            empty: false,
+        });
+        let holds = Change::Holds(Holds {
+            at,
+            session: "local_peer".to_owned(),
+            conversation: RESUMED.to_owned(),
+            actions: vec![action.parse()?],
+            begun: true,
+            given: Vec::new(),
+        });
+        let rows = [began, holds];
+        fake.store.write(|write| write.add_rows(&rows, "holds"))?;
+        Ok(fake.waker().compacted_at(&peer()))
+    };
+    assert_eq!(compacted_at("developer/review/acme/shop#7")?, Some(600_000));
+    assert_eq!(compacted_at("developer/work/T-0001/Page")?, Some(400_000));
     Ok(())
 }
 

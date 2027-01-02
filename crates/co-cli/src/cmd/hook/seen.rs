@@ -1,6 +1,7 @@
 //! Which parts of a review a conversation has: `co hook post` writes down each that stood whole in what a command answered it.
 
 use std::{
+    cell::OnceCell,
     collections::BTreeSet,
     fs::{
         self,
@@ -17,11 +18,17 @@ use std::{
 };
 
 use co_core::Home;
+use co_github::Note;
 use co_review::kept::{
+    Given,
     Look,
     mark,
 };
 use co_session::{
+    in_view::{
+        InView,
+        ToolAnswer,
+    },
     session::{
         SessionId,
         Thread,
@@ -71,6 +78,30 @@ impl SeenPart {
         let last: Option<Vec<u64>> = last.collect();
         last?.into_iter().min()
     }
+
+    /// Whether each of `parts`, by its marks, is one of `marks`.
+    pub(crate) fn stand(marks: &BTreeSet<String>, parts: &[BTreeSet<String>]) -> bool {
+        !parts.is_empty() && parts.iter().all(|part| !part.is_disjoint(marks))
+    }
+
+    /// The marks of what the kept `answers` hold of a review: its parts that stand there whole, and what people wrote on the
+    /// request. None without a part.
+    pub(crate) fn kept_in(answers: &[ToolAnswer]) -> BTreeSet<String> {
+        let mut marks = SeenPart::marks_of(answers);
+        if !marks.is_empty() {
+            let headings = answers
+                .iter()
+                .flat_map(|answer| Note::headings(&answer.text));
+            marks.extend(headings.map(mark));
+        }
+        marks
+    }
+
+    /// The marks of the parts of reviews that stand whole in `answers`.
+    pub(crate) fn marks_of(answers: &[ToolAnswer]) -> BTreeSet<String> {
+        let texts = answers.iter().map(|answer| &answer.text);
+        texts.flat_map(|text| SeenPart::marks(text)).collect()
+    }
 }
 
 /// Why a conversation does not hold an earlier look any more, or never held all of it.
@@ -96,6 +127,10 @@ pub(crate) struct Seen {
     conversation: Conversation,
     /// Who of it, whose transcript tells of a compaction.
     thread: Thread,
+    /// The marks of what its transcript shows of reviews since the last compaction, read once.
+    shows: OnceCell<BTreeSet<String>>,
+    /// Of a conversation that is compacted now, the marks of what it keeps: nothing else tells of it before that is over.
+    stays: Option<BTreeSet<String>>,
 }
 
 impl Seen {
@@ -114,6 +149,20 @@ impl Seen {
             projects: home.claude_projects(),
             conversation: conversation.clone(),
             thread: thread.clone(),
+            shows: OnceCell::new(),
+            stays: None,
+        }
+    }
+
+    /// The same once it is compacted to what has the marks `stays`; as it is without them.
+    pub(crate) fn compacted_to(self, stays: Option<&BTreeSet<String>>) -> Seen {
+        let Some(stays) = stays else {
+            return self;
+        };
+        Seen {
+            shows: OnceCell::from(stays.clone()),
+            stays: Some(stays.clone()),
+            ..self
         }
     }
 
@@ -149,16 +198,31 @@ impl Seen {
         if marks.peek().is_none() {
             return Ok(());
         }
-        let length = fs::metadata(self.transcript()?.path())?.len();
+        let length = self.length()?;
         marks.try_for_each(|mark| self.add(&SeenPart { mark, length }))
     }
 
     /// Those of `texts` that stand in the conversation still, by [`Seen::told`].
     pub(crate) fn has(&self, texts: &[String]) -> Result<BTreeSet<String>, Lost> {
+        Ok(self.still(Seen::looks_of(texts))?.into_iter().collect())
+    }
+
+    /// Those of what people wrote on a request, by their `headings`, that stand there still: also where its transcript alone
+    /// shows them, which is read for it.
+    pub(crate) fn has_words(
+        &self,
+        headings: &[String],
+    ) -> Result<BTreeSet<String>, Lost> {
+        let has = self.in_sight(Seen::looks_of(headings))?;
+        Ok(has.into_iter().collect())
+    }
+
+    /// Each of `texts` with its mark.
+    fn looks_of(texts: &[String]) -> Vec<(Vec<BTreeSet<String>>, String)> {
         let looks = texts
             .iter()
             .map(|text| (vec![BTreeSet::from([mark(text)])], text.clone()));
-        Ok(self.still(looks.collect())?.into_iter().collect())
+        looks.collect()
     }
 
     /// What is noted of the memory `id` once the reader has it. The notes of a conversation are its subagents' too.
@@ -181,12 +245,63 @@ impl Seen {
     /// Whether the conversation has all of `look` still: each part stood whole in it, and nothing compacted it since the
     /// first of them.
     pub(crate) fn holds(&self, look: &Look) -> Result<(), Lost> {
-        let first =
-            SeenPart::first_of(&self.parts()?, &look.parts).ok_or(Lost::Unseen)?;
-        match self.compacted(first)? {
-            true => Err(Lost::Compacted),
-            false => Ok(()),
+        if let Some(stays) = &self.stays {
+            return match SeenPart::stand(stays, &look.parts) {
+                true => Ok(()),
+                false => Err(Lost::Compacted),
+            };
         }
+        let first = SeenPart::first_of(&self.parts()?, &look.parts);
+        if let Some(first) = first
+            && !self.compacted(first)?
+        {
+            return Ok(());
+        }
+        if SeenPart::stand(self.shows(), &look.parts) {
+            return Ok(());
+        }
+        let is_compacted = match look.given {
+            _ if first.is_some() => true,
+            Some(Given::Relaid) => true,
+            Some(Given::At(length)) => self.compacted(length)?,
+            None => false,
+        };
+        Err(match is_compacted {
+            true => Lost::Compacted,
+            false => Lost::Unseen,
+        })
+    }
+
+    /// What its transcript shows behind the last compaction: what that kept, or was laid behind it, nobody writes down. Nothing
+    /// where it does not read.
+    fn shows(&self) -> &BTreeSet<String> {
+        self.shows.get_or_init(|| {
+            let view = self
+                .transcript()
+                .and_then(|transcript| transcript.in_view());
+            let view = view.unwrap_or_else(|error| {
+                tracing::debug!(%error, "what a conversation has in view does not read");
+                InView::default()
+            });
+            SeenPart::kept_in(&view.answers)
+        })
+    }
+
+    /// Those of `looks`, each with the marks of its parts, that the conversation has: [`Seen::still`], or in view by its
+    /// transcript.
+    pub(crate) fn in_sight<T>(
+        &self,
+        looks: Vec<(Vec<BTreeSet<String>>, T)>,
+    ) -> Result<Vec<T>, Lost> {
+        let numbered = looks.iter().enumerate();
+        let numbered = numbered.map(|(nth, (parts, _))| (parts.clone(), nth));
+        let still: BTreeSet<usize> =
+            self.still(numbered.collect())?.into_iter().collect();
+        let looks = looks.into_iter().enumerate();
+        let has = looks.filter(|(nth, (parts, _))| {
+            still.contains(nth) || SeenPart::stand(self.shows(), parts)
+        });
+        Ok(has.map(|(_, (_, look))| look).collect())
     }
 
     /// Those of `looks`, each with the marks of its parts, that the conversation has still.
@@ -194,6 +309,11 @@ impl Seen {
         &self,
         looks: Vec<(Vec<BTreeSet<String>>, T)>,
     ) -> Result<Vec<T>, Lost> {
+        if let Some(stays) = &self.stays {
+            let kept = looks.into_iter();
+            let kept = kept.filter(|(parts, _)| SeenPart::stand(stays, parts));
+            return Ok(kept.map(|(_, look)| look).collect());
+        }
         let seen = self.parts()?;
         let looks = looks
             .into_iter()
@@ -227,6 +347,11 @@ impl Seen {
             .lines()
             .filter_map(|line| serde_json::from_str(line).ok());
         Ok(parts.collect())
+    }
+
+    /// How long its transcript is now.
+    pub(crate) fn length(&self) -> io::Result<u64> {
+        Ok(fs::metadata(self.transcript()?.path())?.len())
     }
 
     /// Its transcript.

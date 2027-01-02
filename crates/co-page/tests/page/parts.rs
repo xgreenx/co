@@ -130,6 +130,7 @@ impl Page {
             task: task.map(Into::into),
             source: "chat:1".parse().expect("a source"),
             supersedes: None,
+            owes_word: false,
             reach,
             word: None,
             message: None,
