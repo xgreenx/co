@@ -22,6 +22,7 @@ use co_intents::facts::{
     Variant,
     Write,
 };
+use rustc_abi::FieldIdx;
 use rustc_hir::{
     def::DefKind,
     def_id::{
@@ -73,6 +74,10 @@ pub(crate) struct Reader<'tcx> {
     pub(crate) draft: Draft,
     /// The enums of others that the code branches by.
     foreign: HashMap<DefId, AdtDef<'tcx>>,
+    /// The compiler takes long to print a path, and a crate names one again and again.
+    paths: HashMap<DefId, Name>,
+    /// The paths of fields, each by its struct or variant and its number.
+    fields: HashMap<(DefId, FieldIdx), Name>,
 }
 
 impl<'tcx> Reader<'tcx> {
@@ -81,12 +86,41 @@ impl<'tcx> Reader<'tcx> {
             tcx,
             draft,
             foreign: HashMap::new(),
+            paths: HashMap::new(),
+            fields: HashMap::new(),
         }
     }
 
     fn path(&mut self, id: DefId) -> Name {
+        if let Some(name) = self.paths.get(&id) {
+            return *name;
+        }
         let path = self.path_of(id);
-        self.draft.name(path)
+        let name = self.draft.name(path);
+        self.paths.insert(id, name);
+        name
+    }
+
+    /// The path of a variant behind that of its enum.
+    fn variant(&mut self, of: DefId, variant: &VariantDef) -> Name {
+        if let Some(name) = self.paths.get(&variant.def_id) {
+            return *name;
+        }
+        let path = format!("{}::{}", self.path_of(of), variant.name);
+        let name = self.draft.name(path);
+        self.paths.insert(variant.def_id, name);
+        name
+    }
+
+    /// The path of a field of this struct or variant.
+    fn field(&mut self, of: &VariantDef, at: FieldIdx) -> Name {
+        if let Some(name) = self.fields.get(&(of.def_id, at)) {
+            return *name;
+        }
+        let path = format!("{}::{}", self.path_of(of.def_id), of.fields[at].name);
+        let name = self.draft.name(path);
+        self.fields.insert((of.def_id, at), name);
+        name
     }
 
     fn path_of(&self, id: DefId) -> String {
@@ -112,7 +146,9 @@ impl<'tcx> Reader<'tcx> {
     }
 
     fn line(&self, span: Span) -> u32 {
-        self.lines(span).1
+        let map = self.tcx.sess.source_map();
+        let at = map.lookup_line(span.source_callsite().lo());
+        at.map_or(0, |at| u32::try_from(at.line + 1).unwrap_or(u32::MAX))
     }
 
     /// Takes in the code of each function and closure.
@@ -221,8 +257,8 @@ impl<'tcx> Reader<'tcx> {
             } => {
                 let (to, real, dynamic) = self.called(id, func.ty(body, self.tcx));
                 End::Call(Call {
-                    to: self.draft.name(to),
-                    real: self.draft.name(real),
+                    to,
+                    real,
                     dynamic,
                     args: args.iter().map(|one| self.value(body, &one.node)).collect(),
                     result: self.place(body, destination),
@@ -263,20 +299,21 @@ impl<'tcx> Reader<'tcx> {
     }
 
     /// The function that a call names, the one that runs, and whether only the running program knows that one.
-    fn called(&self, by: LocalDefId, of: ty::Ty<'tcx>) -> (String, String, bool) {
+    fn called(&mut self, by: LocalDefId, of: ty::Ty<'tcx>) -> (Name, Name, bool) {
         let ty::FnDef(id, generics) = of.kind() else {
-            return (String::new(), String::new(), true);
+            let none = self.draft.name(String::new());
+            return (none, none, true);
         };
         let tcx = self.tcx;
-        let to = self.path_of(*id);
+        let to = self.path(*id);
         let generics = tcx.erase_and_anonymize_regions(generics.skip_binder());
         let env = TypingEnv::post_analysis(tcx, by.to_def_id());
         match Instance::try_resolve(tcx, env, *id, generics) {
             Ok(Some(found)) => {
                 let dynamic = matches!(found.def, InstanceKind::Virtual(..));
-                (to, self.path_of(found.def_id()), dynamic)
+                (to, self.path(found.def_id()), dynamic)
             }
-            _ => (to.clone(), to, true),
+            _ => (to, to, true),
         }
     }
 
@@ -299,9 +336,7 @@ impl<'tcx> Reader<'tcx> {
                         None if adt.is_enum() => continue,
                         None => adt.non_enum_variant(),
                     };
-                    let name = variant.fields[at].name;
-                    let path = format!("{}::{name}", self.path_of(variant.def_id));
-                    Step::Field(self.draft.name(path))
+                    Step::Field(self.field(variant, at))
                 }
                 _ => continue,
             };
@@ -367,11 +402,11 @@ impl<'tcx> Reader<'tcx> {
                 let makes = match &**kind {
                     AggregateKind::Adt(id, at, ..) => {
                         let adt = self.tcx.adt_def(*id);
-                        let mut path = self.path_of(*id);
-                        if adt.is_enum() {
-                            path = format!("{path}::{}", adt.variant(*at).name);
-                        }
-                        Makes::Made(self.draft.name(path))
+                        Makes::Made(if adt.is_enum() {
+                            self.variant(*id, adt.variant(*at))
+                        } else {
+                            self.path(*id)
+                        })
                     }
                     AggregateKind::Closure(id, _) | AggregateKind::Coroutine(id, _) => {
                         Makes::Closure(self.path(*id))
