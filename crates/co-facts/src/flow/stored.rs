@@ -4,6 +4,7 @@
 //! code is read when it is asked for.
 
 use super::{
+    Beside,
     Body,
     ENDING,
     FORM,
@@ -104,7 +105,7 @@ pub(crate) struct Head {
     #[serde(deserialize_with = "purse::list")]
     pub(crate) files: Vec<Name>,
     #[serde(deserialize_with = "purse::list")]
-    pub(crate) around: Vec<Name>,
+    pub(crate) around: Vec<Beside<Name>>,
     #[serde(deserialize_with = "purse::list")]
     pub(crate) left_out: Vec<LeftOut<Name>>,
     #[serde(deserialize_with = "purse::list")]
@@ -254,7 +255,7 @@ impl CrateFacts {
             name(one);
         });
         self.head.around.iter().for_each(|one| {
-            name(one);
+            one.map(&mut name);
         });
         self.head.left_out.iter().for_each(|one| {
             one.map(&mut name);
@@ -356,8 +357,9 @@ impl CrateFacts {
     }
 
     /// The files of code in its package's folder.
-    pub fn around(&self) -> impl Iterator<Item = &str> {
-        self.head.around.iter().map(|name| self.text(*name))
+    pub fn around(&self) -> impl Iterator<Item = Beside<&str>> {
+        let around = self.head.around.iter();
+        around.map(|one| one.map(&mut |name| self.text(*name)))
     }
 
     /// What the files that were read hold beside the crate.

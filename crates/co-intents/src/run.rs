@@ -1,31 +1,50 @@
 //! Runs a check: finds its places and asks each what the check asks.
 
 use crate::{
-    above::Above,
+    above::{
+        Above,
+        Along,
+        Asks,
+        GoesOn,
+        Up,
+    },
     answer::{
         Answer,
         Found,
         Meant,
+        NotRead,
     },
     bound::{
         Bound,
         Left,
     },
+    cases::Case,
+    closures::Runners,
+    deeds::Deed,
     facts::{
-        Call,
         End,
+        Kind as BodyKind,
         Makes,
         Value,
     },
+    fate::Fate,
     names::{
         fits,
+        last,
+        near,
         short,
         unmarked,
     },
-    order::Order,
+    order::{
+        Before,
+        Behind,
+        Onward,
+        Order,
+    },
     origin::{
         Origin,
         Source,
+        Thing,
     },
     program::{
         Code,
@@ -35,13 +54,19 @@ use crate::{
     text::{
         Ask,
         Check,
+        Condition,
+        Does,
         Find,
         From,
+        Line,
         Name,
+        Step,
     },
     truth::{
         Asked,
+        Fit,
         Truth,
+        Ways,
     },
 };
 use std::{
@@ -50,6 +75,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    path::Path,
     rc::Rc,
 };
 use thiserror::Error;
@@ -79,17 +105,14 @@ impl Name {
     fn among<'f>(
         &self,
         of: impl IntoIterator<Item = &'f str>,
-        what: &str,
-    ) -> Result<BTreeSet<&'f str>, Refused> {
-        let named: BTreeSet<_> = of
-            .into_iter()
-            .filter(|path| fits(&self.said, path))
-            .collect();
-        if named.is_empty() {
-            let said = &self.said;
-            return Err(self.refused(format!("no {what} is called `{said}`")));
+    ) -> Result<BTreeSet<&'f str>, Vec<&'f str>> {
+        let of: Vec<_> = of.into_iter().collect();
+        let named = of.iter().copied().filter(|path| fits(&self.said, path));
+        let named: BTreeSet<_> = named.collect();
+        match named.is_empty() {
+            true => Err(near(&self.said, of)),
+            false => Ok(named),
         }
-        Ok(named)
     }
 }
 
@@ -108,12 +131,41 @@ enum Kind<'f> {
     Handed,
     /// This struct or variant is made.
     Made(&'f str),
+    /// This field is set.
+    Set(&'f str),
+    /// This field is lent to be changed.
+    Lent,
+    /// A field is read.
+    Read,
     /// The function's answer is set.
     Out,
     /// The function gives back a future, and its answer is set in there.
     Later,
     /// The code branches by an enum.
     Match(Branches<'f>),
+    /// The function itself.
+    Whole,
+}
+
+impl Kind<'_> {
+    /// Why a no of this place is not known.
+    fn unsure(&self) -> Option<&'static str> {
+        match self {
+            Self::Handed => Some("it is handed on here, and called elsewhere"),
+            Self::Maybe(_) => Some("a trait's function is called, which may be this one"),
+            Self::Lent => Some("it is lent here, and may be changed"),
+            Self::Later => Some(
+                "it is async, and the ways out of what is waited for are not followed",
+            ),
+            Self::Call(_)
+            | Self::Made(_)
+            | Self::Set(_)
+            | Self::Read
+            | Self::Out
+            | Self::Match(_)
+            | Self::Whole => None,
+        }
+    }
 }
 
 /// The variants of an enum where the code branches by it.
@@ -124,16 +176,92 @@ struct Branches<'f> {
     rest: bool,
 }
 
-/// What a check asks, with its names found in the code.
+/// A condition with its names found in the code.
+struct Asking<'c, 'p, 'f> {
+    how: Asked,
+    question: Question<'c, 'p, 'f>,
+}
+
 enum Question<'c, 'p, 'f> {
-    Not(Box<Self>),
-    Either(Vec<Self>),
-    In(BTreeSet<&'f str>),
-    Given(&'c Name, RefCell<Origin<'p, 'f>>, Asked),
-    After(Above<'p, 'f, Order<'p, 'f>>, Asked),
-    Mark,
-    OutOfLoop,
-    NamesAll,
+    Behind(Upwards<'p, 'f, Behind<'p, 'f>>),
+    Onward(Upwards<'p, 'f, Onward<'p, 'f>>),
+    Below(&'c str),
+    InLoop(Upwards<'p, 'f, Loops<'p, 'f>>),
+    Given(&'c Name, Box<RefCell<Origin<'p, 'f>>>),
+    Error,
+    Result(Fate),
+    NamesCases(Option<BTreeSet<&'f str>>),
+    ReadsFields(BTreeSet<&'f str>),
+}
+
+/// How far the ways above a place count.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// Through all that runs its function.
+    All,
+    /// The same, where a closure counts as where it is made.
+    Standing,
+    /// The function alone.
+    Here,
+}
+
+/// What goes up from a place for one question.
+struct Climb<'p, 'f, Q> {
+    along: Q,
+    program: &'p Program<'f>,
+    runners: Rc<Runners<'p, 'f>>,
+    reach: Reach,
+    /// Why it is a no where nothing leads to a body.
+    top: fn(&Program<'_>, usize) -> String,
+}
+
+/// The ways up to a place, for one question.
+type Upwards<'p, 'f, Q> = Above<'p, 'f, Climb<'p, 'f, Q>>;
+
+impl<'p, 'f, Q: Along<'p, 'f>> Along<'p, 'f> for Climb<'p, 'f, Q> {
+    fn here(&self, spot: Spot) -> (Ways<'p, 'f>, GoesOn) {
+        self.along.here(spot)
+    }
+
+    fn again(&self, spot: Spot) -> Option<Rc<str>> {
+        self.along.again(spot)
+    }
+}
+
+impl<'p, 'f, Q: Along<'p, 'f>> Asks<'p, 'f> for Climb<'p, 'f, Q> {
+    fn up(&self, body: usize) -> Rc<Up> {
+        match self.reach {
+            Reach::All => self.runners.running(body),
+            Reach::Standing => self.runners.standing(body),
+            Reach::Here => self.runners.within(body),
+        }
+    }
+
+    fn top(&self, body: usize) -> String {
+        (self.top)(self.program, body)
+    }
+}
+
+/// Whether a place stands in a loop, or runs in one.
+struct Loops<'p, 'f>(&'p Program<'f>);
+
+impl<'p, 'f> Along<'p, 'f> for Loops<'p, 'f> {
+    fn here(&self, spot: Spot) -> (Ways<'p, 'f>, GoesOn) {
+        let program = self.0;
+        let code = &program.bodies[spot.body];
+        let many = code.facts.kind == BodyKind::Closure && program.ran(spot.body).many;
+        match many || code.repeats(spot.block) {
+            true => {
+                let why = move || format!("it repeats at {}", program.told(spot));
+                (Ways::yes(why), GoesOn::default())
+            }
+            false => (Ways::default(), GoesOn::FREE),
+        }
+    }
+
+    fn again(&self, _: Spot) -> Option<Rc<str>> {
+        None
+    }
 }
 
 /// A check on its way through the code.
@@ -143,6 +271,16 @@ struct Run<'p, 'f> {
     bound: Rc<Left>,
     /// The functions that it is about and that code which was not read runs too.
     elsewhere: Vec<String>,
+    runners: Rc<Runners<'p, 'f>>,
+}
+
+/// What a check says of one place.
+enum Says {
+    Is(Truth),
+    /// Its lines `where` leave it out.
+    NotMeant,
+    /// It is not known whether they do.
+    Unclear(String),
 }
 
 impl Check {
@@ -162,33 +300,53 @@ impl Check {
             meant: Vec::new(),
             bound: Rc::new(Left::of(bound)),
             elsewhere: Vec::new(),
+            runners: Rc::new(Runners::new(program)),
         };
         let places = run.places(&self.find)?;
-        let only = run.questions(&self.only, &self.find, Asked::Every)?;
-        let must = run.questions(&self.must, &self.find, Asked::Every)?;
-        let (mut found, mut left) = (Vec::new(), 0);
+        run.is_given(&self.only, &self.find)?;
+        run.is_given(&self.must, &self.find)?;
+        let only = run.lines(&self.only)?;
+        let must = run.lines(&self.must)?;
+        let (mut found, mut left, mut derived) = (Vec::new(), 0, 0);
+        let mut unclear: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for place in &places {
-            let truth = match run.all(place, &only) {
-                Truth::DoesNotHold(_) => {
-                    left += 1;
-                    continue;
+            let code = &program.bodies[place.spot.body].facts;
+            // Nobody wrote it.
+            if code.written_by.is_some_and(|by| by.starts_with("derive(")) {
+                derived += 1;
+                continue;
+            }
+            let line = program
+                .line(place.spot)
+                .filter(|_| !matches!(place.kind, Kind::Whole));
+            let line = line.unwrap_or(code.line);
+            match run.says(place, &only, &must) {
+                Says::NotMeant => left += 1,
+                Says::Unclear(why) => {
+                    let of = unclear.entry(why).or_default();
+                    of.push(format!("{}:{line} {}", code.file, short(code.item)));
                 }
-                Truth::Holds => run.all(place, &must),
-                Truth::NotKnown(why) => {
-                    let why = format!("whether it is meant: {why}");
-                    run.all(place, &must).or_unknown(|| why)
-                }
-            };
-            found.push(run.found(place, truth));
+                Says::Is(truth) => found.push(Found {
+                    file: code.file.to_owned(),
+                    line,
+                    function: short(code.item),
+                    truth,
+                }),
+            }
         }
         found.sort();
+        let mut unclear: Vec<_> = unclear.into_iter().collect();
+        unclear.sort_by_key(|(_, of)| usize::MAX - of.len());
         Ok(Answer {
             check: self.name.clone(),
             crates: program.crates().into_iter().map(str::to_owned).collect(),
-            tests: program.tests(),
+            by_order: run.by_order(&self.must),
+            not_read: run.not_read(),
             meant: run.meant,
             places: found,
             left,
+            unclear,
+            derived,
             elsewhere: run.elsewhere,
             finished: !run.bound.is_late(),
         })
@@ -196,25 +354,135 @@ impl Check {
 }
 
 impl<'p, 'f> Run<'p, 'f> {
-    fn found(&self, place: &Place<'f>, truth: Truth) -> Found {
-        let code = &self.program.bodies[place.spot.body].facts;
-        let truth = match place.kind {
-            Kind::Handed => truth
-                .or_unknown(|| "it is handed on here, and called elsewhere".to_owned()),
-            Kind::Maybe(_) => truth.or_unknown(|| {
-                "a trait's function is called, which may be this one".to_owned()
-            }),
-            Kind::Later => Truth::NotKnown(
-                "it is async, and the ways out of what is waited for are not followed"
-                    .to_owned(),
-            ),
-            _ => truth,
-        };
-        Found {
-            file: code.file.to_owned(),
-            line: self.program.line(place.spot).unwrap_or(code.line),
-            function: short(code.item),
-            truth,
+    /// What the check's lines say of a place together.
+    fn says(
+        &self,
+        place: &Place<'f>,
+        only: &[Vec<Asking<'_, 'p, 'f>>],
+        must: &[Vec<Asking<'_, 'p, 'f>>],
+    ) -> Says {
+        let mut meant = Vec::new();
+        for line in only {
+            let fit = self.line(place, line);
+            if fit.fails() {
+                return Says::NotMeant;
+            }
+            meant.push(fit);
+        }
+        let must: Vec<_> = must.iter().map(|line| self.line(place, line)).collect();
+        if must.iter().all(Fit::fits) {
+            return Says::Is(Truth::Holds);
+        }
+        let mut partly = meant.iter().filter(|fit| !fit.fits());
+        let mixed = partly.next();
+        // Where two lines fit some ways each, it may be that none fits both.
+        let on_some = meant.iter().all(|fit| fit.yes) && partly.next().is_none();
+        let bad = must.iter().find(|fit| fit.no.is_some());
+        let open = must.iter().find_map(|fit| fit.open.as_ref());
+        let unless = || must.iter().filter_map(|fit| fit.unless.as_ref());
+        let no = bad.and_then(|fit| fit.no.clone()).unwrap_or_default();
+        if let Some(bad) = bad
+            && place.kind.unsure().is_none()
+            && (mixed.is_none() || (bad.fails() && on_some))
+        {
+            return Says::Is(Truth::DoesNotHold(no));
+        }
+        if let Some(mixed) = mixed {
+            let hangs = mixed.unless.as_ref().map(|unless| &unless.why);
+            let why = mixed.open.as_ref().or(hangs).cloned();
+            if !mixed.yes {
+                return Says::Unclear(why.unwrap_or_default());
+            }
+            let apart = mixed.no.clone().or(why).unwrap_or_default();
+            let wrong = bad
+                .map(|_| no)
+                .or_else(|| open.cloned())
+                .or_else(|| Some(unless().next()?.why.clone()))
+                .unwrap_or_default();
+            return Says::Is(Truth::NotKnown(format!(
+                "some ways here are not meant ({apart}), and some are not right ({wrong})"
+            )));
+        }
+        let unsure = bad.and(place.kind.unsure()).map(str::to_owned);
+        // One way without it settles a no, whatever the others do. A yes needs all of them.
+        let missing = unless().find(|unless| !unless.fits);
+        let fitting = unless().next().filter(|_| open.is_none());
+        Says::Is(match (unsure, missing, fitting) {
+            (Some(why), ..) => Truth::NotKnown(why),
+            (None, Some(missing), _) => Truth::DoesNotHoldUnless(missing.why.clone()),
+            (None, None, Some(fitting)) if bad.is_none() => {
+                Truth::HoldsUnless(fitting.why.clone())
+            }
+            _ => Truth::NotKnown(open.cloned().unwrap_or(no)),
+        })
+    }
+
+    /// The functions whose answers a line `must after` leaves aside.
+    fn by_order(&self, must: &[Line]) -> Vec<String> {
+        let program = self.program;
+        let asked = must.iter().flat_map(|line| &line.any);
+        let mut all = Vec::new();
+        for one in asked {
+            let Ask::After {
+                step, gave: None, ..
+            } = &one.ask
+            else {
+                continue;
+            };
+            let tells = |spot: &Spot| {
+                program.call(*spot).is_some_and(|call| {
+                    program.bodies[spot.body].locals()[call.result.local].tells
+                })
+            };
+            let told = || {
+                let paths = step
+                    .name
+                    .among(program.functions().iter().copied())
+                    .unwrap_or_default();
+                paths
+                    .into_iter()
+                    .any(|path| program.callers(path).iter().any(tells))
+            };
+            if one.how != Asked::No && step.does == Does::Call && told() {
+                all.push(step.name.said.clone());
+            }
+        }
+        all
+    }
+
+    /// What was not read, and where a name of the check stands in it.
+    fn not_read(&self) -> NotRead {
+        let mut kinds: BTreeMap<_, BTreeSet<&str>> = BTreeMap::new();
+        let mut named = Vec::new();
+        let mut shared: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let words = self.meant.iter().flat_map(|meant| {
+            let paths = meant.paths.iter().chain([&meant.said]);
+            paths.map(|path| last(path)).filter(|word| *word != "*")
+        });
+        let words: BTreeSet<&str> = words.collect();
+        for one in self.program.unread() {
+            kinds.entry(one.why.clone()).or_default().insert(&one.file);
+            if !one.serves() {
+                continue;
+            }
+            for word in words.iter().copied().filter(|word| one.holds(word)) {
+                let own = self.program.own();
+                match own.iter().filter(|path| last(path) == word).count() {
+                    0 | 1 => named
+                        .push(format!("`{word}` stands in {one}, which was not read")),
+                    _ => {
+                        let files = shared.entry(word.to_owned()).or_default();
+                        files.insert(one.file.clone());
+                    }
+                }
+            }
+        }
+        let kinds = kinds.into_iter().map(|(why, files)| (why, files.len()));
+        NotRead {
+            kinds: kinds.collect(),
+            named,
+            shared,
+            tests: self.program.tests(),
         }
     }
 
@@ -225,7 +493,22 @@ impl<'p, 'f> Run<'p, 'f> {
         of: impl IntoIterator<Item = &'f str>,
         what: &str,
     ) -> Result<BTreeSet<&'f str>, Refused> {
-        let named = name.among(of, what)?;
+        let named = name.among(of).map_err(|near| {
+            let said = &name.said;
+            let why = format!("no {what} is called `{said}`");
+            let word = last(said);
+            let mut unread = self.program.unread().iter();
+            if let Some(there) = unread.find(|one| one.holds(word)) {
+                return name.refused(format!(
+                    "{why}: `{word}` stands in {there}, which was not read"
+                ));
+            }
+            let near: Vec<_> = near.into_iter().map(unmarked).collect();
+            name.refused(match near.is_empty() {
+                true => why,
+                false => format!("{why}; near are {}", near.join(", ")),
+            })
+        })?;
         if !self.meant.iter().any(|one| one.said == name.said) {
             self.meant.push(Meant {
                 said: name.said.clone(),
@@ -235,30 +518,29 @@ impl<'p, 'f> Run<'p, 'f> {
         Ok(named)
     }
 
+    fn deed(&mut self, step: &Step) -> Result<Deed<'f>, Refused> {
+        let program = self.program;
+        let (of, what) = match step.does {
+            Does::Call => (program.functions().clone(), "function"),
+            Does::Make => (program.made(), "type that is made"),
+            Does::Set => (program.fields_set(), "field that is set"),
+            Does::Read => (program.fields(), "field that is read"),
+        };
+        let of = self.named(&step.name, of, what)?;
+        Ok(Deed::new(program, step.does, of))
+    }
+
     fn places(&mut self, find: &Find) -> Result<Vec<Place<'f>>, Refused> {
         let program = self.program;
         Ok(match find {
-            Find::Calls(name) => {
-                let paths =
-                    self.named(name, program.functions().iter().copied(), "function")?;
-                let elsewhere = paths.iter().filter(|path| program.runs_elsewhere(path));
-                self.elsewhere = elsewhere.map(|path| unmarked(path)).collect();
-                self.calls(&paths)
-            }
-            Find::Makes(name) => {
-                let made = self.named(name, program.made(), "type that is made")?;
-                let places = made.into_iter().flat_map(|path| {
-                    let made = program.makers(path).into_iter().map(move |spot| Place {
-                        spot,
-                        kind: Kind::Made(path),
-                    });
-                    let handed = program.handed(path).into_iter().map(|spot| Place {
-                        spot,
-                        kind: Kind::Handed,
-                    });
-                    made.chain(handed)
-                });
-                places.collect()
+            Find::Steps(step) => {
+                let deed = self.deed(step)?;
+                if step.does == Does::Call {
+                    let of = deed.of.iter();
+                    let elsewhere = of.filter(|path| program.runs_elsewhere(path));
+                    self.elsewhere = elsewhere.map(|path| unmarked(path)).collect();
+                }
+                self.steps(&deed)
             }
             Find::WaysOut(name) => {
                 let own =
@@ -282,31 +564,58 @@ impl<'p, 'f> Run<'p, 'f> {
                 }
                 places
             }
+            Find::Functions(name) => {
+                let own =
+                    self.named(name, program.own().iter().copied(), "function of ours")?;
+                let bodies = own.into_iter().flat_map(|path| program.bodies_of(path));
+                let start = |body: &usize| Spot {
+                    body: *body,
+                    block: 0,
+                    at: 0,
+                };
+                bodies
+                    .map(|body| Place {
+                        spot: start(body),
+                        kind: Kind::Whole,
+                    })
+                    .collect()
+            }
         })
     }
 
-    fn calls(&self, paths: &BTreeSet<&'f str>) -> Vec<Place<'f>> {
+    /// The places that do a step, each once.
+    fn steps(&self, deed: &Deed<'f>) -> Vec<Place<'f>> {
         let program = self.program;
         let mut places = BTreeMap::new();
         let mut put = |spot: Spot, kind: Kind<'f>| {
             places.entry(spot).or_insert(kind);
         };
-        for path in paths {
-            for spot in program.callers(path) {
-                put(spot, Kind::Call(path));
+        for path in &deed.of {
+            for spot in deed.does.places(program, path) {
+                let kind = match deed.does {
+                    Does::Call => Kind::Call(path),
+                    Does::Make => Kind::Made(path),
+                    Does::Set => Kind::Set(path),
+                    Does::Read => Kind::Read,
+                };
+                put(spot, kind);
             }
         }
-        // What a trait's function has is put there by the first path that is one of it.
-        let mut traits_seen = BTreeSet::new();
-        for path in paths {
+        for path in &deed.of {
+            if deed.does == Does::Set {
+                for spot in program.lenders(path) {
+                    put(spot, Kind::Lent);
+                }
+            }
+            if !deed.runs(path) {
+                continue;
+            }
             for spot in program.handed(path) {
                 put(spot, Kind::Handed);
             }
             // The facts name a type's function that is handed on by its trait alone.
             let bodies = program.bodies_of(path).iter();
-            let traits = bodies
-                .filter_map(|body| program.bodies[*body].facts.implements)
-                .filter(|of| traits_seen.insert(*of));
+            let traits = bodies.filter_map(|body| program.bodies[*body].facts.implements);
             for of in traits {
                 let maybe = program.dynamic(of).into_iter();
                 maybe.for_each(|spot| put(spot, Kind::Maybe(path)));
@@ -377,98 +686,266 @@ impl<'p, 'f> Run<'p, 'f> {
         places
     }
 
-    fn questions<'c>(
+    fn lines<'c>(
         &mut self,
-        asks: &'c [Ask],
-        find: &Find,
-        asked: Asked,
-    ) -> Result<Vec<Question<'c, 'p, 'f>>, Refused> {
-        asks.iter()
-            .map(|ask| self.question(ask, find, asked))
-            .collect()
+        lines: &'c [Line],
+    ) -> Result<Vec<Vec<Asking<'c, 'p, 'f>>>, Refused> {
+        lines.iter().map(|line| self.asks(&line.any)).collect()
     }
 
-    fn question<'c>(
+    /// The conditions of one line. Those that a way can meet the one or the other of are asked together.
+    fn asks<'c>(
         &mut self,
-        ask: &'c Ask,
-        find: &Find,
-        asked: Asked,
-    ) -> Result<Question<'c, 'p, 'f>, Refused> {
-        let program = self.program;
-        Ok(match ask {
-            Ask::Not(ask) => match &**ask {
-                // What ways are asked of is not so where it is so on none.
-                Ask::Given(..) | Ask::After(_) | Ask::MaybeAfter(_) => {
-                    self.question(ask, find, Asked::No)?
-                }
-                ask => Question::Not(Box::new(self.question(ask, find, asked)?)),
-            },
-            Ask::Either(asks) => Question::either(self.questions(asks, find, asked)?),
-            Ask::In(name) => Question::In(self.named(
-                name,
-                program.own().iter().copied(),
-                "function of ours",
-            )?),
-            Ask::Given(which, from) => {
-                self.is_given(which, find)?;
-                let mut source = Source::default();
-                match from {
-                    From::Calls(name) => {
-                        source.calls = self.named(
-                            name,
-                            program.functions().iter().copied(),
-                            "function",
-                        )?;
+        any: &'c [Condition],
+    ) -> Result<Vec<Asking<'c, 'p, 'f>>, Refused> {
+        let every = any.iter().all(|one| one.how == Asked::Every);
+        let before = |one: &Condition| {
+            matches!(one.ask, Ask::After { here: false, .. } | Ask::In(_))
+        };
+        let onward = |one: &Condition| matches!(one.ask, Ask::Then { here: false, .. });
+        if any.len() > 1 && every && any.iter().all(before) {
+            let (mut steps, mut within) = (Vec::new(), BTreeSet::new());
+            for one in any {
+                match &one.ask {
+                    Ask::After { step, gave, .. } => {
+                        steps.push(self.before(step, gave.as_ref())?);
                     }
-                    From::Field(name) => {
-                        source.fields =
-                            self.named(name, program.fields(), "field that is read")?;
-                    }
+                    Ask::In(name) => within.extend(self.own(name)?),
+                    _ => {}
                 }
-                let origin = Origin::new(program, source, Rc::clone(&self.bound));
-                Question::Given(which, RefCell::new(origin), asked)
             }
-            Ask::After(name) | Ask::MaybeAfter(name) => {
-                let of =
-                    self.named(name, program.functions().iter().copied(), "function")?;
-                let asked = match (ask, asked) {
-                    (Ask::MaybeAfter(_), Asked::Every) => Asked::Some,
-                    _ => asked,
-                };
-                let order = Order::new(program, of, Rc::clone(&self.bound));
-                let above = Above::new(program, Rc::clone(&self.bound), order);
-                Question::After(above, asked)
+            return Ok(vec![self.behind(Asked::Every, steps, within, Reach::All)]);
+        }
+        if any.len() > 1 && every && any.iter().all(onward) {
+            let steps = any.iter().filter_map(|one| match &one.ask {
+                Ask::Then { step, .. } => Some(self.order(step)),
+                _ => None,
+            });
+            let steps = steps.collect::<Result<_, _>>()?;
+            return Ok(vec![self.onward(Asked::Every, steps, Reach::All)]);
+        }
+        let mut all: Vec<Asking<'c, 'p, 'f>> = Vec::new();
+        for one in any {
+            let asking = self.asking(one)?;
+            // A value may come from one source on one way and from another on the next.
+            if let Question::Given(which, origin) = asking.question {
+                let same = all.iter_mut().find_map(|one| match &mut one.question {
+                    Question::Given(of, into)
+                        if of.said == which.said
+                            && one.how == Asked::Every
+                            && asking.how == Asked::Every =>
+                    {
+                        Some(into)
+                    }
+                    _ => None,
+                });
+                match same {
+                    Some(into) => into.get_mut().join(origin.into_inner()),
+                    None => all.push(Asking {
+                        how: asking.how,
+                        question: Question::Given(which, origin),
+                    }),
+                }
+            } else {
+                all.push(asking);
             }
-            Ask::ByQuestion => Question::Mark,
-            Ask::OutOfLoop => Question::OutOfLoop,
-            Ask::NamesAll => Question::NamesAll,
+        }
+        Ok(all)
+    }
+
+    fn order(&mut self, step: &Step) -> Result<Rc<Order<'p, 'f>>, Refused> {
+        let deed = self.deed(step)?;
+        let order = Rc::new(Order::new(self.program, deed, Rc::clone(&self.bound)));
+        self.runners.ask(&order);
+        Ok(order)
+    }
+
+    fn before(
+        &mut self,
+        step: &Step,
+        gave: Option<&Case>,
+    ) -> Result<Before<'p, 'f>, Refused> {
+        let order = self.order(step)?;
+        if let Some(name) = gave.and_then(|case| case.unknown(self.program)) {
+            let name = name.to_owned();
+            return Err(step.name.refused(format!("no answer has a case `{name}`")));
+        }
+        Ok(Before {
+            order,
+            gave: gave.cloned(),
         })
     }
 
-    /// Refuses the name of an argument or a field that nothing which `find` names has.
-    fn is_given(&self, which: &Name, find: &Find) -> Result<(), Refused> {
+    fn own(&mut self, name: &Name) -> Result<BTreeSet<&'f str>, Refused> {
+        let own = self.program.own().iter().copied();
+        self.named(name, own, "function of ours")
+    }
+
+    fn upwards<Q: Along<'p, 'f>>(
+        &self,
+        along: Q,
+        reach: Reach,
+        top: fn(&Program<'_>, usize) -> String,
+    ) -> Upwards<'p, 'f, Q> {
+        let climb = Climb {
+            along,
+            program: self.program,
+            runners: Rc::clone(&self.runners),
+            reach,
+            top,
+        };
+        Above::new(self.program, Rc::clone(&self.bound), climb)
+    }
+
+    fn behind<'c>(
+        &self,
+        how: Asked,
+        steps: Vec<Before<'p, 'f>>,
+        within: BTreeSet<&'f str>,
+        reach: Reach,
+    ) -> Asking<'c, 'p, 'f> {
+        let above = self.upwards(
+            Behind::new(self.program, steps, within),
+            reach,
+            match reach {
+                Reach::Here => |program, body| {
+                    format!("a way through {} goes without it", program.called(body))
+                },
+                Reach::All | Reach::Standing => |program, body| {
+                    format!("a way from {} comes without it", program.called(body))
+                },
+            },
+        );
+        Asking {
+            how,
+            question: Question::Behind(above),
+        }
+    }
+
+    fn onward<'c>(
+        &self,
+        how: Asked,
+        steps: Vec<Rc<Order<'p, 'f>>>,
+        reach: Reach,
+    ) -> Asking<'c, 'p, 'f> {
+        let above = self.upwards(
+            Onward::new(self.program, steps),
+            reach,
+            match reach {
+                Reach::Here => |program, body| {
+                    format!("a way through {} ends without it", program.called(body))
+                },
+                Reach::All | Reach::Standing => |program, body| {
+                    format!(
+                        "nothing that runs {} does it behind that",
+                        program.called(body)
+                    )
+                },
+            },
+        );
+        Asking {
+            how,
+            question: Question::Onward(above),
+        }
+    }
+
+    fn asking<'c>(&mut self, one: &'c Condition) -> Result<Asking<'c, 'p, 'f>, Refused> {
         let program = self.program;
-        let (names, what): (BTreeSet<String>, _) = match find {
-            Find::Calls(of) => {
-                let paths = of
-                    .among(program.own().iter().copied(), "function of ours")
+        let how = one.how;
+        let reach = |here: bool| if here { Reach::Here } else { Reach::All };
+        let question = match &one.ask {
+            Ask::After { step, gave, here } => {
+                let steps = vec![self.before(step, gave.as_ref())?];
+                return Ok(self.behind(how, steps, BTreeSet::new(), reach(*here)));
+            }
+            Ask::Then { step, here } => {
+                let steps = vec![self.order(step)?];
+                return Ok(self.onward(how, steps, reach(*here)));
+            }
+            Ask::In(name) => {
+                let within = self.own(name)?;
+                return Ok(self.behind(how, Vec::new(), within, Reach::Standing));
+            }
+            Ask::Below(folder) => {
+                let mut bodies = program.bodies.iter();
+                if !bodies
+                    .any(|code| Path::new(code.facts.file).starts_with(&folder.said))
+                {
+                    let why =
+                        format!("no file that was read lies below `{}`", folder.said);
+                    return Err(folder.refused(why));
+                }
+                Question::Below(&folder.said)
+            }
+            Ask::InLoop => Question::InLoop(self.upwards(
+                Loops(program),
+                Reach::All,
+                |program, body| {
+                    format!("nothing that leads to {} is a loop", program.called(body))
+                },
+            )),
+            Ask::Given(which, from) => {
+                let source = match from {
+                    From::Step(step) => Source::from(&self.deed(step)?),
+                    From::Constant(name) => Source::of_constants(self.named(
+                        name,
+                        program.constants(),
+                        "constant",
+                    )?),
+                    From::Fixed => Source::fixed(),
+                };
+                let origin = Origin::new(program, source, Rc::clone(&self.bound));
+                Question::Given(which, Box::new(RefCell::new(origin)))
+            }
+            Ask::Error => Question::Error,
+            Ask::Result(fate) => Question::Result(*fate),
+            Ask::NamesCases(name) => Question::NamesCases(match name {
+                Some(name) => Some(self.named(name, program.enums(), "enum of ours")?),
+                None => None,
+            }),
+            Ask::ReadsFields(name) => {
+                let of = self.named(name, program.structs(), "struct of ours")?;
+                Question::ReadsFields(of)
+            }
+        };
+        Ok(Asking { how, question })
+    }
+
+    /// Refuses the name of an argument or a field that none of these places has.
+    fn is_given(&self, lines: &[Line], find: &Find) -> Result<(), Refused> {
+        let program = self.program;
+        let asked = lines.iter().flat_map(|line| &line.any);
+        let mut asked = asked.filter_map(|one| match &one.ask {
+            Ask::Given(which, _) => Some(which),
+            _ => None,
+        });
+        let Find::Steps(step) = find else {
+            return Ok(());
+        };
+        let (names, what): (BTreeSet<&str>, _) = match step.does {
+            Does::Call => {
+                let paths = step
+                    .name
+                    .among(program.own().iter().copied())
                     .unwrap_or_default();
                 let bodies = paths.into_iter().flat_map(|path| program.bodies_of(path));
                 let given = bodies.flat_map(|body| program.bodies[*body].all_given());
-                (given.map(str::to_owned).collect(), "argument")
+                (given.collect(), "argument")
             }
-            Find::Makes(of) => {
-                let paths = of.among(program.made(), "type").unwrap_or_default();
+            Does::Make => {
+                let paths = step.name.among(program.made()).unwrap_or_default();
                 let fields = paths.into_iter().flat_map(|path| program.fields_of(path));
-                (fields.map(|&field| field.to_owned()).collect(), "field")
+                (fields.copied().collect(), "field")
             }
-            Find::WaysOut(_) | Find::Matches(_) => return Ok(()),
+            Does::Set | Does::Read => ([last(&step.name.said)].into(), "field"),
         };
-        if which.said.parse::<usize>().is_ok_and(|at| at > 0)
-            || names.contains(&which.said)
-        {
+        let unknown = asked.find(|which| {
+            let numbered = which.said.parse::<usize>().is_ok_and(|at| at > 0);
+            !numbered && !names.contains(which.said.as_str())
+        });
+        let Some(which) = unknown else {
             return Ok(());
-        }
+        };
         let known: Vec<_> = names.into_iter().collect();
         let known = if known.is_empty() {
             "give its number from 1".to_owned()
@@ -478,51 +955,124 @@ impl<'p, 'f> Run<'p, 'f> {
         Err(which.refused(format!("no {what} is called `{}`: {known}", which.said)))
     }
 
-    fn holds(&self, place: &Place<'f>, ask: &Question<'_, 'p, 'f>) -> Truth {
-        let program = self.program;
-        let code = &program.bodies[place.spot.body];
-        match ask {
-            Question::Not(ask) => self.holds(place, ask).not(),
-            Question::Either(asks) => {
-                let holds = asks.iter().map(|ask| self.holds(place, ask));
-                holds.fold(Truth::NO, Truth::or)
-            }
-            Question::In(functions) => Truth::of(functions.contains(code.facts.item)),
-            Question::Given(which, origin, asked) => match self.given(place, which) {
-                Ok(value) => origin.borrow_mut().of(place.spot, value).read(*asked),
-                Err(why) => Truth::NotKnown(why),
-            },
-            Question::After(above, asked) => {
-                let ways = above.ways(place.spot);
-                // Whoever it is handed to runs it later.
-                let ways = match place.kind {
-                    Kind::Handed => ways.doubted(|| {
-                        "it is handed on here, and called elsewhere".to_owned()
-                    }),
-                    _ => ways,
-                };
-                ways.read(*asked)
-            }
-            Question::Mark => Truth::of(self.question_mark(place).is_some()),
-            Question::OutOfLoop => Truth::of(code.leaves_loop(place.spot.block)),
-            Question::NamesAll => match &place.kind {
-                Kind::Match(branches) => branches.names_all(),
-                _ => Truth::NO,
-            },
+    /// How the ways to a place fit a line.
+    fn line(&self, place: &Place<'f>, any: &[Asking<'_, 'p, 'f>]) -> Fit {
+        let mut all: Vec<_> = any.iter().map(|one| self.fit(place, one)).collect();
+        match all.len() {
+            1 => all.pop().unwrap_or_default(),
+            _ => Fit::either(all),
         }
     }
 
-    fn all(&self, place: &Place<'f>, asks: &[Question<'_, 'p, 'f>]) -> Truth {
-        let holds = asks.iter().map(|ask| self.holds(place, ask));
-        holds.fold(Truth::Holds, Truth::and)
+    fn fit(&self, place: &Place<'f>, asking: &Asking<'_, 'p, 'f>) -> Fit {
+        self.ways(place, &asking.question).read(asking.how)
     }
 
-    /// The value that a place gives as `which`.
-    fn given(
+    fn ways(&self, place: &Place<'f>, question: &Question<'_, 'p, 'f>) -> Ways<'p, 'f> {
+        let program = self.program;
+        let body = place.spot.body;
+        let ways = self.asked(place, question);
+        match question {
+            // Its function leads to itself alone, or never ends behind it.
+            Question::Behind(_) | Question::Onward(_) | Question::InLoop(_)
+                if !ways.says() =>
+            {
+                Ways::no(move || {
+                    format!("no way through {} does it", program.called(body))
+                })
+            }
+            _ => ways,
+        }
+    }
+
+    fn asked(&self, place: &Place<'f>, question: &Question<'_, 'p, 'f>) -> Ways<'p, 'f> {
+        let program = self.program;
+        let spot = place.spot;
+        let code = &program.bodies[spot.body];
+        let handed = matches!(place.kind, Kind::Handed);
+        let elsewhere = || "it is handed on here, and called elsewhere".to_owned();
+        if let (Kind::Later, Some(why)) = (&place.kind, place.kind.unsure()) {
+            return Ways::open(|| why.to_owned());
+        }
+        let lent = matches!(place.kind, Kind::Lent);
+        match question {
+            // What its function runs in is asked of the place itself.
+            Question::Behind(above) if lent && above.asks.along.has_steps() => {
+                self.changed(spot, above)
+            }
+            Question::Onward(above) if lent => self.changed(spot, above),
+            Question::InLoop(above) if lent => self.changed(spot, above),
+            Question::Behind(above) => {
+                let ways = above.ways(spot);
+                let ways = match above.asks.along.passed(spot) {
+                    Some(why) => ways.because(why),
+                    None => ways,
+                };
+                // Whoever it is handed to runs it later.
+                match handed {
+                    true => ways.doubted(elsewhere),
+                    false => ways,
+                }
+            }
+            Question::Onward(_) if handed => Ways::open(elsewhere),
+            Question::Onward(above) => match place.kind {
+                Kind::Whole => {
+                    above.ways_from(spot.body, |climb| climb.along.through(spot.body))
+                }
+                _ => above.ways(spot),
+            },
+            Question::Below(folder) => {
+                let file = code.facts.file;
+                Ways::told(Path::new(file).starts_with(folder), move || {
+                    format!("it stands in {file}")
+                })
+            }
+            Question::InLoop(_) if matches!(place.kind, Kind::Out | Kind::Later) => {
+                Ways::told(code.leaves_loop(spot.block), || {
+                    "the way out comes from no loop".to_owned()
+                })
+            }
+            Question::InLoop(above) => above.ways(spot),
+            Question::Given(which, origin) => match self.given(place, which) {
+                Ok(thing) => origin.borrow_mut().of(spot, thing),
+                Err(why) => Ways::open(move || why.clone()),
+            },
+            Question::Error => program.fails(spot),
+            Question::Result(_) if handed => Ways::open(elsewhere),
+            Question::Result(fate) => program.fate(spot, *fate, &self.bound),
+            Question::NamesCases(None) => match &place.kind {
+                Kind::Match(branches) => branches.names_all(),
+                _ => Ways::open(|| "the code does not branch there".to_owned()),
+            },
+            Question::NamesCases(Some(of)) => program.names_cases(code.facts.item, of),
+            Question::ReadsFields(of) => program.reads_fields(code.facts.item, of),
+        }
+    }
+
+    /// What the ways say to each place where the field that is lent at `spot` may be changed.
+    fn changed<Q: Along<'p, 'f>>(
         &self,
-        place: &Place<'f>,
-        which: &Name,
-    ) -> Result<&'p Value<&'f str>, String> {
+        spot: Spot,
+        above: &Upwards<'p, 'f, Q>,
+    ) -> Ways<'p, 'f> {
+        let changes = self.program.changes(spot);
+        let mut all = Ways::default();
+        for at in changes.at {
+            let ways = above.ways(at);
+            // What has the borrow there may do a step as well, before it changes the field or behind that.
+            all.add(match above.asks.again(at) {
+                Some(why) => ways.unsure_all(move || why.to_string()),
+                None => ways,
+            });
+        }
+        match changes.away {
+            Some(why) => all.unsure_all(move || why.to_owned()),
+            None => all,
+        }
+    }
+
+    /// What a place gives as `which`.
+    fn given(&self, place: &Place<'f>, which: &Name) -> Result<Thing<'p, 'f>, String> {
         let program = self.program;
         let (values, named): (&'p [Value<&'f str>], Option<usize>) = match place.kind {
             Kind::Call(path) | Kind::Maybe(path) => {
@@ -540,69 +1090,37 @@ impl<'p, 'f> Run<'p, 'f> {
                 let write = program.write(place.spot);
                 (write.map_or(&[], |write| &write.of), at)
             }
+            Kind::Set(field) if which.said == "1" || which.said == last(field) => {
+                return Ok(Thing::Written);
+            }
+            Kind::Lent => {
+                return Err("it is lent here: whoever has it gives this".to_owned());
+            }
             Kind::Handed => {
                 return Err("it is handed on here: who runs it gives this".to_owned());
             }
-            Kind::Out | Kind::Later | Kind::Match(_) => (&[], None),
+            Kind::Set(_)
+            | Kind::Read
+            | Kind::Out
+            | Kind::Later
+            | Kind::Match(_)
+            | Kind::Whole => (&[], None),
         };
+        let number = || which.said.parse::<usize>().ok()?.checked_sub(1);
         named
-            .or_else(|| {
-                which
-                    .said
-                    .parse()
-                    .ok()
-                    .and_then(|at: usize| at.checked_sub(1))
-            })
+            .or_else(number)
             .and_then(|at| values.get(at))
+            .map(Thing::Value)
             .ok_or_else(|| format!("it is given no `{}`", which.said))
-    }
-
-    /// The call by which a `?` leaves there.
-    fn question_mark(&self, place: &Place<'f>) -> Option<&'p Call<&'f str>> {
-        let program = self.program;
-        if program.write(place.spot).is_some() {
-            return None;
-        }
-        let call = program.call(place.spot)?;
-        fits("FromResidual::from_residual", call.to).then_some(call)
-    }
-}
-
-impl Question<'_, '_, '_> {
-    /// One of several. Where they ask the same argument, its value may come from one source on one way and from another
-    /// on the next.
-    fn either(asks: Vec<Self>) -> Self {
-        let mut joined: Vec<Self> = Vec::new();
-        for ask in asks {
-            let Self::Given(which, origin, asked) = ask else {
-                joined.push(ask);
-                continue;
-            };
-            let same = joined.iter_mut().find_map(|one| match one {
-                Self::Given(of, into, how) if of.said == which.said && *how == asked => {
-                    Some(into)
-                }
-                _ => None,
-            });
-            match same {
-                Some(into) if asked != Asked::No => {
-                    into.get_mut().join(origin.into_inner());
-                }
-                _ => joined.push(Self::Given(which, origin, asked)),
-            }
-        }
-        Self::Either(joined)
     }
 }
 
 impl Branches<'_> {
-    fn names_all(&self) -> Truth {
+    fn names_all<'w, 'f>(&self) -> Ways<'w, 'f> {
         let left: Vec<_> = self.all.difference(&self.named).copied().collect();
-        if self.rest && !left.is_empty() {
-            Truth::DoesNotHold(format!("not named: {}", left.join(", ")))
-        } else {
-            Truth::Holds
-        }
+        let left = left.join(", ");
+        let all = !self.rest || left.is_empty();
+        Ways::told(all, move || format!("not named: {left}"))
     }
 }
 
@@ -635,6 +1153,11 @@ impl<'f> Code<'f> {
 }
 
 impl<'f> Program<'f> {
+    /// The function that a body stands in, as a person says it.
+    fn called(&self, body: usize) -> String {
+        short(self.bodies[body].facts.item)
+    }
+
     /// Where the answer of a body is set.
     fn ways_out(&self, body: usize) -> Vec<Spot> {
         let code = &self.bodies[body];
@@ -644,14 +1167,159 @@ impl<'f> Program<'f> {
             .filter(|(_, _, write)| write.to.local == 0)
             .map(|(block, at, _)| Spot { body, block, at });
         let calls = code.calls().filter(|(_, call)| call.result.local == 0);
-        let calls = calls.map(|(block, _)| Spot {
-            body,
-            block,
-            at: code.blocks()[block].writes.len(),
-        });
+        let calls = calls.map(|(block, _)| code.end_of(body, block));
         writes
             .chain(calls)
             .filter(|spot| live[spot.block])
             .collect()
+    }
+
+    /// Whether what is set at `spot` is a failure.
+    fn fails<'w>(&'w self, spot: Spot) -> Ways<'w, 'f> {
+        let code = &self.bodies[spot.body];
+        if !code.locals()[0].tells {
+            return Ways::no(|| "its answer tells of no failure".to_owned());
+        }
+        let mut all = Ways::default();
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![spot];
+        while let Some(spot) = todo.pop() {
+            if !seen.insert(spot) {
+                continue;
+            }
+            let at = self.told(spot);
+            let given = match (self.write(spot), self.call(spot)) {
+                (Some(write), _) => write.to.local,
+                (None, Some(call)) => call.result.local,
+                (None, None) => continue,
+            };
+            if code.may_be_changed(given) {
+                all.add(Ways::open(move || {
+                    format!("it may be changed through a borrow behind {at}")
+                }));
+                continue;
+            }
+            if let Some(call) = self.call(spot).filter(|_| self.write(spot).is_none()) {
+                if fits("FromResidual::from_residual", call.to) {
+                    let why = move || format!("a `?` hands on a failure, {at}");
+                    all.add(Ways::yes(why));
+                    continue;
+                }
+                let name = short(call.real);
+                let why = move || format!("it hands on what {name} answers, {at}");
+                all.add(Ways::open(why));
+                continue;
+            }
+            let Some(write) = self.write(spot) else {
+                continue;
+            };
+            match (&write.makes, write.of.as_slice()) {
+                (Makes::Made(path), _) => {
+                    let failed = ["Result::Err", "Option::None"];
+                    let failed = failed.iter().any(|name| fits(name, path));
+                    all.add(Ways::told(failed, move || {
+                        format!("{} is answered, {at}", short(path))
+                    }));
+                }
+                (Makes::Same, [Value::Place(place)])
+                    if place.steps.is_empty() && place.local > code.facts.args =>
+                {
+                    let given = code.given_at(place.local).iter();
+                    todo.extend(given.map(|(block, at)| Spot {
+                        block: *block,
+                        at: *at,
+                        ..spot
+                    }));
+                }
+                (Makes::Computed, _) => {
+                    all.add(Ways::no(move || format!("it is worked out, {at}")));
+                }
+                _ => {
+                    all.add(Ways::open(move || {
+                        format!("what is answered is not told, {at}")
+                    }));
+                }
+            }
+        }
+        all
+    }
+
+    /// The bodies that a function is written in, and the constants of ours that it names.
+    fn written_in(&self, item: &str) -> BTreeSet<usize> {
+        let homes = self
+            .bodies_of(item)
+            .iter()
+            .map(|body| self.bodies[*body].home());
+        let homes: BTreeSet<usize> = homes.collect();
+        let all = self.bodies_in(item).iter().copied();
+        let all = all.filter(|body| homes.contains(&self.bodies[*body].home()));
+        let mut all: BTreeSet<usize> = all.collect();
+        let mut todo: Vec<usize> = all.iter().copied().collect();
+        while let Some(body) = todo.pop() {
+            for (_, value) in self.bodies[body].values() {
+                if let Value::Named(path) = value
+                    && let Some(named) = self.body(body, path)
+                    && all.insert(named)
+                {
+                    todo.push(named);
+                }
+            }
+        }
+        all
+    }
+
+    /// Whether a function names each case of these enums, by making it or by branching by it.
+    fn names_cases<'w>(&'w self, item: &str, of: &BTreeSet<&'f str>) -> Ways<'w, 'f> {
+        let mut named = BTreeSet::new();
+        for body in self.written_in(item) {
+            let code = &self.bodies[body];
+            for (_, _, write) in code.writes() {
+                let path = match &write.makes {
+                    Makes::Made(path) => {
+                        named.insert((*path).to_owned());
+                        continue;
+                    }
+                    Makes::VariantOf(path) => path,
+                    _ => continue,
+                };
+                let variants = self.type_of(path).map_or(&[][..], |of| &of.variants);
+                let uses = code.uses(write.to.local).iter();
+                let asked =
+                    uses.filter_map(|used| match &code.blocks()[used.block].end {
+                        End::Switch { values, .. } => Some(values),
+                        _ => None,
+                    });
+                let asked = asked.flatten().filter_map(|(number, _)| {
+                    variants.iter().find(|one| one.number == *number)
+                });
+                named.extend(asked.map(|one| format!("{path}::{}", one.name)));
+            }
+        }
+        let every = of.iter().flat_map(|path| {
+            let variants = self.type_of(path).map_or(&[][..], |of| &of.variants);
+            variants
+                .iter()
+                .map(move |one| format!("{path}::{}", one.name))
+        });
+        let left: Vec<_> = every.filter(|one| !named.contains(one)).collect();
+        let left: Vec<_> = left.iter().map(|path| short(path)).collect();
+        let left = left.join(", ");
+        Ways::told(left.is_empty(), move || format!("left out: {left}"))
+    }
+
+    /// Whether a function reads each field of these structs.
+    fn reads_fields<'w>(&'w self, item: &str, of: &BTreeSet<&'f str>) -> Ways<'w, 'f> {
+        let bodies = self.written_in(item);
+        let every = of.iter().flat_map(|path| {
+            let fields = self.fields_of(path).iter();
+            fields.map(move |field| format!("{path}::{field}"))
+        });
+        let left = every.filter(|field| {
+            let mut read = self.readers(field).into_iter();
+            !read.any(|spot| bodies.contains(&spot.body))
+        });
+        let left: Vec<_> = left.map(|field| short(&field)).collect();
+        let left = left.join(", ");
+        Ways::told(left.is_empty(), move || format!("left out: {left}"))
     }
 }

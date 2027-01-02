@@ -1,5 +1,11 @@
 //! The language of the checks: its words, and what is wrong with a text and where.
 
+use crate::{
+    cases::Case,
+    fate::Fate,
+    names::near,
+    truth::Asked,
+};
 use std::fmt;
 use thiserror::Error;
 
@@ -19,12 +25,14 @@ pub struct Misread {
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum Wrong {
     /// Another word belongs there.
-    #[error("{} is expected, not {}", .expected, Quoted(.found))]
+    #[error("{} is expected, not {}{}", .expected, Quoted(.found), Meant(.meant))]
     Word {
         /// What may stand there.
         expected: &'static str,
         /// What does; empty at the line's end.
         found: String,
+        /// The word that is nearest to it, where one is near.
+        meant: Option<&'static str>,
     },
     /// A line of a check stands before the first `check`.
     #[error("a check begins with a line `check` and its name")]
@@ -38,6 +46,9 @@ pub enum Wrong {
     /// The check has no line `must`.
     #[error("the check has no line `must`: what has to hold there?")]
     Aimless,
+    /// Only a call gives a case.
+    #[error("only a call gives a case: `after call of F gave Ok`")]
+    Caseless,
     /// It is asked of a place that has no such thing.
     #[error("`{asked}` is asked of `{of}` alone")]
     Unfit {
@@ -60,64 +71,118 @@ impl fmt::Display for Quoted<'_> {
     }
 }
 
+struct Meant<'a>(&'a Option<&'static str>);
+
+impl fmt::Display for Meant<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(word) => write!(f, "; did you mean `{word}`?"),
+            None => Ok(()),
+        }
+    }
+}
+
 /// A check.
 #[derive(Debug)]
 pub struct Check {
     pub(crate) name: String,
     pub(crate) find: Find,
     /// What holds at the places that it is about.
-    pub(crate) only: Vec<Ask>,
+    pub(crate) only: Vec<Line>,
     /// What has to hold there.
-    pub(crate) must: Vec<Ask>,
+    pub(crate) must: Vec<Line>,
 }
 
 /// The name of something in the code, where the check says it: the last names of its path, `*` for any one.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Name {
     pub(crate) said: String,
     pub(crate) line: usize,
     pub(crate) column: usize,
 }
 
+/// What a step does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Does {
+    Call,
+    Make,
+    Set,
+    Read,
+}
+
+/// Something that the code does: a call, the making of a type, or the setting or the reading of a field.
+#[derive(Clone, Debug)]
+pub(crate) struct Step {
+    pub(crate) does: Does,
+    /// The path of a field is written as `T.f`, and stands here as `T::f`.
+    pub(crate) name: Name,
+}
+
 /// The places that a check is about.
 #[derive(Debug)]
 pub(crate) enum Find {
-    /// The calls of a function, and where it is handed on.
-    Calls(Name),
-    /// Where a struct or a variant is made.
-    Makes(Name),
+    /// Where the code does this.
+    Steps(Step),
     /// Where a function's answer is set.
     WaysOut(Name),
     /// Where the code branches by an enum's variants.
     Matches(Name),
+    /// The function itself.
+    Functions(Name),
 }
 
-/// What is asked of a place.
+/// A line `where` or `must`: conditions of which one has to hold.
+#[derive(Debug)]
+pub(crate) struct Line {
+    pub(crate) any: Vec<Condition>,
+}
+
+/// A condition and on which ways it has to hold.
+#[derive(Debug)]
+pub(crate) struct Condition {
+    pub(crate) how: Asked,
+    pub(crate) ask: Ask,
+    /// Its first word.
+    at: Name,
+}
+
+/// What is asked of the ways to a place.
 #[derive(Debug)]
 pub(crate) enum Ask {
-    Not(Box<Ask>),
-    Either(Vec<Ask>),
-    /// It stands in this function.
+    /// The step was done before, by this case of its answer where one is given.
+    After {
+        step: Step,
+        gave: Option<Case>,
+        /// Whether the function itself has to do it.
+        here: bool,
+    },
+    /// The step is done behind it.
+    Then {
+        step: Step,
+        here: bool,
+    },
+    /// The way comes through this function.
     In(Name),
+    /// It stands in a file whose path begins so.
+    Below(Name),
+    InLoop,
     /// What is given there as this argument or field is made of that.
     Given(Name, From),
-    /// One of these functions ran before, on every way. That it ran, not how it ended.
-    After(Name),
-    /// One of them ran before on some way.
-    MaybeAfter(Name),
-    /// A `?` leaves there.
-    ByQuestion,
-    /// The way leads out of a loop.
-    OutOfLoop,
-    /// Each variant is named, or none is left to the rest.
-    NamesAll,
+    /// The function ends there with a failure.
+    Error,
+    Result(Fate),
+    /// Each case of the enum that is branched by, or of this one, is named.
+    NamesCases(Option<Name>),
+    /// Each field of this struct is read.
+    ReadsFields(Name),
 }
 
 /// What a value is made of.
 #[derive(Debug)]
 pub(crate) enum From {
-    Calls(Name),
-    Field(Name),
+    Step(Step),
+    Constant(Name),
+    Fixed,
 }
 
 impl Check {
@@ -141,10 +206,13 @@ impl Check {
             match first.said.as_str() {
                 "find" if draft.find.is_some() => return Err(first.wrong(Wrong::Again)),
                 "find" => draft.find = Some(words.find()?),
-                "where" => draft.only.extend(words.asks()?),
-                "must" => draft.must.extend(words.asks()?),
+                "where" => draft.only.push(words.line()?),
+                "must" => draft.must.push(words.line()?),
                 _ => {
-                    return Err(first.unexpected("`check`, `find`, `where` or `must`"));
+                    return Err(first.unexpected(
+                        "`check`, `find`, `where` or `must`",
+                        &["check", "find", "where", "must"],
+                    ));
                 }
             }
             words.end()?;
@@ -161,8 +229,8 @@ struct Draft {
     check: Name,
     name: String,
     find: Option<Find>,
-    only: Vec<(Name, Ask)>,
-    must: Vec<(Name, Ask)>,
+    only: Vec<Line>,
+    must: Vec<Line>,
 }
 
 impl Draft {
@@ -187,17 +255,19 @@ impl Draft {
         if self.must.is_empty() {
             return Err(self.check.wrong(Wrong::Aimless));
         }
-        let fitting = |asks: Vec<(Name, Ask)>| {
-            asks.into_iter()
-                .map(|(at, ask)| match ask.unfit(&find) {
-                    Some(wrong) => Err(at.wrong(wrong)),
-                    None => Ok(ask),
-                })
-                .collect::<Result<Vec<_>, _>>()
-        };
+        for one in self
+            .only
+            .iter()
+            .chain(&self.must)
+            .flat_map(|line| &line.any)
+        {
+            if let Some(wrong) = one.ask.unfit(&find) {
+                return Err(one.at.wrong(wrong));
+            }
+        }
         Ok(Check {
-            only: fitting(self.only)?,
-            must: fitting(self.must)?,
+            only: self.only,
+            must: self.must,
             name: self.name,
             find,
         })
@@ -208,25 +278,32 @@ impl Ask {
     /// What it asks that the places of `find` do not have.
     fn unfit(&self, find: &Find) -> Option<Wrong> {
         let (asked, of, fits) = match self {
-            Self::Not(ask) => return ask.unfit(find),
-            Self::Either(asks) => return asks.iter().find_map(|ask| ask.unfit(find)),
-            Self::In(_) | Self::After(_) | Self::MaybeAfter(_) => return None,
             Self::Given(..) => (
                 "arg",
-                "call of` and `make of",
-                matches!(find, Find::Calls(_) | Find::Makes(_)),
+                "call of`, `make of` and `set of",
+                matches!(find, Find::Steps(step) if step.does != Does::Read),
             ),
-            Self::ByQuestion => ("by ?", "way out of", matches!(find, Find::WaysOut(_))),
-            Self::OutOfLoop => (
-                "out of a loop",
-                "way out of",
-                matches!(find, Find::WaysOut(_)),
+            Self::Error => ("an error", "way out of", matches!(find, Find::WaysOut(_))),
+            Self::Result(fate) => (
+                match fate {
+                    Fate::Lost => "result lost",
+                    Fate::HandedOn => "result handed on",
+                },
+                "call of",
+                matches!(find, Find::Steps(step) if step.does == Does::Call),
             ),
-            Self::NamesAll => (
-                "names every variant",
+            Self::NamesCases(None) => (
+                "names every case",
                 "match on",
                 matches!(find, Find::Matches(_)),
             ),
+            Self::After { .. }
+            | Self::Then { .. }
+            | Self::In(_)
+            | Self::Below(_)
+            | Self::InLoop
+            | Self::NamesCases(Some(_))
+            | Self::ReadsFields(_) => return None,
         };
         (!fits).then_some(Wrong::Unfit { asked, of })
     }
@@ -241,12 +318,44 @@ impl Name {
         }
     }
 
-    fn unexpected(&self, expected: &'static str) -> Misread {
+    /// Another word belongs here, one of `words` for example.
+    fn unexpected(&self, expected: &'static str, words: &[&'static str]) -> Misread {
+        let other = OTHERS.iter().find(|(said, _)| *said == self.said);
         self.wrong(Wrong::Word {
             expected,
             found: self.said.clone(),
+            meant: other
+                .map(|(_, word)| *word)
+                .filter(|word| words.contains(word))
+                .or_else(|| near(&self.said, words.iter().copied()).first().copied()),
         })
     }
+}
+
+/// Words that say the same as one of the language.
+const OTHERS: [(&str, &str); 12] = [
+    ("argument", "arg"),
+    ("before", "then"),
+    ("behind", "after"),
+    ("calls", "call"),
+    ("error", "an"),
+    ("field", "arg"),
+    ("fixed", "a"),
+    ("followed", "then"),
+    ("function", "fn"),
+    ("inside", "in"),
+    ("once", "after"),
+    ("within", "in"),
+];
+
+/// The names of a case: `Ok(true)` is `Ok` and then `true`, and `Ok(())` is `Ok`. None where it has no such form.
+fn case_of(said: &str) -> Option<Case> {
+    let said = said.replace("(())", "");
+    let open = said.trim_end_matches(')');
+    let names: Vec<_> = open.split('(').map(str::to_owned).collect();
+    let fits = names.len() == said.len() - open.len() + 1;
+    let named = |name: &String| !name.is_empty() && !name.contains(')');
+    (fits && names.iter().all(named)).then_some(Case(names))
 }
 
 /// The words of a line that are still to be read.
@@ -297,6 +406,7 @@ impl<'t> Words<'t> {
             wrong: Wrong::Word {
                 expected,
                 found: String::new(),
+                meant: None,
             },
         }
     }
@@ -310,7 +420,7 @@ impl<'t> Words<'t> {
         for word in words.split(' ') {
             let next = self.want(expected)?;
             if next.said != word {
-                return Err(next.unexpected(expected));
+                return Err(next.unexpected(expected, &[]));
             }
         }
         Ok(())
@@ -322,87 +432,194 @@ impl<'t> Words<'t> {
 
     fn end(mut self) -> Result<(), Misread> {
         match self.next() {
-            Some(word) => Err(word.unexpected("the end of the line or `or`")),
+            Some(word) => Err(word.unexpected("the end of the line or `or`", &[])),
             None => Ok(()),
         }
     }
 
-    fn find(&mut self) -> Result<Find, Misread> {
-        let expected = "`call of`, `make of`, `way out of` or `match on`";
-        let first = self.want(expected)?;
-        let (rest, find): (_, fn(Name) -> Find) = match first.said.as_str() {
-            "call" => ("of", Find::Calls),
-            "make" => ("of", Find::Makes),
-            "way" => ("out of", Find::WaysOut),
-            "match" => ("on", Find::Matches),
-            _ => return Err(first.unexpected(expected)),
+    /// Whether the next word is this one, which is read then.
+    fn takes(&mut self, word: &str) -> bool {
+        let next = self.peek().filter(|(name, _)| name.said == word);
+        if let Some((_, end)) = &next {
+            self.at = *end;
+        }
+        next.is_some()
+    }
+
+    /// A step, whose first word is read.
+    fn step(&mut self, does: Does) -> Result<Step, Misread> {
+        self.all("of", "`of`")?;
+        let name = match does {
+            Does::Call | Does::Make => self.named()?,
+            Does::Set | Does::Read => {
+                let expected = "a field such as `Store.tip`";
+                let mut name = self.want(expected)?;
+                let Some((of, field)) = name.said.rsplit_once('.') else {
+                    return Err(name.unexpected(expected, &[]));
+                };
+                name.said = format!("{of}::{field}");
+                name
+            }
         };
-        self.all(rest, expected)?;
+        Ok(Step { does, name })
+    }
+
+    /// The step that begins with this word, where one does.
+    fn steps_by(&mut self, first: &Name) -> Option<Result<Step, Misread>> {
+        let does = match first.said.as_str() {
+            "call" => Does::Call,
+            "make" => Does::Make,
+            "set" => Does::Set,
+            "read" => Does::Read,
+            _ => return None,
+        };
+        Some(self.step(does))
+    }
+
+    fn find(&mut self) -> Result<Find, Misread> {
+        let expected =
+            "`call of`, `make of`, `set of`, `read of`, `way out of`, `match on` or `fn`";
+        let first = self.want(expected)?;
+        if let Some(step) = self.steps_by(&first) {
+            return Ok(Find::Steps(step?));
+        }
+        let (rest, find): (_, fn(Name) -> Find) = match first.said.as_str() {
+            "way" => (Some("out of"), Find::WaysOut),
+            "match" => (Some("on"), Find::Matches),
+            "fn" => (None, Find::Functions),
+            _ => {
+                let words = ["call", "make", "set", "read", "way", "match", "fn"];
+                return Err(first.unexpected(expected, &words));
+            }
+        };
+        if let Some(rest) = rest {
+            self.all(rest, expected)?;
+        }
         Ok(find(self.named()?))
     }
 
-    /// One thing that is asked, or several with `or` between them; none are left out where the first is missing.
-    fn asks(&mut self) -> Result<Option<(Name, Ask)>, Misread> {
-        let expected = "something that is asked";
-        let (first, _) = self.peek().ok_or_else(|| self.nothing(expected))?;
-        let mut asks = vec![self.ask()?];
-        while self.peek().is_some_and(|(word, _)| word.said == "or") {
-            self.next();
-            asks.push(self.ask()?);
+    /// One condition, or several with `or` between them.
+    fn line(&mut self) -> Result<Line, Misread> {
+        let mut any = vec![self.condition()?];
+        while self.takes("or") {
+            any.push(self.condition()?);
         }
-        let ask = match asks.len() {
-            1 => asks.pop(),
-            _ => Some(Ask::Either(asks)),
-        };
-        Ok(ask.map(|ask| (first, ask)))
+        Ok(Line { any })
     }
 
-    fn ask(&mut self) -> Result<Ask, Misread> {
-        let expected = "`not`, `in`, `arg`, `field`, `after call of`, `maybe after call of`, \
-                        `by ?`, `out of a loop` or `names every variant`";
+    fn condition(&mut self) -> Result<Condition, Misread> {
+        let expected = "`not`, `maybe`, `after`, `then`, `in`, `arg`, `an error`, `result`, \
+                        `names every case` or `reads every field of`";
+        let (at, _) = self.peek().ok_or_else(|| self.nothing(expected))?;
+        let how = match () {
+            () if self.takes("not") => Asked::No,
+            () if self.takes("maybe") => Asked::Some,
+            () => Asked::Every,
+        };
         let first = self.want(expected)?;
-        Ok(match first.said.as_str() {
-            "not" => Ask::Not(Box::new(self.ask()?)),
-            "in" => Ask::In(self.named()?),
-            "arg" | "field" => {
+        let ask = match first.said.as_str() {
+            "after" => {
+                let step = self.a_step()?;
+                let gave = match self.takes("gave") {
+                    true if step.does != Does::Call => {
+                        return Err(first.wrong(Wrong::Caseless));
+                    }
+                    true => {
+                        let expected = "a case such as `Ok` or `Ok(true)`";
+                        let said = self.want(expected)?;
+                        let case = case_of(&said.said);
+                        Some(case.ok_or_else(|| said.unexpected(expected, &[]))?)
+                    }
+                    false => None,
+                };
+                let here = self.takes("here");
+                Ask::After { step, gave, here }
+            }
+            "then" => {
+                let step = self.a_step()?;
+                let here = self.takes("here");
+                Ask::Then { step, here }
+            }
+            "in" => {
+                let place =
+                    self.want("a function, a folder such as `crates/x/`, or `a loop`")?;
+                match place.said.as_str() {
+                    "a" => {
+                        self.all("loop", "`loop`")?;
+                        Ask::InLoop
+                    }
+                    path if path.contains('/') => Ask::Below(place),
+                    _ => Ask::In(place),
+                }
+            }
+            "arg" => {
                 let which = self.want("its name or its number from 1")?;
                 self.all("from", "`from`")?;
                 Ask::Given(which, self.from()?)
             }
-            "after" => {
-                self.all("call of", "`call of`")?;
-                Ask::After(self.named()?)
+            "an" => {
+                self.all("error", "`error`")?;
+                Ask::Error
             }
-            "maybe" => {
-                self.all("after call of", "`after call of`")?;
-                Ask::MaybeAfter(self.named()?)
-            }
-            "by" => {
-                self.all("?", "`?`")?;
-                Ask::ByQuestion
-            }
-            "out" => {
-                self.all("of a loop", "`of a loop`")?;
-                Ask::OutOfLoop
+            "result" => {
+                let expected = "`lost` or `handed on`";
+                let next = self.want(expected)?;
+                match next.said.as_str() {
+                    "lost" => Ask::Result(Fate::Lost),
+                    "handed" => {
+                        self.all("on", "`on`")?;
+                        Ask::Result(Fate::HandedOn)
+                    }
+                    _ => return Err(next.unexpected(expected, &["lost", "handed"])),
+                }
             }
             "names" => {
-                self.all("every variant", "`every variant`")?;
-                Ask::NamesAll
+                self.all("every case", "`every case`")?;
+                let of = self.takes("of").then(|| self.named()).transpose()?;
+                Ask::NamesCases(of)
             }
-            _ => return Err(first.unexpected(expected)),
+            "reads" => {
+                self.all("every field of", "`every field of`")?;
+                Ask::ReadsFields(self.named()?)
+            }
+            _ => {
+                let words = [
+                    "not", "maybe", "after", "then", "in", "arg", "an", "result",
+                    "names", "reads",
+                ];
+                return Err(first.unexpected(expected, &words));
+            }
+        };
+        Ok(Condition { how, ask, at })
+    }
+
+    fn a_step(&mut self) -> Result<Step, Misread> {
+        let expected = "`call of`, `make of`, `set of` or `read of`";
+        let first = self.want(expected)?;
+        self.steps_by(&first).unwrap_or_else(|| {
+            Err(first.unexpected(expected, &["call", "make", "set", "read"]))
         })
     }
 
     fn from(&mut self) -> Result<From, Misread> {
-        let expected = "`call of` or `field`";
+        let expected =
+            "`call of`, `make of`, `set of`, `read of`, `const` or `a fixed value`";
         let first = self.want(expected)?;
+        if let Some(step) = self.steps_by(&first) {
+            return Ok(From::Step(step?));
+        }
         match first.said.as_str() {
-            "call" => {
-                self.all("of", "`of`")?;
-                Ok(From::Calls(self.named()?))
+            "const" => Ok(From::Constant(
+                self.want("a constant such as `Duration::MAX`")?,
+            )),
+            "a" => {
+                self.all("fixed value", "`fixed value`")?;
+                Ok(From::Fixed)
             }
-            "field" => Ok(From::Field(self.named()?)),
-            _ => Err(first.unexpected(expected)),
+            _ => {
+                let words = ["call", "make", "set", "read", "const", "a"];
+                Err(first.unexpected(expected, &words))
+            }
         }
     }
 }

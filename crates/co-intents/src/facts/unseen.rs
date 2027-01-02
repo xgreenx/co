@@ -1,6 +1,10 @@
 //! What the facts do not tell of.
 
-use super::CrateFacts;
+use super::{
+    Beside,
+    CrateFacts,
+};
+use co_facts::flow::stands_apart;
 use std::{
     collections::{
         BTreeMap,
@@ -9,9 +13,6 @@ use std::{
     fmt,
     path::Path,
 };
-
-/// The folders of a package that cargo builds for tests, measurements and examples alone.
-const APART: [&str; 3] = ["benches", "examples", "tests"];
 
 /// Why code was not seen.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,15 +38,28 @@ pub struct Unseen {
     pub name: Option<String>,
     /// Why.
     pub why: Why,
+    /// The words of the paths, the fields, the method calls and the macros' calls in it, where its text was looked at; of a
+    /// file that is no whole Rust all its words.
+    pub words: BTreeSet<String>,
 }
 
 impl Unseen {
+    /// Whether it may run where this program does, or where it is built otherwise.
+    pub(crate) fn serves(&self) -> bool {
+        self.why != Why::Test
+    }
+
+    /// Whether this word stands in it as a name.
+    pub(crate) fn holds(&self, word: &str) -> bool {
+        self.words.contains(word) || self.name.as_deref() == Some(word)
+    }
+
     /// What the files of the packages hold and no crate among `facts` does, by its place.
     pub fn of(facts: &[CrateFacts]) -> BTreeSet<Self> {
         let read: BTreeSet<&str> = facts.iter().flat_map(CrateFacts::files).collect();
         let mut all = BTreeSet::new();
         // A crate that was built with its tests holds what the one without them leaves out.
-        let mut left: BTreeMap<_, (usize, Why)> = BTreeMap::new();
+        let mut left: BTreeMap<_, (usize, Why, BTreeSet<String>)> = BTreeMap::new();
         let mut modules = BTreeMap::new();
         let mut readers: BTreeMap<&str, usize> = BTreeMap::new();
         for one in facts {
@@ -62,29 +76,40 @@ impl Unseen {
                     modules.insert(module, why.clone());
                 }
                 let at = (out.file, out.line, out.last, out.name);
-                left.entry(at).or_insert((0, why)).0 += 1;
+                let words = || out.words.iter().map(|&word| word.to_owned()).collect();
+                left.entry(at).or_insert_with(|| (0, why, words())).0 += 1;
             }
         }
-        for ((file, first, last, name), (times, why)) in left {
+        for ((file, first, last, name), (times, why, words)) in left {
             if readers.get(file) == Some(&times) {
                 all.insert(Self {
                     file: file.to_owned(),
                     lines: Some((first, last)),
                     name: name.map(str::to_owned),
                     why,
+                    words,
                 });
             }
         }
+        let mut unread: BTreeMap<&str, (Why, BTreeSet<String>)> = BTreeMap::new();
         for one in facts {
-            for file in one.around().filter(|file| !read.contains(file)) {
-                all.insert(Self {
-                    file: file.to_owned(),
-                    lines: None,
-                    name: None,
-                    why: one.why(file, &modules),
-                });
+            for Beside { file, words } in
+                one.around().filter(|one| !read.contains(one.file))
+            {
+                // One crate of the package alone keeps its words.
+                let (_, known) = unread
+                    .entry(file)
+                    .or_insert_with(|| (one.why(file, &modules), BTreeSet::new()));
+                known.extend(words.into_iter().map(str::to_owned));
             }
         }
+        all.extend(unread.into_iter().map(|(file, (why, words))| Self {
+            file: file.to_owned(),
+            lines: None,
+            name: None,
+            why,
+            words,
+        }));
         all
     }
 }
@@ -97,9 +122,7 @@ trait Misses {
 impl Misses for CrateFacts {
     fn why(&self, file: &str, modules: &BTreeMap<&str, Why>) -> Why {
         let below = Path::new(file).strip_prefix(self.package()).ok();
-        let first = below.and_then(|below| below.components().next());
-        if first.is_some_and(|first| APART.iter().any(|name| first.as_os_str() == *name))
-        {
+        if below.is_some_and(stands_apart) {
             return Why::Test;
         }
         let module = Path::new(file).with_extension("");

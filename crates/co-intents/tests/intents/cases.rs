@@ -1440,7 +1440,7 @@ pub mod library {
     pub fn push(store: &Store, home: &Home) {
         let mut paths = vec![home.path()];
         paths.push(home.path());
-        store.write(&paths.join("/")).ok();
+        store.write(&paths[0]).ok();
     }
 
     pub fn push_otherwise(store: &Store, home: &Home) {
@@ -1695,7 +1695,7 @@ pub mod library {
 
     pub fn filter_each(store: &Store, home: &Home) {
         let paths = vec![home.path()].into_iter().filter(|path| path.len() > 2);
-        store.write(&paths.collect::<Vec<_>>().join("/")).ok();
+        store.write(&paths.collect::<Vec<_>>()[0]).ok();
     }
 
     pub fn filter_each_otherwise(store: &Store, home: &Home) {
