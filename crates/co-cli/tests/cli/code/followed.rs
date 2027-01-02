@@ -762,29 +762,29 @@ fn the_mod_of_a_session_brings_an_answer_of_any_length() -> Outcome {
     };
     let line = "\"$CO\" code long | tail -1";
     chat.runs(line)?;
-    let first = chat.brings(line, None, (&[], 600_000))?;
+    let first = chat.brings(line, None, (&[], 1_000_000))?;
     let [one] = &first[..] else {
         return Err(format!("{} answers", first.len()).into());
     };
     assert!(one.text.starts_with("The answer of `co code`:\n"));
     assert!(one.text.contains(&"x".repeat(400_000)), "{}", one.text);
     let held = [one.file.clone()];
-    assert!(chat.brings("ls", None, (&held, 600_000))?.is_empty());
+    assert!(chat.brings("ls", None, (&held, 1_000_000))?.is_empty());
     let hook = chat.behind(line, "", None)?.updated_tool_output.stdout;
     assert_eq!(hook, "");
 
     // The mod was loaded anew before a request carried it.
-    let anew = chat.brings("ls", None, (&[], 600_000))?;
+    let anew = chat.brings("ls", None, (&[], 1_000_000))?;
     assert_eq!(anew.len(), 1);
     assert!(anew[0].text.contains(&"x".repeat(400_000)));
     chat.runs(line)?;
-    let early = chat.brings(line, None, (&held, 600_000))?;
+    let early = chat.brings(line, None, (&held, 1_000_000))?;
     assert!(early[0].text.contains(&"x".repeat(400_000)));
     let files: Vec<PathBuf> = [&anew[0], &early[0]].map(|one| one.file.clone()).into();
     chat.carried(&files)?;
     assert!(fs::read_dir(chat.answers())?.next().is_none());
     chat.runs(line)?;
-    let again = chat.brings(line, None, (&[], 600_000))?;
+    let again = chat.brings(line, None, (&[], 1_000_000))?;
     let again = &again[0].text;
     assert!(again.contains("still the same as above"), "{again}");
     Ok(())
@@ -896,6 +896,11 @@ fn a_text_of_many_tokens_needs_more_room() -> Outcome {
     for (text, room) in [
         ("aB3+".repeat(40_000), 160_000),
         ("\u{4e02}".repeat(50_000), 150_000),
+        (" \t".repeat(80_000), 160_000),
+        (" ".repeat(2_400_000), 150_000),
+        ("7 ".repeat(80_000), 160_000),
+        ("x".repeat(160_000), 160_000),
+        ("qzkvj ".repeat(32_000), 128_000),
     ] {
         let world = with_comment(&text)?;
         let chat = Chat {

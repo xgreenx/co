@@ -642,24 +642,45 @@ impl Asks {
 
 /// A text that a model reads.
 trait InTokens {
-    /// The most tokens that it takes: more than usual code does, and no fewer than one of random signs, which whoever wrote the code may
-    /// have chosen. A byte of a large letter, a digit, a mark or a sign outside ASCII counts as one, and small letters by two.
+    /// The most tokens that it takes: about twice what usual code does, and no fewer than one of random signs, which whoever wrote
+    /// the code may have chosen. A byte of a large letter, a digit, a mark or a sign outside ASCII counts as one, and so does a
+    /// small letter of a run that is no word; those of a word count as four for five.
     fn tokens_at_most(&self) -> usize;
 }
 
 impl InTokens for str {
     fn tokens_at_most(&self) -> usize {
+        /// The letters of a long word.
+        const WORD: usize = 12;
+        /// How many equal blanks are one token.
+        const BLANKS: usize = 16;
         let runs = self.as_bytes().chunk_by(|one, next| {
             one.is_ascii_lowercase() && next.is_ascii_lowercase()
                 || one.is_ascii_whitespace() && next.is_ascii_whitespace()
         });
-        let tokens = runs.map(|run| match run {
-            // It goes with the word behind it.
-            b" " => 0,
-            [one, ..] if one.is_ascii_lowercase() => 1 + run.len() / 2,
-            _ => 1,
-        });
-        tokens.sum()
+        let mut runs = runs.peekable();
+        let mut tokens = 0;
+        while let Some(run) = runs.next() {
+            tokens += match run {
+                // It goes with a word behind it.
+                b" " => {
+                    let next = runs.peek().and_then(|next| next.first());
+                    usize::from(!next.is_some_and(u8::is_ascii_alphabetic))
+                }
+                [one, ..] if one.is_ascii_lowercase() => match run.len() {
+                    letters @ ..=WORD => (letters * 4).div_ceil(5),
+                    letters => letters,
+                },
+                [one, ..] if one.is_ascii_whitespace() => {
+                    let equal = run.chunk_by(|one, next| one == next);
+                    let blanks: usize = equal.map(|one| 1 + one.len() / BLANKS).sum();
+                    // A line's end goes with the indent behind it.
+                    (blanks - 1).max(1)
+                }
+                _ => 1,
+            };
+        }
+        tokens
     }
 }
 
