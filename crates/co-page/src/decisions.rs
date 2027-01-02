@@ -195,6 +195,11 @@ impl Places {
         }
     }
 
+    /// The project of each repository.
+    pub(crate) fn projects(&self) -> &Projects {
+        &self.projects
+    }
+
     /// The repositories of `task`; none where its log does not read.
     pub(crate) fn of_task(&self, task: &str) -> Option<&[Repo]> {
         self.tasks.get(task).map(Vec::as_slice)

@@ -899,19 +899,35 @@ impl DifferencePlans {
 
     /// Each row, with whether something of it is left to do.
     fn rows(&self) -> impl Iterator<Item = (RowText, bool)> {
-        self.works().map(|(row, open)| (row.text, open))
-    }
-
-    /// The same, each row with its repositories.
-    pub(crate) fn works(&self) -> impl Iterator<Item = (RowWork, bool)> {
         self.0.iter().flat_map(|(task, id, plan)| {
             let rows = plan.every().iter();
-            rows.map(move |row| {
-                let open = task.open() && row.open();
-                (RowWork::of(id, task, row), open)
-            })
+            rows.map(move |row| (RowText::of(id, row), task.open() && row.open()))
         })
     }
+
+    /// Those that `is_on` picks. The repositories of one cost a look at every request of its task.
+    fn works(&self, is_on: impl Fn(&RowText) -> bool) -> Works {
+        let mut works = Works::default();
+        for (task, id, plan) in &self.0 {
+            let rows = plan.every().iter();
+            for row in rows.filter(|row| is_on(&RowText::of(id, row))) {
+                match task.open() && row.open() {
+                    true => works.open.push(RowWork::of(id, task, row)),
+                    false => works.done = true,
+                }
+            }
+        }
+        works
+    }
+}
+
+/// The rows that a difference stands on.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Works {
+    /// Those with something left to do.
+    pub(crate) open: Vec<RowWork>,
+    /// Whether there are others, those of a closed task among them.
+    pub(crate) done: bool,
 }
 
 impl Ledger {
@@ -1359,11 +1375,31 @@ impl Ledger {
         difference: &Difference,
         plans: &DifferencePlans,
     ) -> Vec<RowWork> {
+        self.works_of(difference, plans).open
+    }
+
+    /// The rows of `plans` that `difference` stands on.
+    pub(crate) fn works_of(
+        &self,
+        difference: &Difference,
+        plans: &DifferencePlans,
+    ) -> Works {
         let features = self.features_of(difference);
-        let rows = plans.works().filter(|(row, open)| {
-            *open && self.is_named_on(difference, &features, &row.text)
-        });
-        rows.map(|(row, _)| row).collect()
+        plans.works(|row| self.is_named_on(difference, &features, row))
+    }
+
+    /// Whether `difference` was given for rows, or from an order that ever asked for a feature: without a row it then stands nowhere.
+    pub(crate) fn is_for_rows(&self, difference: &Difference) -> bool {
+        let order = self.recorded(difference.id.order);
+        !difference.not_built
+            && (!difference.rows.is_empty()
+                || order.is_some_and(|order| !order.named.is_empty()))
+    }
+
+    /// Every difference that an older decision is said to settle.
+    pub fn all_by_older(&self) -> impl Iterator<Item = &Difference> {
+        let all = self.given.iter().flat_map(|given| &given.otherwise);
+        all.filter(|one| one.by.is_some())
     }
 
     /// The words that the owner typed behind `order`, for `reader`.

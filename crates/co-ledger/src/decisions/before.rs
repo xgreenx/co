@@ -41,11 +41,13 @@ use super::{
     Clean as _,
     Decision,
     Difference,
+    DifferencePlans,
     Hold,
     Ledger,
     Level,
     Line,
     Moment,
+    Over,
     Proof,
     Reach,
     Reader,
@@ -374,6 +376,47 @@ impl<T: Tasks + ?Sized> Scales<'_, '_, T> {
             Some(_) => DifferenceStand::Settled,
             None => DifferenceStand::Unconfirmed,
         }
+    }
+
+    /// How `difference` stands by `plans`, for a reader of finished work too. None where nothing rests on it: no row has it any more, or
+    /// its work is over and no second person spoke.
+    pub fn stand_by(
+        &self,
+        difference: &Difference,
+        plans: &DifferencePlans,
+        told: DifferenceState,
+    ) -> Option<DifferenceStand> {
+        let (ledger, works) = (self.ledger, self.ledger.works_of(difference, plans));
+        let needed = ledger.is_needed(difference, plans, self.moment);
+        if !works.open.is_empty() || needed && !works.done {
+            let stand = self.stand(difference, &works.open, told);
+            return (needed || stand != DifferenceStand::Unconfirmed).then_some(stand);
+        }
+        if told != DifferenceState::NotAsked {
+            return Some(DifferenceStand::Asked(told));
+        }
+        if !works.done && ledger.is_for_rows(difference) {
+            return None;
+        }
+        self.stand_of_finished(difference)
+    }
+
+    /// How `difference` stands once its work is over and the owner was not asked. The second person held the older decision against the
+    /// rows that were open then, so its reach is not asked again, and its own end, by its rows, its task or its last day, takes nothing
+    /// back.
+    fn stand_of_finished(&self, difference: &Difference) -> Option<DifferenceStand> {
+        let before = difference.by.as_ref()?;
+        let fits = self.ledger.fits_of(difference.id)?;
+        let older = self.ledger.recorded(before.decision)?;
+        let taken_back = match self.ledger.hold(older, self.moment) {
+            Hold::Over(Over::Replaced(_) | Over::Ended(_)) | Hold::Unsorted => true,
+            Hold::Over(Over::Used | Over::Rows | Over::Task | Over::Past(_))
+            | Hold::Holds => false,
+        };
+        Some(match taken_back || fits.doubt.is_some() {
+            true => DifferenceStand::Lapsed,
+            false => DifferenceStand::Settled,
+        })
     }
 }
 

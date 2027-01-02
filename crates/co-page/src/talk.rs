@@ -1,9 +1,11 @@
 //! `page.talk`: everything said about one task: the owner's words, what came back, the decisions that stand on them, the
 //! members' notes, the questions that wait on the owner, and what merged each day.
 
+mod older;
 pub(crate) mod pieces;
 
 use std::{
+    cell::OnceCell,
     collections::BTreeMap,
     fmt,
     ops::{
@@ -46,6 +48,7 @@ use co_ledger::{
         KeptLedger,
         Ledger,
         Message,
+        Moment,
         Place as SentencePlace,
         RowName,
         Saying,
@@ -79,6 +82,7 @@ use co_shown::{
 };
 use co_store::{
     action::Action,
+    stamp::UtcDay as _,
     store::ReadStore,
     task::{
         RowEnd,
@@ -101,6 +105,7 @@ use crate::{
     },
     reader::Reader,
 };
+use older::Olders;
 use pieces::{
     Logged,
     OwnWord,
@@ -420,9 +425,30 @@ pub struct ByOlder {
     /// Who said as the second person whether they do; none while nobody did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<Line>,
-    /// Why that one doubts it, so that the owner is asked.
+    /// Why that one doubts it, so that the owner is asked; none too where the page may not show why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doubt: Option<Line>,
+    /// How it stands now, whatever of the texts the page may show; none where nothing rests on it, or a plan does not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stands: Option<OlderStands>,
+}
+
+/// How a difference stands that an older decision is said to settle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OlderStands {
+    /// Nobody said as the second person yet whether the older decision settles it.
+    Unconfirmed,
+    /// The older decision settles it.
+    Settled,
+    /// The older decision does not settle it, or no more, and the owner is not asked.
+    Unsettled,
+    /// The owner is asked and has not answered.
+    Waits,
+    /// The owner agreed to it.
+    Agreed,
+    /// The owner answered and gave no plain yes.
+    Refused,
 }
 
 /// A sentence of the owner's that gets no work of its own.
@@ -550,9 +576,10 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
         }
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let projects = Projects::of(&self.build)?;
-        let (known, places) = self.staff.read(|index, _| {
+        let (known, places, tasks) = self.staff.read(|index, _| {
             let known = task.as_ref().and_then(|task| index.task(task));
-            (known.map(Logged::of), Places::of(index, projects))
+            let places = Places::of(index, projects);
+            (known.map(Logged::of), places, index.shared())
         })?;
         let repos = task
             .as_ref()
@@ -599,6 +626,19 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
             repos,
             task: task.as_ref(),
         };
+        let olders = Olders {
+            ledger: &ledger,
+            states: self.room.read(|mailroom| {
+                let questions = mailroom.questions();
+                let asked = questions.on_differences();
+                asked.map(|(id, _)| (id, questions.stands(id))).collect()
+            }),
+            projects: places.projects(),
+            store: &self.store,
+            moment: Moment::at(&*self.store, self.store.now().utc_day()),
+            tasks,
+            plans: OnceCell::new(),
+        };
         let goes = task
             .as_ref()
             .map(|task| self.words.goes_to(task, row.as_ref()));
@@ -607,7 +647,7 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
         let lead = lead.map(str::to_owned);
         let goes_to = goes.map(|goes| self.reads(goes, &judge));
         let part = Place::part(all, before.as_ref(), TalkRoute::MOST, |place, piece| {
-            self.entry(place.clone(), &piece, lead.as_deref(), (&judge, &ledger))
+            self.entry(place.clone(), &piece, lead.as_deref(), (&judge, &olders))
         })?;
         Ok(Talk { part, goes_to })
     }
@@ -730,7 +770,7 @@ impl<S> TaskTalk<S> {
         place: Place,
         piece: &Piece<'_>,
         lead: Option<&str>,
-        (judge, ledger): (&Judge<'_>, &Ledger),
+        (judge, olders): (&Judge<'_>, &Olders<'_>),
     ) -> Result<Option<Entry>, Refusal> {
         let (at, what) = match piece {
             Piece::Word {
@@ -738,7 +778,7 @@ impl<S> TaskTalk<S> {
                 recorded,
             } => {
                 let (Some(text), Some(settled)) =
-                    (judge.word(said), judge.settled(recorded, ledger))
+                    (judge.word(said), judge.settled(recorded, olders))
                 else {
                     return Ok(None);
                 };
@@ -760,13 +800,13 @@ impl<S> TaskTalk<S> {
                 (Some(said.at), Some(what))
             }
             Piece::Saying { saying, recorded } => {
-                (saying.said.moment(), judge.saying(saying, recorded, ledger))
+                (saying.said.moment(), judge.saying(saying, recorded, olders))
             }
             Piece::Message { message, recorded } => {
-                (Some(message.at), judge.message(message, recorded, ledger))
+                (Some(message.at), judge.message(message, recorded, olders))
             }
             Piece::Decided { first, recorded } => {
-                (first.said.moment(), judge.decided(first, recorded, ledger))
+                (first.said.moment(), judge.decided(first, recorded, olders))
             }
             Piece::Answer { message, .. } => (Some(message.at), judge.mail(piece)),
             Piece::Note { .. }
@@ -902,13 +942,13 @@ impl Judge<'_> {
         &self,
         saying: &Saying,
         recorded: &[Recorded<'_>],
-        ledger: &Ledger,
+        olders: &Olders<'_>,
     ) -> Option<What> {
         Some(What::Said {
             message: None,
             // Judged with its line, whose head says where it was said and to whom.
             text: self.passage(&saying.words, &[&saying.line], self.repos)?,
-            settled: self.settled(recorded, ledger)?,
+            settled: self.settled(recorded, olders)?,
         })
     }
 
@@ -917,9 +957,9 @@ impl Judge<'_> {
         &self,
         message: &Message,
         recorded: &[Recorded<'_>],
-        ledger: &Ledger,
+        olders: &Olders<'_>,
     ) -> Option<What> {
-        let settled = self.settled(recorded, ledger)?;
+        let settled = self.settled(recorded, olders)?;
         if settled.is_empty() {
             return None;
         }
@@ -936,9 +976,9 @@ impl Judge<'_> {
         &self,
         first: &Decision,
         recorded: &[Recorded<'_>],
-        ledger: &Ledger,
+        olders: &Olders<'_>,
     ) -> Option<What> {
-        let settled = self.settled(recorded, ledger)?;
+        let settled = self.settled(recorded, olders)?;
         if settled.is_empty() {
             return None;
         }
@@ -1048,7 +1088,7 @@ impl Judge<'_> {
     fn settled(
         &self,
         recorded: &[Recorded<'_>],
-        ledger: &Ledger,
+        olders: &Olders<'_>,
     ) -> Option<Vec<Settled>> {
         let mut settled = Vec::new();
         for &(decision, by) in recorded {
@@ -1058,8 +1098,9 @@ impl Judge<'_> {
                     id: decision.id,
                     text: self.reader.line(&decision.settles, &repos),
                     replaced_by: by.map(|by| by.id),
-                    without_work: self.without_work(ledger.placed(decision.id), &repos),
-                    by_older: self.by_older(decision.id, ledger, &repos),
+                    without_work: self
+                        .without_work(olders.ledger.placed(decision.id), &repos),
+                    by_older: self.by_older(decision.id, olders, &repos),
                 });
             }
         }
@@ -1070,9 +1111,10 @@ impl Judge<'_> {
     fn by_older(
         &self,
         order: DecisionId,
-        ledger: &Ledger,
+        olders: &Olders<'_>,
         repos: &[Repo],
     ) -> Vec<ByOlder> {
+        let ledger = olders.ledger;
         let given = ledger.differences(order);
         let shown = given
             .filter(|one| !ledger.is_replaced(one))
@@ -1098,6 +1140,7 @@ impl Judge<'_> {
                     fits: line(&before.fits)?,
                     by: fits.and_then(|fits| line(&fits.by)),
                     doubt: fits.and_then(|fits| line(fits.doubt.as_ref()?)),
+                    stands: olders.stands(one),
                 })
             });
         shown.collect()
