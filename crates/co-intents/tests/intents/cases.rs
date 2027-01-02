@@ -1600,9 +1600,9 @@ pub mod library {
     }
 
     pub fn collect_otherwise(store: &Store, home: &Home) {
-        let paths = vec![(1, home.path()), (1, "/tmp".to_owned())];
-        let paths: std::collections::HashMap<_, _> = paths.into_iter().collect();
-        store.write(&format!("{paths:?}")).ok();
+        let paths = vec![home.path(), "/tmp".to_owned()];
+        let paths: Vec<_> = paths.into_iter().collect();
+        store.write(&paths[1]).ok();
     }
 
     pub fn trim(store: &Store, home: &Home) {
@@ -1672,9 +1672,9 @@ pub mod library {
     }
 
     pub fn map_result_otherwise(store: &Store, home: &Home) {
-        store
-            .write(&format!("{:?}", may_fail(home).map(|path| path)))
-            .ok();
+        if let Err(path) = may_fail(home).map(|path| path) {
+            store.write(&path).ok();
+        }
     }
 
     pub fn filter(store: &Store, home: &Home) {
@@ -1917,6 +1917,202 @@ pub mod library {
     pub fn emptied_otherwise(store: &Store, home: &Home) {
         KEPT.set(home.path());
         store.write(&KEPT.take()).ok();
+    }
+}
+
+/// Changes that no rule tells of: what was there before may be gone, and what is given beside may not be in it.
+pub mod untold {
+    use super::*;
+    use std::fmt::{
+        self,
+        Display,
+        Formatter,
+        Write,
+    };
+
+    pub fn into_a_filled(store: &Store, home: &Home) {
+        let mut path = Some("/tmp".to_owned());
+        path.get_or_insert(home.path());
+        store.write(&path.unwrap()).ok();
+    }
+
+    pub fn into_an_empty(store: &Store, home: &Home) {
+        let mut path = None;
+        path.get_or_insert(home.path());
+        store.write(&path.unwrap()).ok();
+    }
+
+    pub fn into_one_of_two(store: &Store, home: &Home) {
+        let mut path = None;
+        if home.root.is_empty() {
+            path = Some("/tmp".to_owned());
+        }
+        path.get_or_insert(home.path());
+        store.write(&path.unwrap()).ok();
+    }
+
+    pub fn by_first_mut(store: &Store, home: &Home) {
+        let mut paths = vec!["/tmp".to_owned()];
+        *paths.first_mut().unwrap() = home.path();
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn by_iter_mut(store: &Store, home: &Home) {
+        let mut paths = vec!["/tmp".to_owned()];
+        for path in paths.iter_mut() {
+            *path = home.path();
+        }
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn over_the_path(store: &Store, home: &Home) {
+        let mut paths = vec![home.path()];
+        *paths.first_mut().unwrap() = "/tmp".to_owned();
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn put_in_and_cleared(store: &Store, home: &Home) {
+        let mut path = String::new();
+        path.push_str(&home.path());
+        path.clear();
+        store.write(&path).ok();
+    }
+
+    fn set(path: &mut String, home: &Home) {
+        *path = home.path();
+    }
+
+    pub fn by_a_function_of_ours(store: &Store, home: &Home) {
+        let mut path = "/tmp".to_owned();
+        set(&mut path, home);
+        store.write(&path).ok();
+    }
+
+    struct Lends<'a> {
+        path: &'a mut String,
+    }
+
+    impl Lends<'_> {
+        fn set(self, home: &Home) {
+            *self.path = home.path();
+        }
+    }
+
+    pub fn through_a_struct(store: &Store, home: &Home) {
+        let mut path = "/tmp".to_owned();
+        Lends { path: &mut path }.set(home);
+        store.write(&path).ok();
+    }
+
+    pub struct Kept {
+        path: String,
+    }
+
+    pub fn keeps(store: &Store, home: &Home) {
+        let mut kept = Kept {
+            path: "/tmp".to_owned(),
+        };
+        kept.path.clone_from(&home.path());
+        from_kept(store, &kept);
+    }
+
+    pub fn from_kept(store: &Store, kept: &Kept) {
+        store.write(&kept.path).ok();
+    }
+
+    pub fn by_the_run_before(store: &Store, home: &Home) {
+        let mut path = "/tmp".to_owned();
+        let mut write = || {
+            store.write(&path).ok();
+            path = home.path();
+        };
+        write();
+        write();
+    }
+
+    pub struct Said;
+
+    impl Display for Said {
+        fn fmt(&self, to: &mut Formatter<'_>) -> fmt::Result {
+            let home = Home {
+                root: String::new(),
+            };
+            to.write_str(&home.path()).ok();
+            Ok(())
+        }
+    }
+
+    pub fn by_its_text(store: &Store) {
+        store.write(&format!("{Said}")).ok();
+    }
+
+    pub struct Hides(pub String);
+
+    impl Display for Hides {
+        fn fmt(&self, to: &mut Formatter<'_>) -> fmt::Result {
+            to.write_char('/')
+        }
+    }
+
+    fn text_of_any<T: Display>(store: &Store, of: &T) {
+        store.write(&format!("{of}")).ok();
+    }
+
+    fn string_of_any<T: Display>(store: &Store, of: &T) {
+        store.write(&of.to_string()).ok();
+    }
+
+    pub fn hides(store: &Store, home: &Home) {
+        text_of_any(store, &Hides(home.path()));
+        string_of_any(store, &Hides(home.path()));
+    }
+
+    pub fn holds(_: (String, String)) {}
+
+    pub fn a_part_set_again(home: &Home) {
+        let mut both = (home.path(), "/tmp".to_owned());
+        both.0 = "/tmp".to_owned();
+        holds(both);
+    }
+
+    pub fn a_part_set_to_it(home: &Home) {
+        let mut both = ("/tmp".to_owned(), "/tmp".to_owned());
+        both.0 = home.path();
+        holds(both);
+    }
+
+    fn other() -> Result<(), String> {
+        Err("other".to_owned())
+    }
+
+    pub fn itself_fails() -> Result<(), String> {
+        checked("row").map_err(|error| error + "!")?;
+        Ok(())
+    }
+
+    pub fn a_later_one_fails() -> Result<(), String> {
+        checked("row").and_then(|()| other())?;
+        Ok(())
+    }
+
+    pub fn the_language_itself_fails() -> std::io::Result<()> {
+        std::fs::rename("one", "other")?;
+        Ok(())
+    }
+
+    pub fn what_it_answers_fails() -> Result<(), String> {
+        let done = checked("row").map(|()| other())?;
+        done?;
+        Ok(())
+    }
+
+    pub fn one_of_two_fails(home: &Home) -> Result<(), String> {
+        let done = match home.root.is_empty() {
+            true => checked("row"),
+            false => other(),
+        };
+        done?;
+        Ok(())
     }
 }
 

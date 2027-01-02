@@ -355,3 +355,63 @@ pub fn in_list(s: &Db, v: &[u32]) {
     v.iter()
         .for_each(|n| s.wait(Duration::from_secs(u64::from(*n))))
 }
+fn asks_some(n: u32) {
+    if n > 3 {
+        asked(n);
+    }
+}
+pub fn helped_by(s: &Db, n: u32) {
+    asks_some(n);
+    s.act("v");
+}
+fn asks_either(n: u32) {
+    match n {
+        0 => asked(0),
+        n => asked(n + 1),
+    };
+}
+pub fn helped_always(s: &Db, n: u32) {
+    asks_either(n);
+    s.act("w");
+}
+pub struct Copied;
+impl Clone for Copied {
+    fn clone(&self) -> Self {
+        Self
+    }
+}
+pub fn clones_texts(s: &Db, v: &[String]) {
+    let _ = v.iter().map(String::clone).count();
+    s.act("x");
+}
+pub fn clones_ours(s: &Db, v: &[Copied]) {
+    let _ = v.iter().map(Copied::clone).count();
+    s.act("y");
+}
+fn other() -> Result<bool, String> {
+    Ok(true)
+}
+fn redo(done: &mut Result<bool, String>) {
+    *done = other();
+}
+pub fn lent_answer(s: &Db) {
+    let mut done = s.commit();
+    redo(&mut done);
+    if done.as_ref().is_ok() {}
+    if let Ok(_) = done {
+        s.act("z");
+    }
+}
+pub fn swapped_answer(s: &Db) {
+    let mut done = s.commit();
+    let _first = std::mem::replace(&mut done, other());
+    if let Ok(_) = done {
+        s.act("aa");
+    }
+}
+pub fn joined_answer(s: &Db, n: u32) {
+    let done = if n > 1 { s.commit() } else { other() };
+    if let Ok(_) = done {
+        s.act("ab");
+    }
+}

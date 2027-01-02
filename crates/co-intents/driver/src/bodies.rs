@@ -466,7 +466,7 @@ impl<'tcx> Reader<'tcx> {
                 ..
             } => {
                 let of = func.ty(body, self.tcx);
-                let (to, real, dynamic) = self.called(id, of);
+                let (to, real, dynamic) = self.called(id.to_def_id(), of);
                 let types = match of.kind() {
                     // A conversion or a `collect` picks a function by what it answers.
                     ty::FnDef(id, generics) if !id.is_local() => {
@@ -642,7 +642,7 @@ impl<'tcx> Reader<'tcx> {
     }
 
     /// The function that a call names, the one that runs, and whether only the running program knows that one.
-    fn called(&mut self, by: LocalDefId, of: ty::Ty<'tcx>) -> (Name, Name, bool) {
+    fn called(&mut self, by: DefId, of: ty::Ty<'tcx>) -> (Name, Name, bool) {
         let ty::FnDef(id, generics) = of.kind() else {
             let none = self.draft.name(String::new());
             return (none, none, true);
@@ -650,7 +650,7 @@ impl<'tcx> Reader<'tcx> {
         let tcx = self.tcx;
         let to = self.path(*id);
         let generics = tcx.erase_and_anonymize_regions(generics.skip_binder());
-        let env = TypingEnv::post_analysis(tcx, by.to_def_id());
+        let env = TypingEnv::post_analysis(tcx, by);
         match Instance::try_resolve(tcx, env, *id, generics) {
             Ok(Some(found)) => {
                 let dynamic = matches!(found.def, InstanceKind::Virtual(..));
@@ -777,8 +777,10 @@ impl<'tcx> Reader<'tcx> {
 
     fn constant(&mut self, one: &ConstOperand<'tcx>, within: DefId) -> Value<Name> {
         let value = one.const_;
-        if let ty::FnDef(id, _) = value.ty().kind() {
-            return Value::Function(self.path(*id));
+        if let ty::FnDef(..) = value.ty().kind() {
+            // Of a trait's function that of the type, where the code tells it.
+            let (to, real, dynamic) = self.called(within, value.ty());
+            return Value::Function(if dynamic { to } else { real });
         }
         if !self.is_fixed(one, within) {
             return Value::Untold;
@@ -820,17 +822,27 @@ impl<'tcx> Reader<'tcx> {
         let path = format!("{}::{{constant#{}}}", self.path_of(of), at.as_usize());
         let path = self.draft.name(path);
         if self.drawn.insert((of, at)) {
-            let made = &self.tcx.promoted_mir(of)[at];
-            let (head, inside) = self.inside(id, Kind::Constant, made);
-            let head = Body {
-                path,
-                implements: None,
-                of_type: None,
-                ..head
-            };
-            self.draft.bodies.push((head, inside));
+            let body = self.drawn_body(id, path, &self.tcx.promoted_mir(of)[at]);
+            self.draft.bodies.push(body);
         }
         path
+    }
+
+    /// The body of a constant that was drawn out of the function `id`, by the path `path`.
+    fn drawn_body(
+        &mut self,
+        id: LocalDefId,
+        path: Name,
+        made: &mir::Body<'tcx>,
+    ) -> (Body<Name>, Inside<Name>) {
+        let (head, inside) = self.inside(id, Kind::Constant, made);
+        let head = Body {
+            path,
+            implements: None,
+            of_type: None,
+            ..head
+        };
+        (head, inside)
     }
 
     fn made(

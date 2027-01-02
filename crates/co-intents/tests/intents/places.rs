@@ -90,7 +90,7 @@ fn an_answer_says_what_it_read_and_what_it_left_out() {
          \x20 Home::path: cases::Home::path\n\
          \x20 yes         cases.rs:44  writes::from_path\n\
          \x20 1 more: not known whether they are meant: Word::from_str is a trait's function, which other code runs\n\
-         \x20 0 no, 1 yes, 1 can't tell; 210 of 212 places are not meant\n\
+         \x20 0 no, 1 yes, 1 can't tell; 224 of 226 places are not meant\n\
          \x20 read: 1 crates\n\
          \x20 not read: for tests, measurements or examples (1 file); needs #[cfg(windows)] (1 file); \
          a macro's call with a `cfg`, not looked into (1 file)\n"
@@ -99,7 +99,7 @@ fn an_answer_says_what_it_read_and_what_it_left_out() {
 
 #[test]
 fn a_check_about_no_place_says_so() {
-    let answer = run("check none\nfind call of Store::write\nwhere in act\n\
+    let answer = run("check none\nfind make of Record\nwhere in act\n\
                       must after call of checked")
     .expect("an answer");
     assert!(

@@ -21,7 +21,7 @@ fn one_call_stands_behind_another() {
             ("before", Not),
             ("behind_on_one_way", Not),
             ("behind_another", Holds),
-            ("behind_some", Open),
+            ("behind_some", Not),
             ("inner", Holds),
             ("behind_closure", Open),
             ("behind_handed", Open),

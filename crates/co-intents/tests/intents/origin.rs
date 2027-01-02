@@ -15,7 +15,7 @@ use super::{
 fn every_caller_gives_a_function_what_another_one_answers() {
     assert_eq!(
         says(
-            "find call of Store::write\nwhere not in library::*\n\
+            "find call of Store::write\nwhere not in library::*\nwhere not in untold::*\n\
              must arg path from call of Home::path"
         ),
         told([
@@ -48,7 +48,7 @@ fn every_caller_gives_a_function_what_another_one_answers() {
             ("from_replaced", Open),
             ("from_made", Open),
             ("from_inside", Open),
-            ("first_or_second", Not),
+            ("first_or_second", Open),
             ("second_or_first", Open),
             ("out_of_a_call", Open),
             ("of_another", Holds),

@@ -84,6 +84,13 @@ fn a_case_is_followed_through_the_branches() {
     // It is kept in a `bool`, and it stands in a helper.
     assert_eq!(gave("by_bool", "Ok"), told([("by_bool", Open)]));
     assert_eq!(gave("helped", "Ok"), told([("helped", Open)]));
+    // Something else may lie where the answer did, and on one way nobody asked for it.
+    assert_eq!(gave("lent_answer", "Ok"), told([("lent_answer", Open)]));
+    assert_eq!(
+        gave("swapped_answer", "Ok"),
+        told([("swapped_answer", Open)])
+    );
+    assert_eq!(gave("joined_answer", "Ok"), told([("joined_answer", Not)]));
 }
 
 #[test]
@@ -328,7 +335,7 @@ fn a_place_is_in_what_runs_its_function() {
 #[test]
 fn a_place_that_may_not_be_meant_is_counted_apart() {
     let check = "find call of Db::act\nwhere after call of Db::commit gave Ok(true)\n\
-                 must not in either";
+                 where not in by_bool\nmust in by_const";
     let answer = run(check);
     assert_eq!(answer.outcome(), Outcome::Open, "{answer}");
     assert_eq!(answer.counted().1, 0, "{answer}");
@@ -339,4 +346,42 @@ fn a_place_that_may_not_be_meant_is_counted_apart() {
             .contains(" more: not known whether they are meant: "),
         "{answer}"
     );
+}
+
+/// The helper does it on one way and not on another, and the answer says where.
+#[test]
+fn a_helper_does_a_step_on_some_of_its_ways() {
+    let check = |must: &str| {
+        run(&format!(
+            "find call of Db::act\nwhere in helped_by\nmust {must} call of asked"
+        ))
+    };
+    assert_eq!(check("after").counted(), (0, 1, 0));
+    assert_eq!(check("not after").counted(), (0, 1, 0));
+    assert_eq!(check("maybe after").counted(), (1, 0, 0));
+    assert_eq!(check("then").counted(), (0, 1, 0));
+    assert!(
+        check("after")
+            .to_string()
+            .contains("small::asks_some does it in some cases"),
+        "{}",
+        check("after")
+    );
+    // All ways of this one do it, though through others.
+    assert_eq!(
+        says("find call of Db::act\nwhere in helped_always\nmust after call of asked"),
+        told([("helped_always", Holds)])
+    );
+}
+
+/// A function that is handed on is that of its type: `String::clone` is no clone of ours.
+#[test]
+fn a_function_that_is_handed_on_is_of_its_type() {
+    let check = |function: &str| {
+        says(&format!(
+            "find call of Db::act\nwhere in {function}\nmust not after call of Copied::clone"
+        ))
+    };
+    assert_eq!(check("clones_texts"), told([("clones_texts", Holds)]));
+    assert_eq!(check("clones_ours"), told([("clones_ours", Open)]));
 }

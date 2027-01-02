@@ -946,6 +946,10 @@ impl<'p, 'f> Run<'p, 'f> {
         match question {
             Question::Behind(behind, climb) => {
                 let ways = climb.ways(spot, |spot| behind.here(spot));
+                let ways = match behind.passed(spot) {
+                    Some(why) => ways.because(why),
+                    None => ways,
+                };
                 // Whoever it is handed to runs it later.
                 match handed {
                     true => ways.doubted(elsewhere),

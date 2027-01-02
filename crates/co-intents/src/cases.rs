@@ -70,7 +70,7 @@ impl Case {
 pub(crate) enum Edge {
     Right,
     Wrong,
-    /// It is the way of this case and of others.
+    /// It is the way of this case and of others, or of something that took the answer's place.
     Mixed,
 }
 
@@ -116,7 +116,9 @@ impl<'f> Code<'f> {
         };
         let mut seen = BTreeSet::from([first.clone()]);
         let mut todo = vec![first];
+        let mut changed = false;
         while let Some(holds) = todo.pop() {
+            changed |= self.may_hold_another(holds.local);
             let mut next = Vec::new();
             for used in self.uses(holds.local) {
                 let Some(way) = self.way_into(used.place(self), &holds.way) else {
@@ -190,10 +192,21 @@ impl<'f> Code<'f> {
             }
             todo.extend(next.into_iter().filter(|one| seen.insert(one.clone())));
         }
-        let kept = self
-            .kept(block, &edges)
-            .map(|(block, at)| Spot { body, block, at });
+        if changed {
+            edges.values_mut().for_each(|edge| *edge = Edge::Mixed);
+        }
+        let kept =
+            self.keeps_case(block, &edges)
+                .map(|(block, at)| Spot { body, block, at });
         Decided { edges, kept }
+    }
+
+    /// Whether something else may take the place of what lies in a local: it is given something twice, or may be changed
+    /// through a borrow.
+    fn may_hold_another(&self, local: usize) -> bool {
+        self.given_at(local).len() > 1
+            || self.lent().iter().any(|lent| lent.place.local == local)
+            || !self.perhaps(local).is_empty()
     }
 
     /// The cases that lead to a part of an answer; none where the part is no case's.
@@ -257,7 +270,7 @@ impl<'f> Code<'f> {
 
     /// Where the ways of a case and of the others, from the call at the end of `block` on, each put something else into a
     /// value by which the code branches later.
-    fn kept(
+    fn keeps_case(
         &self,
         block: usize,
         edges: &BTreeMap<(usize, usize), Edge>,

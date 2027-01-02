@@ -350,6 +350,17 @@ impl<'w, 'f> Ways<'w, 'f> {
         }
     }
 
+    /// The same ways, where a no has one more reason.
+    pub(crate) fn because(mut self, why: String) -> Self {
+        self.no = self.no.and_then(|no| {
+            Why::new(move || match no.written() {
+                no if no.is_empty() => why.clone(),
+                no => format!("{no}; {why}"),
+            })
+        });
+        self
+    }
+
     /// The same ways, each no not known for this reason.
     pub(crate) fn doubted(mut self, why: impl Fn() -> String + 'w) -> Self {
         if self.no.take().is_some() && self.open.is_none() {
