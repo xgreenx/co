@@ -33,9 +33,10 @@ use std::collections::{
 
 /// How many looks may be begun inside of one another; what comes deeper waits for its turn.
 const INSIDE: usize = 100;
-/// How many looks one question may take, over all its places: a bound on time and memory for a check that nobody has tried
-/// before. What is not settled by then is not known.
-const LOOKS: usize = 1_500_000;
+/// How many looks one place may take, and all places of a question together: a bound on time and memory for a check that
+/// nobody has tried before. What hangs on a look that is not taken by then is not known.
+const LOOKS: usize = 400_000;
+const LOOKS_OF_ALL: usize = 4_000_000;
 /// Where the language keeps what changes behind a shared borrow.
 const CELLS: [&str; 3] = ["core::cell::", "std::sync::", "core::sync::"];
 
@@ -96,6 +97,8 @@ impl<'f> Place<&'f str> {
 /// What has a set of ways.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Look<'f> {
+    /// What a check asks about one place.
+    Asked,
     /// A place as it is at a spot, in a frame.
     Place(Frame, Spot, Place<&'f str>),
     /// A field in all places that set it, with the steps from there on.
@@ -116,8 +119,9 @@ pub(crate) struct Origin<'p, 'f> {
     todo: Vec<usize>,
     /// How many looks are begun and not ended.
     begun: usize,
-    /// How many looks may still be taken.
+    /// How many looks may still be taken for this place, and for all.
     left: usize,
+    left_of_all: usize,
     /// Whether a look waits in `todo`.
     waits: Vec<bool>,
     /// Whether a place is put together in its own body.
@@ -137,6 +141,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             todo: Vec::new(),
             begun: 0,
             left: LOOKS,
+            left_of_all: LOOKS_OF_ALL,
             waits: Vec::new(),
             near: HashMap::new(),
         }
@@ -154,18 +159,44 @@ impl<'p, 'f> Origin<'p, 'f> {
             body: spot.body,
             given: Given::Callers,
         };
+        self.left = LOOKS.min(self.left_of_all);
+        // What an earlier place left undone waits below.
+        let waiting = self.todo.len();
+        let asked = self.looks.len();
+        self.looks.push(Look::Asked);
+        self.ways.push(Ways::default());
+        self.rests.push(BTreeSet::new());
+        self.waits.push(false);
+        self.now = Some(asked);
         self.value(frame, spot, value, &[]);
-        while self.left > 0
-            && let Some(number) = self.todo.pop()
-        {
-            self.waits[number] = false;
-            self.work_out(number);
+        while self.left > 0 && self.todo.len() > waiting {
+            if let Some(number) = self.todo.pop() {
+                self.waits[number] = false;
+                self.work_out(number);
+            }
         }
         let mut ways = self.value(frame, spot, value, &[]);
-        if !self.todo.is_empty() {
+        self.now = None;
+        if self.hangs_on_undone(asked) {
             ways.add(Ways::open(|| "it is made in too many steps".to_owned()));
         }
         ways
+    }
+
+    /// Whether a look is made, also through others, from one that still waits for its turn.
+    fn hangs_on_undone(&self, asked: usize) -> bool {
+        let mut seen = vec![false; self.looks.len()];
+        let mut todo = self.todo.clone();
+        while let Some(number) = todo.pop() {
+            if number == asked {
+                return true;
+            }
+            if !seen[number] {
+                seen[number] = true;
+                todo.extend(&self.rests[number]);
+            }
+        }
+        false
     }
 
     /// Adds to a look what it is made from, and has those made from it wait for their turn where that is new.
@@ -173,6 +204,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         let before = self.now.replace(number);
         self.begun += 1;
         self.left = self.left.saturating_sub(1);
+        self.left_of_all = self.left_of_all.saturating_sub(1);
         let new = self.work(self.looks[number].clone());
         self.begun -= 1;
         self.now = before;
@@ -188,6 +220,7 @@ impl<'p, 'f> Origin<'p, 'f> {
 
     fn work(&mut self, look: Look<'f>) -> Ways<'p, 'f> {
         match look {
+            Look::Asked => Ways::default(),
             Look::Place(frame, at, place) => self.written(frame, at, &place),
             Look::Field(field, rest) => self.set(field, &rest),
         }
