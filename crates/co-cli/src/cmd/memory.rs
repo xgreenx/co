@@ -1,6 +1,7 @@
 //! `memory`: the notes members write for each other, and the switch of the looks for what fits a member's step.
 
 mod fit;
+mod learned;
 pub mod own;
 pub mod propose;
 mod reader;
@@ -19,11 +20,9 @@ use clap::{
     Subcommand,
 };
 use co_core::{
-    Learned,
     NoteId,
     OneLine as _,
     Refusal,
-    TaskId,
     daemon::ask,
 };
 use co_ledger::decisions::KeptLedger;
@@ -56,6 +55,7 @@ use crate::{
             Vectors,
         },
         memory::{
+            learned::LearnedOn,
             propose::{
                 OwnLetters,
                 Proposal,
@@ -98,12 +98,18 @@ enum Action {
         /// The note, `N-0001`.
         note: NoteId,
     },
-    /// Say what you learned on a task: a note you wrote, by its id, or `nothing`.
+    /// Say what you learned on a task: a note you wrote, by its id, or `nothing`. Of one of its rows a sentence does too: co then asks
+    /// what makes a note of it.
     Learned {
-        /// The task.
-        task: TaskId,
-        /// The note, `N-0001`, or `nothing`.
-        learned: Learned,
+        /// The task, or one of its rows, such as T-0001/Menu.
+        of: LearnedOn,
+        /// The note, `N-0001`, or `nothing`; of a row also the number of a draft that its end showed you, or what cost you time or
+        /// surprised you there, in one sentence.
+        #[arg(required_unless_present = "body_file", conflicts_with = "body_file")]
+        learned: Option<String>,
+        /// The same from a file; - reads standard input, where no shell runs what the sentence has in backticks.
+        #[arg(long)]
+        body_file: Option<BodyFile>,
     },
     /// Have the daemon look, beside the work, for the memories that fit each step, and hand them over at a later one: for all, or for
     /// one member. Who reviews a change gets none before its first look, and then what bears on the review as it is handed in. It
@@ -202,11 +208,19 @@ impl Command for MemoryArgs {
         };
         let folder = folder.join(FOLDER);
         match args.command {
-            Action::Learned { task, learned } => {
+            Action::Learned {
+                of,
+                learned,
+                body_file,
+            } => {
+                let learned = match body_file {
+                    Some(file) => file.read()?,
+                    None => learned.unwrap_or_default(),
+                };
                 let store = ctx.company.store(&checked)?;
-                ctx.company.acting(store)?.learned(task.as_str(), learned)?;
+                let said = of.says(&learned, &ctx.company, store, &folder)?;
                 let out: &mut dyn Write = ctx.out;
-                out.print(format_args!("{task}: learned {learned}\n"))?;
+                out.print(said)?;
             }
             Action::Propose {
                 task,

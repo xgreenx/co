@@ -533,6 +533,14 @@ fn a_wrong_answer_in_plain_words_names_its_own_line() -> Outcome {
         (proved("session: nowhere to be seen"), "proof: no step"),
         (proved("It took me hours"), "proof: no line names the place"),
         (
+            proved("ada/company\nproof: It took me hours"),
+            "proof: \"ada/company\" has no words that show it",
+        ),
+        (
+            proved("~/work/bo/forms.log\nproof: It took me hours"),
+            "proof: \"~/work/bo/forms.log\" has no words that show it",
+        ),
+        (
             proved("the workflow goes apart"),
             "proof: no line names the place",
         ),
@@ -616,6 +624,23 @@ fn a_sentence_in_the_writers_own_command_shows_no_harm() -> Outcome {
         return Err(format!("{:?}", kept.note.form.without).into());
     };
     assert!(why.ends_with(said), "{why}");
+    Ok(())
+}
+
+/// Of two sentences without a place, the first stands in an answer of the session and the second says what went wrong. Break: keep
+/// the first as both.
+#[test]
+fn the_second_sentence_says_what_went_wrong() -> Outcome {
+    let member = Member::new()?;
+    let form = "text: Commit a workflow file apart.\nwhen: I push one\n\
+                proof: refusing to allow a GitHub App to create\nproof: I looked for ten minutes";
+    member.propose(form, false)?;
+    let notes = member.notes()?;
+    let kept = notes.waiting().next().ok_or("no note")?;
+    let Without::Unshown { why } = &kept.note.form.without else {
+        return Err(format!("{:?}", kept.note.form.without).into());
+    };
+    assert!(why.ends_with("I looked for ten minutes"), "{why}");
     Ok(())
 }
 

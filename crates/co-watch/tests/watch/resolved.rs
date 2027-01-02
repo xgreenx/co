@@ -195,11 +195,7 @@ impl Desk {
             Finished {
                 row: row.to_owned(),
                 results: vec![result.to_owned()],
-                dropped: None,
-                seen: None,
-                parts: Vec::new(),
-                met: Vec::new(),
-                beside: None,
+                ..Finished::default()
             },
         );
     }
@@ -1161,12 +1157,8 @@ fn a_row_that_somebody_gave_up_reaches_the_lead_with_the_reason() {
         DEVELOPER,
         Finished {
             row: "Mark".to_owned(),
-            results: Vec::new(),
             dropped: Some("no use".to_owned()),
-            seen: None,
-            parts: Vec::new(),
-            met: Vec::new(),
-            beside: None,
+            ..Finished::default()
         },
     );
     desk.after(&["| Mark | dry-developer | | dropped |", other]);
@@ -1190,12 +1182,8 @@ fn a_row_that_waits_for_a_split_row_of_another_task_reaches_its_lead() {
     let split = "its design made it these rows: List, Page";
     let ended = Finished {
         row: "Menu".to_owned(),
-        results: Vec::new(),
         dropped: Some(split.to_owned()),
-        seen: None,
-        parts: Vec::new(),
-        met: Vec::new(),
-        beside: None,
+        ..Finished::default()
     };
     desk.tasks
         .append(&other, &session(MANAGER), ended.into(), None)

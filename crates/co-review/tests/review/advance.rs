@@ -115,7 +115,7 @@ impl Desk {
     /// `nothing` learned on the staffed task from each of `keys`.
     fn nothing_from(&self, keys: &[&str]) -> Outcome {
         for key in keys {
-            self.co(key).learned(&self.task, Learned { note: None })?;
+            self.co(key).learned(&self.task, Learned::default())?;
         }
         Ok(())
     }

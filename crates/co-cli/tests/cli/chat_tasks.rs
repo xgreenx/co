@@ -737,12 +737,7 @@ fn a_cancel_ends_the_work_of_its_message_alone() -> Outcome {
     let (office, id) = filed(Some("Door"))?;
     let end = Finished {
         row: "Door".to_owned(),
-        results: Vec::new(),
-        dropped: None,
-        seen: None,
-        parts: Vec::new(),
-        met: Vec::new(),
-        beside: None,
+        ..Finished::default()
     };
     office.writes(&id, end)?;
     let before = office.got(MANAGER)?.len();

@@ -753,11 +753,8 @@ fn the_daemon_holds_the_claim_of_a_builder_against_the_plan() -> Outcome {
     let end = |row: &str, request: &str| Finished {
         row: row.to_owned(),
         results: vec![request.to_owned()],
-        dropped: None,
-        seen: None,
-        parts: Vec::new(),
-        met: Vec::new(),
         beside: Some("T-0001/A".to_owned()),
+        ..Finished::default()
     };
     let dropped = Finished {
         dropped: Some("nobody wants it".to_owned()),
