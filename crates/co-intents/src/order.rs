@@ -111,8 +111,17 @@ struct How {
 /// The blocks of a body that do a step.
 pub(crate) struct Steps {
     sure: BTreeMap<usize, Sure>,
-    /// In the order in which they stand in the block.
-    maybe: BTreeMap<usize, Vec<Maybe>>,
+    /// By their blocks, and in the order in which they stand there. One list holds all, since a block seldom has a second.
+    maybe: Box<[Maybe]>,
+}
+
+impl Steps {
+    /// Those of a block that may be done.
+    fn maybe_in(&self, block: usize) -> &[Maybe] {
+        let start = self.maybe.partition_point(|one| one.block < block);
+        let rest = &self.maybe[start..];
+        &rest[..rest.partition_point(|one| one.block == block)]
+    }
 }
 
 /// Where in a block a step is done for certain.
@@ -127,6 +136,7 @@ const INSIDE: usize = 200;
 
 /// A step that may be done.
 pub(crate) struct Maybe {
+    block: usize,
     at: usize,
     why: Rc<str>,
     /// The function of ours whose ways tell what it comes to.
@@ -532,12 +542,9 @@ impl<'p, 'f> Order<'p, 'f> {
     /// The blocks of a body that do it, or may.
     pub(crate) fn blocks(&self, body: usize) -> Vec<usize> {
         let steps = self.steps(body);
-        steps
-            .sure
-            .keys()
-            .chain(steps.maybe.keys())
-            .copied()
-            .collect()
+        let mut maybe: Vec<usize> = steps.maybe.iter().map(|one| one.block).collect();
+        maybe.dedup();
+        steps.sure.keys().copied().chain(maybe).collect()
     }
 
     fn steps(&self, body: usize) -> Rc<Steps> {
@@ -547,13 +554,14 @@ impl<'p, 'f> Order<'p, 'f> {
         let program = self.program;
         let code = &program.bodies[body];
         let sure = self.sure(body);
-        let mut maybe: BTreeMap<usize, Vec<Maybe>> = BTreeMap::new();
+        let mut maybe = Vec::new();
         for spot in self.deed.perhaps_within(body) {
             let why = format!(
                 "it is lent there and may be changed, {}",
                 program.told(spot)
             );
-            maybe.entry(spot.block).or_default().push(Maybe {
+            maybe.push(Maybe {
+                block: spot.block,
                 at: spot.at,
                 why: why.into(),
                 inside: None,
@@ -587,7 +595,8 @@ impl<'p, 'f> Order<'p, 'f> {
                     ..Comes::open()
                 },
             };
-            maybe.entry(block).or_default().push(Maybe {
+            maybe.push(Maybe {
+                block,
                 at: end.at,
                 why,
                 inside,
@@ -595,6 +604,8 @@ impl<'p, 'f> Order<'p, 'f> {
                 given: given && !hangs,
             });
         }
+        maybe.sort_by_key(|one| one.block);
+        let maybe = maybe.into();
         let steps = Rc::new(Steps { maybe, sure });
         self.known.borrow_mut().insert(body, Rc::clone(&steps));
         steps
@@ -607,7 +618,7 @@ impl<'p, 'f> Order<'p, 'f> {
         if sure.is_some_and(|sure| sure.last == spot.at) {
             return Some(format!("it is done at {}", self.program.told(spot)).into());
         }
-        let mut maybe = steps.maybe.get(&spot.block).into_iter().flatten();
+        let mut maybe = steps.maybe_in(spot.block).iter();
         let maybe = maybe.find(|maybe| maybe.at == spot.at)?;
         Some(Rc::clone(&maybe.why))
     }
@@ -615,7 +626,7 @@ impl<'p, 'f> Order<'p, 'f> {
     /// Whether the call at the end of a block is handed a function that does it.
     fn is_handed(&self, body: usize, block: usize) -> bool {
         let steps = self.steps(body);
-        let mut maybe = steps.maybe.get(&block).into_iter().flatten();
+        let mut maybe = steps.maybe_in(block).iter();
         maybe.any(|maybe| maybe.given)
     }
 
@@ -735,7 +746,8 @@ impl Came {
 /// All that the ways to a place have come to. Of those that say the same the first stays.
 #[derive(Clone, Default)]
 struct CameTo {
-    free: BTreeSet<Free>,
+    /// In order, and each once. Nearly every block has one alone.
+    free: Vec<Free>,
     open: Option<Rc<str>>,
     done: Option<Spot>,
 }
@@ -747,7 +759,9 @@ impl CameTo {
     /// `came` as it is told here: where too many differ already, a new one is not known.
     fn fitted(&self, came: Came) -> Came {
         match came {
-            Came::Free(free) if self.free.len() >= MOST && !self.free.contains(&free) => {
+            Came::Free(free)
+                if self.free.len() >= MOST && self.free.binary_search(&free).is_err() =>
+            {
                 Came::Open("too many answers on the way to it are not looked at".into())
             }
             came => came,
@@ -756,7 +770,13 @@ impl CameTo {
 
     fn add(&mut self, came: Came) -> bool {
         match came {
-            Came::Free(free) => self.free.insert(free),
+            Came::Free(free) => {
+                let place = self.free.binary_search(&free);
+                if let Err(at) = place {
+                    self.free.insert(at, free);
+                }
+                place.is_err()
+            }
             Came::Open(why) => {
                 let new = self.open.is_none();
                 self.open.get_or_insert(why);
@@ -867,11 +887,8 @@ impl<'p, 'f> Behind<'p, 'f> {
         let leading = program.bodies[spot.body].leading_to(spot.block);
         self.steps.iter().find_map(|one| {
             let steps = one.order.steps(spot.body);
-            let maybe = steps.maybe.iter();
-            let mut maybe =
-                maybe.flat_map(|(block, all)| all.iter().map(move |one| (block, one)));
-            maybe.find_map(|(block, maybe)| {
-                let comes = leading[*block].then(|| one.order.comes_of(maybe))?;
+            steps.maybe.iter().find_map(|maybe| {
+                let comes = leading[maybe.block].then(|| one.order.comes_of(maybe))?;
                 let at = comes.done.filter(|_| comes.free)?;
                 Some(format!(
                     "{}, which has a way without {}",
@@ -939,7 +956,7 @@ impl<'p, 'f> Behind<'p, 'f> {
     fn past_maybe(&self, step: usize, going: &mut Going<'_>, came: Came) -> Option<Came> {
         let Before { order, gave } = &self.steps[step];
         let steps = order.steps(going.until.body);
-        let mut maybe = steps.maybe.get(&going.until.block).into_iter().flatten();
+        let mut maybe = steps.maybe_in(going.until.block).iter();
         maybe.try_fold(came, |came, maybe| {
             let helps = going.helper.is_some() && maybe.at == going.call.at;
             match maybe.at < going.until.at && !helps {
@@ -1017,8 +1034,7 @@ impl<'p, 'f> Behind<'p, 'f> {
     /// What a call that runs a function of ours may do.
     fn why_inside(&self, body: usize, block: usize) -> Rc<str> {
         let mut steps = self.steps.iter().map(|one| one.order.steps(body));
-        let why =
-            steps.find_map(|one| Some(Rc::clone(&one.maybe.get(&block)?.last()?.why)));
+        let why = steps.find_map(|one| Some(Rc::clone(&one.maybe_in(block).last()?.why)));
         why.unwrap_or_else(|| {
             let at = self.program.bodies[body].end_of(body, block);
             let at = self.program.told(at);
@@ -1062,6 +1078,8 @@ impl<'p, 'f> Behind<'p, 'f> {
                 }
             }
         }
+        // They are kept as long as the check runs.
+        at.iter_mut().for_each(|one| one.free.shrink_to_fit());
         let entered = Rc::new(at);
         self.known.borrow_mut().insert(body, Rc::clone(&entered));
         entered
@@ -1355,7 +1373,7 @@ impl<'p, 'f> Onward<'p, 'f> {
                     ..Comes::default()
                 };
             }
-            let maybe = steps.maybe.get(&block).into_iter().flatten().rev();
+            let maybe = steps.maybe_in(block).iter().rev();
             for maybe in maybe.filter(|maybe| maybe.at >= from) {
                 // Where each way behind it does the step, it says nothing more. One that never ends says nothing either.
                 let goes_on = behind.free || behind.behind.is_some();

@@ -10,6 +10,7 @@ use super::{
     Name,
     Spot,
     Step,
+    TypeOf,
     Value,
     purse,
 };
@@ -94,6 +95,9 @@ pub struct Index {
     /// The constants and statics that the code names.
     #[serde(deserialize_with = "purse::list")]
     pub constants: Vec<Name>,
+    /// The types that an argument has, or that a call is made for.
+    #[serde(deserialize_with = "purse::list")]
+    pub types: Vec<Name>,
     /// The calls that run a function which they do not name, or hand on what may run one, but for those in `plain`.
     #[serde(deserialize_with = "purse::list")]
     pub running: Vec<Spot>,
@@ -124,6 +128,7 @@ impl Index {
             asked,
             read,
             constants: _,
+            types: _,
             running: _,
             plain: _,
             crashes: _,
@@ -157,6 +162,7 @@ pub(crate) struct Found {
     asked: Spots,
     read: Spots,
     constants: BTreeSet<Name>,
+    types: BTreeSet<Name>,
     running: Vec<Spot>,
     plain: Vec<Spot>,
     crashes: Vec<(Misfit, Spot)>,
@@ -222,6 +228,7 @@ impl From<Found> for Index {
             asked: found.asked.into(),
             read: found.read.into(),
             constants: found.constants.into_iter().collect(),
+            types: found.types.into_iter().collect(),
             running: found.running,
             plain: found.plain,
             crashes: found.crashes,
@@ -296,6 +303,11 @@ impl Found {
                 if let Some(field) = call.result.field() {
                     self.setters.entry(*field).or_default().push(end);
                 }
+                let types = call.given.iter().chain(&call.made_for);
+                self.types.extend(types.filter_map(|one| match one {
+                    TypeOf::Named(path) => Some(*path),
+                    TypeOf::Parameter(_) | TypeOf::Dynamic | TypeOf::Untold => None,
+                }));
                 for of in &call.types {
                     self.taken.entry(*of).or_default().push(end);
                 }

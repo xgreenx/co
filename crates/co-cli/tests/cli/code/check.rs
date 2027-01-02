@@ -1,10 +1,19 @@
 //! `co check` over the facts of a small station, which a test puts together itself.
 
 use std::{
+    env,
+    ffi::OsString,
     fs,
     io::Write as _,
-    path::PathBuf,
-    process::Stdio,
+    iter,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Command,
+        Stdio,
+    },
     sync::mpsc,
     time::SystemTime,
 };
@@ -39,7 +48,10 @@ use co_facts::flow::{
     Local,
     Place,
 };
-use co_fixtures::github::Repo as _;
+use co_fixtures::{
+    Program as _,
+    github::Repo as _,
+};
 use co_intents::{
     Check,
     Groups,
@@ -69,9 +81,12 @@ use super::{
     Outcome,
     World,
 };
-use crate::stand_in::{
-    Answer,
-    StandIn,
+use crate::{
+    run::OpenRequest as _,
+    stand_in::{
+        Answer,
+        StandIn,
+    },
 };
 
 const STATION: &str = "fn warm() {}
@@ -139,6 +154,8 @@ impl Runs for Draft {
                         real: to,
                         dynamic: false,
                         args: Vec::new(),
+                        given: Vec::new(),
+                        made_for: Vec::new(),
                         result: Place {
                             local: 1,
                             steps: Vec::new(),
@@ -321,8 +338,41 @@ impl World {
 
     fn check(&self, text: &str, args: &[&str]) -> Outcome<Done> {
         let args = [&["check"], args].concat();
-        let mut child = self
-            .command(&args)
+        World::told(self.command(&args), text)
+    }
+
+    /// The same in a folder that is in no clone, with the programs in `tools` before all others.
+    fn check_elsewhere(&self, tools: &Path, text: &str, at: &str) -> Outcome<Done> {
+        let mut command = self.command(&["check", "--at", at]);
+        command.env("PATH", World::path(tools)?).current_dir(tools);
+        World::told(command, text)
+    }
+
+    /// The same of the clone as it stands.
+    fn check_here(&self, tools: &Path, text: &str) -> Outcome<Done> {
+        let mut command = self.command(&["check"]);
+        command.env("PATH", World::path(tools)?);
+        World::told(command, text)
+    }
+
+    /// The places of programs, `tools` before all others.
+    fn path(tools: &Path) -> Outcome<OsString> {
+        let path = env::var_os("PATH").unwrap_or_default();
+        let paths = iter::once(tools.to_owned()).chain(env::split_paths(&path));
+        Ok(env::join_paths(paths)?)
+    }
+
+    /// A folder whose `gh` tells of one open request, at the last commit, by a stranger or by one of ours.
+    fn request(&self, is_strangers: bool) -> Outcome<PathBuf> {
+        let tools = self.folder.path().join("tools");
+        fs::create_dir_all(&tools)?;
+        tools.join("gh").answers_open(&self.head, is_strangers)?;
+        Ok(tools)
+    }
+
+    /// What `command` answers to `text`.
+    fn told(mut command: Command, text: &str) -> Outcome<Done> {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -631,6 +681,7 @@ fn a_commit_without_facts_is_built_first() -> Outcome {
         format!("{STATION}// More.\n"),
     )?;
     let next = world.clone.commit_all("more");
+    world.clone.holds_origins("main", &next);
     let mut is_slow = true;
     world.daemon(move |asked| {
         if !asked.waits {
@@ -649,6 +700,185 @@ fn a_commit_without_facts_is_built_first() -> Outcome {
     assert!(slow.stderr.contains("ask it again then"), "{slow}");
     let built = world.check(YES, &["--at", &next])?;
     assert_eq!(built.code, Some(0), "{built}");
+    Ok(())
+}
+
+/// Breaks: read a folder by its last commit where files of it are not committed; call for a build where no Rust file changed, or
+/// for another one of the same files; or change the index, the branch or the files of the clone.
+#[test]
+fn what_is_not_committed_is_built_and_read() -> Outcome {
+    let (world, facts) = World::station()?;
+    let tools = world.request(false)?;
+    let (tell, asks) = mpsc::channel();
+    world.daemon(move |asked| {
+        if asked.waits {
+            let head = asked.pointed.head.clone();
+            let more = Out {
+                words: &[],
+                test: false,
+                stops: 2,
+                places: 0,
+            };
+            facts
+                .keep(head.as_str(), true, Some(more))
+                .expect("its facts");
+            tell.send(head).ok();
+        }
+        Pointing::Rests
+    });
+    fs::write(world.clone.join("notes.txt"), "a note\n")?;
+    let same = world.check_here(&tools, NO)?;
+    assert!(same.stdout.contains("1 no, 0 yes"), "{same}");
+    assert!(asks.try_recv().is_err(), "no Rust file changed");
+
+    let twice = STATION.replace("    stop();\n", "    stop();\n    stop();\n");
+    fs::write(world.clone.join("src/main.rs"), &twice)?;
+    let state = || -> Outcome<[String; 2]> {
+        let status = world.clone.git(&["status", "--porcelain", "--branch"])?;
+        Ok([status, world.clone.git(&["for-each-ref"])?])
+    };
+    let before = state()?;
+    let changed = world.check_here(&tools, NO)?;
+    assert_eq!(changed.code, Some(1), "{changed}");
+    assert!(changed.stdout.contains("2 no, 0 yes"), "{changed}");
+    assert!(changed.stdout.contains("read as it stands"), "{changed}");
+    assert!(!changed.stdout.contains("not read: src"), "{changed}");
+    let built = asks.try_recv()?;
+    assert_ne!(built, world.head.parse()?);
+    let kept = world
+        .clone
+        .git(&["show", &format!("{built}:src/main.rs")])?;
+    assert_eq!(kept.trim(), twice.trim(), "the files as they stood");
+    let again = world.check_here(&tools, NO)?;
+    assert_eq!((again.code, &again.stdout), (Some(1), &changed.stdout));
+    assert!(asks.try_recv().is_err(), "the same files were built again");
+    assert_eq!(state()?, before);
+
+    let next = world.clone.commit_all("twice");
+    let committed = world.check_here(&tools, NO)?;
+    assert!(committed.stdout.contains("2 no, 0 yes"), "{committed}");
+    assert_eq!(asks.try_recv()?, next.parse()?, "the commit itself");
+    Ok(())
+}
+
+/// Breaks: give no answer, or one that names no reason, where the build of the folder is not done in time, is not to be had or
+/// left nothing; build what stands on a commit of a stranger; or say yes by the last facts where a changed file was not read.
+#[test]
+fn a_build_that_is_not_done_leaves_the_last_facts() -> Outcome {
+    let (world, _) = World::station()?;
+    let tools = world.request(false)?;
+    let twice = STATION.replace("    stop();\n", "    stop();\n    stop();\n");
+    fs::write(world.clone.join("src/main.rs"), twice)?;
+    let mut stands = vec![Pointing::Rests, Pointing::UnderWay];
+    world.daemon(move |asked| match asked.waits {
+        true => stands.pop().unwrap_or(Pointing::Rests),
+        false => Pointing::Rests,
+    });
+    for why in ["the daemon builds it now", "its build left none"] {
+        let told = world.check_here(&tools, YES)?;
+        assert_eq!(told.code, Some(3), "{told}");
+        let read_at = world.head.parse::<Sha>()?.short_sha().to_string();
+        for said in [
+            why,
+            "the last facts answer",
+            &format!("read at {read_at}"),
+            "not read: src/main.rs, changed since the facts were made",
+        ] {
+            assert!(told.stdout.contains(said), "{said}: {told}");
+        }
+    }
+    world.request(true)?;
+    let theirs = world.check_here(&tools, YES)?;
+    assert_eq!(theirs.code, Some(3), "{theirs}");
+    assert!(theirs.stdout.contains(OUTSIDE), "{theirs}");
+    Ok(())
+}
+
+/// Breaks: look a commit up in a clone alone, which one that is named with its repository needs none of; ask GitHub about one that
+/// a branch holds; or say nothing of when to ask again.
+#[test]
+fn a_commit_is_looked_up_in_the_daemon_s_copy_too() -> Outcome {
+    let world = World::with(STATION)?;
+    let facts = Facts::of(&world)?;
+    fs::write(
+        world.clone.join("src/main.rs"),
+        format!("{STATION}// More.\n"),
+    )?;
+    let next = world.clone.commit_all("more");
+    let copies = facts.0.join("copies/callers/acme");
+    fs::create_dir_all(&copies)?;
+    let copy = copies.join("station.git");
+    world
+        .clone
+        .run(&["clone", "-q", "--bare", ".", &copy.to_string_lossy()]);
+    copy.run(&["update-ref", "refs/requests/7", &next]);
+    copy.run(&["update-ref", "refs/heads/main", &world.head]);
+    let id = StoreId::of(&world.folder.path().join("tasks"))?;
+    let members = Home::at(world.folder.path()).members_dir(&id);
+    let handed = members.join("pointed/acme/station");
+    world.daemon(move |asked| {
+        if asked.waits {
+            let head = asked.pointed.head.as_str();
+            facts.keep(head, true, None).expect("its facts");
+        }
+        Pointing::Rests
+    });
+    let tools = world.folder.path().join("tools");
+    fs::create_dir(&tools)?;
+    let gh = tools.join("gh");
+    let named = |commit: &str| format!("acme/station@{commit}");
+    let pack = |commit: &str| handed.join(format!("{commit}-{commit}.pack"));
+
+    gh.answers_open(&next, true)?;
+    let theirs = world.check_elsewhere(&tools, YES, &named(&next))?;
+    assert_eq!(theirs.code, Some(2), "{theirs}");
+    assert!(theirs.stderr.contains(OUTSIDE), "{theirs}");
+    gh.script("#!/bin/sh\nexit 1\n")?;
+    let unknown = world.check_elsewhere(&tools, YES, &named(&next))?;
+    assert_eq!(unknown.code, Some(2), "{unknown}");
+    for said in [
+        "it is not known now whose the commit is",
+        "ask it again then",
+    ] {
+        assert!(unknown.stderr.contains(said), "{said}: {unknown}");
+    }
+    assert!(!handed.exists(), "nothing was handed over");
+
+    let of_main = world.check_elsewhere(&tools, YES, &named(&world.head))?;
+    assert_eq!(of_main.code, Some(0), "{of_main}");
+    assert!(pack(&world.head).exists() && !pack(&next).exists());
+    gh.answers_open(&next, false)?;
+    let ours = world.check_elsewhere(&tools, YES, &named(&next))?;
+    assert_eq!(ours.code, Some(0), "{ours}");
+    assert!(pack(&next).exists());
+
+    // What one branch holds counts as held, also where another that lacks it was written to last.
+    let grown = |text: &str| {
+        fs::write(
+            world.clone.join("src/main.rs"),
+            format!("{STATION}{text}\n"),
+        )
+        .map(|()| world.clone.commit_all(text))
+    };
+    let last = grown("// Last.")?;
+    world
+        .clone
+        .run(&["checkout", "-q", "-b", "aside", &world.head]);
+    grown("// Aside.")?;
+    let clone = world.clone.to_string_lossy();
+    let aside = "aside:refs/heads/aside";
+    copy.run(&[
+        "fetch",
+        "-q",
+        &clone,
+        aside,
+        &format!("{last}:refs/requests/8"),
+    ]);
+    copy.run(&["update-ref", "refs/heads/main", &next]);
+    gh.answers_each(&[(&[&next], true), (&[&last], false)])?;
+    let on_main = world.check_elsewhere(&tools, YES, &named(&last))?;
+    assert_eq!(on_main.code, Some(0), "{on_main}");
+    assert!(pack(&last).exists());
     Ok(())
 }
 
@@ -747,6 +977,7 @@ fn a_commit_whose_facts_went_is_built_again() -> Outcome {
     assert_eq!(of_yard.code, Some(2), "{of_yard}");
     let said = format!("the crate of {YARD} has no facts");
     assert!(of_yard.stdout.contains(&said), "{of_yard}");
+    world.clone.holds_origins("main", &world.head);
     world.daemon(move |asked| {
         if asked.waits {
             let head = asked.pointed.head.as_str();
@@ -768,7 +999,7 @@ fn the_words_hold_an_example_of_each_question() -> Outcome {
     let examples = WORDS.split("```text\n").skip(1);
     let examples: Vec<&str> =
         examples.filter_map(|one| one.split("```").next()).collect();
-    assert_eq!(examples.len(), 11);
+    assert_eq!(examples.len(), 14);
     for one in examples {
         if one.starts_with("group") {
             Groups::read(one)?;

@@ -105,7 +105,7 @@ impl Order<'_, '_> {
             return Vec::new();
         }
         let steps = self.steps(body);
-        let maybe = steps.maybe.values().flatten();
+        let maybe = steps.maybe.iter();
         maybe.filter_map(|maybe| maybe.inside).collect()
     }
 
@@ -141,7 +141,7 @@ impl Order<'_, '_> {
                 });
                 continue;
             }
-            let maybe = steps.maybe.get(&block).into_iter().flatten();
+            let maybe = steps.maybe_in(block).iter();
             let maybe = maybe.map(|maybe| (maybe, self.comes_by(maybe, &through)));
             let way = comes.take_in(maybe, behind);
             let ways = way.free.then_some(None);
