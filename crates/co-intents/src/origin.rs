@@ -484,6 +484,10 @@ impl<'p, 'f> Origin<'p, 'f> {
         let code = self.code(frame);
         // Each local is written once here, so a way through more of them than there are leads in a circle.
         for _ in code.locals() {
+            // What was last written there is read, by whichever name: that is so at the read, not where it was lent.
+            if let Some(of) = code.borrowed(&place) {
+                place = of.without_rounds();
+            }
             // All that read a local which is written once see the same.
             let once = code.written_once(place.local);
             at = once.map_or(at, |(block, write)| Spot {
@@ -614,6 +618,17 @@ impl<'p, 'f> Origin<'p, 'f> {
                 body: spot.body,
                 given: Given::Callers,
             };
+            // Whoever has the field may have changed what lies behind it since then.
+            if program.lends_at(spot, at) {
+                all.add(Ways::open(move || {
+                    let at = program.told(spot);
+                    format!(
+                        "{} is given a borrow at {at} by which it may be changed",
+                        short(field)
+                    )
+                }));
+                continue;
+            }
             let one = match program.write(spot) {
                 Some(write) if write.to.field() == Some(&field) => {
                     self.assigned(frame, spot, write, rest)
@@ -1407,6 +1422,27 @@ impl<'p, 'f> Origin<'p, 'f> {
             all.add(one.behind(move || format!("{} at {}", to(), program.told(caller))));
         }
         all
+    }
+}
+
+impl Program<'_> {
+    /// Whether a field is given a borrow at a spot by which something may be changed: as the value with the number `at` of
+    /// what is made there, or by itself.
+    fn lends_at(&self, spot: Spot, at: usize) -> bool {
+        let code = &self.bodies[spot.body];
+        let may_change = |value: &Value<&str>| match value {
+            Value::Place(place) => code.locals()[place.local].may_change,
+            Value::Function(_) | Value::Named(_) | Value::Fixed(_) | Value::Untold(_) => {
+                false
+            }
+        };
+        match (self.write(spot), self.call(spot)) {
+            (Some(write), _) if write.to.field().is_some() => {
+                write.of.iter().any(may_change)
+            }
+            (Some(write), _) => write.of.get(at).is_some_and(may_change),
+            (None, call) => call.is_some_and(|call| call.args.iter().any(may_change)),
+        }
     }
 }
 

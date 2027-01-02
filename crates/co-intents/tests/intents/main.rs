@@ -2,6 +2,7 @@
 //! `cases`, and once as a program, and of `small.rs`.
 
 mod language;
+mod lends;
 mod library;
 mod made;
 mod order;
