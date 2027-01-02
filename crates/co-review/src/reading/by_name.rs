@@ -138,6 +138,33 @@ impl ToldCode {
     }
 }
 
+/// A file taken apart.
+struct Parted {
+    items: Vec<Item>,
+    /// The bytes up to the end of each line, and before the first one none.
+    ends: Vec<usize>,
+}
+
+impl Parted {
+    fn of(file: &str, text: &str) -> Parted {
+        let ends = text.lines().scan(0, |end, line| {
+            *end += line.len() + 1;
+            Some(*end)
+        });
+        Parted {
+            items: Item::all(file, text),
+            ends: iter::once(0).chain(ends).collect(),
+        }
+    }
+
+    /// The bytes of its `lines`, which are numbered from 1.
+    fn size(&self, lines: &Range<usize>) -> usize {
+        let end = |line: usize| self.ends.get(line).or(self.ends.last());
+        let of = |line| end(line).copied().unwrap_or_default();
+        of(lines.end - 1) - of(lines.start - 1)
+    }
+}
+
 impl<'a> ByName<'a> {
     /// The `items`, each below its head, with as much around it as `level` says. `texts` gives the text of each file that is
     /// there.
@@ -200,7 +227,7 @@ impl<'a> ByName<'a> {
     pub fn essential(&self) -> String {
         let mut told = String::new();
         // A file is taken apart once, whatever number of these stand in it.
-        let mut files: BTreeMap<&str, (Vec<Item>, Vec<usize>)> = BTreeMap::new();
+        let mut files: BTreeMap<&str, Parted> = BTreeMap::new();
         for wanted in self.items {
             told += &wanted.head;
             for own in &wanted.around.reaches.changed {
@@ -211,23 +238,13 @@ impl<'a> ByName<'a> {
                 if body.is_empty() || body.start == 0 {
                     continue;
                 }
-                let (items, ends) = files.entry(file).or_insert_with(|| {
-                    // The bytes up to the end of each line.
-                    let ends = text.lines().scan(0, |end, line| {
-                        *end += line.len() + 1;
-                        Some(*end)
-                    });
-                    (Item::all(file, text), iter::once(0).chain(ends).collect())
-                });
-                let end = |line: usize| ends.get(line).or(ends.last()).copied();
-                let end = |line| end(line).unwrap_or_default();
+                let parted = files.entry(file).or_insert_with(|| Parted::of(file, text));
                 let mut line = |name: &str, lines: &Range<usize>| {
                     let place = format!("{file}:{}-{}", lines.start, lines.end - 1);
-                    let size = end(lines.end - 1) - end(lines.start - 1);
-                    told += &Item::line(name, &place, size);
+                    told += &Item::line(name, &place, parted.size(lines));
                 };
                 line(&own.name, &body);
-                let within = items.iter().filter(|item| {
+                let within = parted.items.iter().filter(|item| {
                     body.start <= item.lines.start
                         && item.lines.end <= body.end
                         && item.lines.len() < body.len()
