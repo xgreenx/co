@@ -300,7 +300,10 @@ fn a_note_whose_lines_stand_waits_for_its_reader() -> Outcome {
         member.propose("The App can't push a change to a workflow file.", false)?;
     let nearest = "The decisions nearest to it:\n  P-0001 2026-12-20 - \"the manager pushes each workflow file\" — settles: who \
                    pushes a workflow file (chat:1)\n\n";
-    assert!(asked.starts_with(nearest), "{asked}");
+    let (questions, near) = asked.split_once("\n\nThe decisions").ok_or("no list")?;
+    assert!(questions.starts_with("Answer these three"), "{asked}");
+    assert!(questions.contains("\n3. Who needs it?"), "{asked}");
+    assert_eq!(format!("The decisions{near}"), nearest);
     assert!(
         asked.contains("text: The App can't push a change to a workflow file."),
         "{asked}"
@@ -324,7 +327,7 @@ fn a_note_whose_lines_stand_waits_for_its_reader() -> Outcome {
     let again =
         member.propose("The App can't push a change to a workflow file.", false)?;
     assert!(
-        again.starts_with("The notes nearest to it:\n  N-0001: The App can't push"),
+        again.contains("\n\nThe notes nearest to it:\n  N-0001: The App can't push"),
         "{again}"
     );
     let notes = member.notes()?;
@@ -566,6 +569,25 @@ fn a_wrong_answer_in_plain_words_names_its_own_line() -> Outcome {
         assert!(told.contains(&format!("\n- {said}")), "{told}");
         assert_eq!(told.matches("\n- ").count(), 1, "{told}");
         assert!(!told.contains("needs no event"), "{told}");
+    }
+    // Of several lines the refusal shows the one it means.
+    for (by, wrote) in [
+        (
+            "It took me hours\nproof: session: nowhere to be seen",
+            "session: nowhere to be seen",
+        ),
+        (
+            "session: refusing to allow\nproof: ada/company/docs/none.md: x",
+            "ada/company/docs/none.md: x",
+        ),
+        (
+            "It took me hours\nproof: ada/company/docs/git.md",
+            "ada/company/docs/git.md",
+        ),
+    ] {
+        let refused = member.propose(&proved(by), false).expect_err(wrote);
+        let line = format!("\n  you wrote: proof: {wrote}\n");
+        assert!(refused.reason().contains(&line), "{refused}");
     }
     let topic = with("on", "topic");
     let refused = member.propose(&topic, true).expect_err("no such event");

@@ -263,7 +263,6 @@ impl fmt::Display for Nearest {
 
 impl fmt::Display for Questions<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "{}{}", self.nearest, self.already)?;
         if let Some(Wrong { why, .. }) = self.wrong {
             writeln!(f, "Mend the text as you answer: {why}.")?;
         }
@@ -271,7 +270,8 @@ impl fmt::Display for Questions<'_> {
             &QUESTIONS
                 .replace("{OWNER}", &OWNER)
                 .replace("{text}", self.note),
-        )
+        )?;
+        writeln!(f, "\n{}{}", self.nearest, self.already)
     }
 }
 
@@ -678,8 +678,8 @@ impl Checks<'_> {
         self.drafted(answers).map_err(|back| match back {
             Back::Wrong(wrong) => {
                 let mut told: Vec<Wrong> = Vec::new();
-                for Wrong { field, why } in wrong {
-                    let wrong = answers.given_in(field).wrong(why);
+                for Wrong { field, why, .. } in wrong {
+                    let wrong = answers.wrong(field, why);
                     // One line may answer for several fields.
                     if !told.contains(&wrong) {
                         told.push(wrong);

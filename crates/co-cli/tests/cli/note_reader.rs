@@ -74,6 +74,7 @@ use co_watch::unjudged::{
     Reading,
     ReadsNotes as _,
 };
+use serde::Deserialize;
 use tempfile::TempDir;
 
 use crate::ran::short_home;
@@ -441,7 +442,20 @@ fn a_note_that_passes_goes_live_and_one_that_does_not_ends_with_the_reason() -> 
     Ok(())
 }
 
-/// The reader sees the decision a note rests on. A note on one that stays with a closed task's members is turned away before any
+/// What the reader is given of a note, as far as the tests read it.
+#[derive(Deserialize)]
+struct Given {
+    have: Vec<Opened>,
+    opened: Vec<Opened>,
+}
+
+/// One text of it.
+#[derive(Deserialize)]
+struct Opened {
+    text: String,
+}
+
+/// The reader sees the decision a note rests on, and not among what we have already. A note on one that stays with a closed task's members is turned away before any
 /// session reads it. Break: hand it to the reader.
 #[test]
 fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
@@ -484,6 +498,16 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
         assert_eq!(done.status.code(), Some(0), "{done:?}");
         let asked = fs::read_to_string(desk.folder("home/asked")).unwrap_or_default();
         assert_eq!(asked.contains("the cellar key"), shown, "{asked}");
+        if shown {
+            let asked: Given = serde_json::from_str(&asked)?;
+            let told = |parts: &[Opened]| {
+                parts
+                    .iter()
+                    .any(|part| part.text.contains("the cellar key"))
+            };
+            assert!(told(&asked.opened), "its source is there to judge it by");
+            assert!(!told(&asked.have), "its own source is no double of it");
+        }
         assert_eq!(desk.note()?.0 == State::Live, shown);
         if shown {
             fs::remove_file(desk.folder("home/asked"))?;
