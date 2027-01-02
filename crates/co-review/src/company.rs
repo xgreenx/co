@@ -27,6 +27,7 @@ use co_core::{
     Created,
     DEVELOPER,
     DecisionId,
+    DifferenceId,
     Event,
     GateName,
     Joined,
@@ -72,6 +73,7 @@ use co_ledger::{
     decisions::{
         Ledger,
         Moment,
+        WordGiven,
     },
 };
 use co_messages::button::fixed::FixedError;
@@ -482,14 +484,21 @@ impl<'a, S> Company<'a, S> {
 /// Which open tasks' questions must be asked of the daemon before a write.
 pub(crate) trait QuestionTasks: Tasks {
     /// The open tasks of `tasks` whose questions a row waits for; empty when no open task has a left row, a point put to
-    /// the owner or a row waiting on a question.
-    fn question_tasks(&self, tasks: &[Arc<Task>]) -> Result<Vec<TaskId>, CompanyError> {
+    /// the owner, no order a difference from it, or a row waiting on a question. Where the company's settings ask for no word on
+    /// the orders, as `asks_word` says, no difference counts and the decisions are not read.
+    fn question_tasks(
+        &self,
+        tasks: &[Arc<Task>],
+        asks_word: bool,
+    ) -> Result<Vec<TaskId>, CompanyError> {
         let open: Vec<&Arc<Task>> = tasks.iter().filter(|task| task.open()).collect();
+        let differs = asks_word && Ledger::of(self)?.has_differences();
         let mut named = false;
         for task in &open {
             let question = |need: &Need| matches!(need.what, What::Question { .. });
             let rows = self.plan(&task.id)?.rows();
             named = !task.row_lefts.is_empty()
+                || differs
                 || task.points_asked().next().is_some()
                 || rows.iter().flat_map(|row| &row.needs).any(question);
             if named {
@@ -509,32 +518,12 @@ pub(crate) trait QuestionTasks: Tasks {
 
 impl<T: Tasks + ?Sized> QuestionTasks for T {}
 
-/// The questions that rows wait for, of whoever tells them.
-pub trait Named: TellsQuestions {
-    /// How the questions stand that the open ones of `tasks`, all of `store`, wait for, which every wait of a row reads.
-    /// Asked before a write, which holds the store while it lasts, and only where one of them has a row that names a
-    /// question.
-    fn named_in(
-        &self,
-        store: &ReadStore,
-        tasks: &[Arc<Task>],
-    ) -> Result<TaskQuestions, CompanyError> {
-        let open = store.question_tasks(tasks)?;
-        if open.is_empty() {
-            return Ok(TaskQuestions::default());
-        }
-        Ok(self.of(&open)?)
-    }
-}
-
-impl<T: TellsQuestions + ?Sized> Named for T {}
-
 /// Why a locked write stops before committing: it needs something asked or read outside the lock, or it failed.
 pub(crate) enum AskFirst {
     /// Ask the daemon for these tasks' questions outside the lock, then try again.
     Questions(Vec<TaskId>),
     /// Read outside the lock what whoever takes these rows is asked before their code, then try again.
-    BeforeCode(Built),
+    BeforeCode(Box<Built>),
     /// The write failed.
     Error(CompanyError),
 }
@@ -548,6 +537,12 @@ impl From<StoreError> for AskFirst {
 impl From<CompanyError> for AskFirst {
     fn from(error: CompanyError) -> AskFirst {
         AskFirst::Error(error)
+    }
+}
+
+impl From<LogError> for AskFirst {
+    fn from(error: LogError) -> AskFirst {
+        AskFirst::Error(error.into())
     }
 }
 
@@ -585,7 +580,7 @@ impl AskedQuestions {
         }
         match &self.before_code {
             Some((read, asks)) if *read == built => Ok(asks.as_ref()),
-            _ => Err(AskFirst::BeforeCode(built)),
+            _ => Err(AskFirst::BeforeCode(built.into())),
         }
     }
 
@@ -630,7 +625,7 @@ impl Company<'_> {
                 }
                 Err(AskFirst::BeforeCode(built)) => {
                     let asks = self.before_code(&built)?;
-                    asked.before_code = Some((built, asks));
+                    asked.before_code = Some((*built, asks));
                 }
                 Err(AskFirst::Error(error)) => return Err(error),
             }
@@ -639,13 +634,17 @@ impl Company<'_> {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// [`Named::named_in`], as whoever tells the company its questions knows them, with the rows that an ask waits at. Where
-    /// no row names a question, whoever does not answer keeps nothing from being offered: the asked rows only come first.
+    /// How the questions stand that the open ones of `tasks` wait for, which every wait of a row reads, with the rows that an ask
+    /// waits at. Where no row names a question, whoever does not answer keeps nothing from being offered: the asked rows only
+    /// come first.
     pub fn questions_of(
         &self,
         tasks: &[Arc<Task>],
     ) -> Result<TaskQuestions, CompanyError> {
-        let open = self.store.as_ref().question_tasks(tasks)?;
+        let open = self
+            .store
+            .as_ref()
+            .question_tasks(tasks, self.config.routing.asks_word)?;
         Ok(match open.is_empty() {
             true => self.questions.of(&[]).unwrap_or_default(),
             false => self.questions.of(&open)?,
@@ -906,6 +905,16 @@ impl Company<'_> {
             }
             _ => None,
         };
+        let words = match rewrite.file {
+            HandFile::Plan => {
+                let after = over(&write.text(id, file)?)?;
+                self.words_on_rows(write, rewrite, (&before, &after))?
+            }
+            _ => {
+                Company::no_word(rewrite)?;
+                Vec::new()
+            }
+        };
         let steps = match rewrite.steps.is_empty() {
             true => Vec::new(),
             false => {
@@ -930,6 +939,15 @@ impl Company<'_> {
             }
             self.append(write, id, split.into(), None)?;
         }
+        let mut worded: Vec<DecisionId> = words.iter().map(|word| word.order).collect();
+        worded.dedup();
+        if !words.is_empty() {
+            let lines: Vec<_> = words.iter().map(WordGiven::line).collect();
+            write.add_rows(&lines, "what will be otherwise than an order says")?;
+            let new = words.iter().flat_map(|word| &word.otherwise);
+            let new: Vec<DifferenceId> = new.map(|one| one.id).collect();
+            self.can_ask(write, &new, None)?;
+        }
         if rewrite.file == HandFile::Plan {
             self.tells_opened(write, rewrite.task_id, (&before, &after))?;
             self.print_decisions(write, rewrite.task_id.as_str())?;
@@ -945,6 +963,7 @@ impl Company<'_> {
             owes,
             lost,
             audits: Vec::new(),
+            worded,
         })
     }
 
@@ -1206,7 +1225,7 @@ impl Company<'_> {
         let exchanges = Exchanges::of(self.build)?;
         self.write_with_questions(|co, write, asked| {
             let open = Open::of(write)?;
-            let questions = asked.for_tasks(write.question_tasks(open.tasks())?)?;
+            let questions = asked.for_tasks(write.question_tasks(open.tasks(), co.config.routing.asks_word)?)?;
             let listing = write.tasks()?;
             let fresh = FreshStart {
                 roster: &roster,
@@ -1339,6 +1358,14 @@ impl Company<'_> {
                 }
                 if let Some(refusal) = Company::awaits_answer(waits, &task, row) {
                     return Some(refusal);
+                }
+                // What is built before the word on its order is built before the owner knows of it, whatever else the row
+                // waits for.
+                if let Some(wait) = waits.lacks(&task.id, row) {
+                    return Some(Refusal::new(format!(
+                        "row {} of {task_id} {wait}.",
+                        row.id()
+                    )));
                 }
                 // Work that has begun goes on past what the row waits for, and past its other open requests.
                 let state = waits.state(&task.id, row);

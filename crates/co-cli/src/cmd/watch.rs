@@ -5,6 +5,7 @@ use clap::Subcommand;
 use co_command::ghapp::AppConfig;
 use co_core::{
     Refusal,
+    Routing,
     daemon,
     daemon::{
         HeldMemory,
@@ -28,6 +29,7 @@ use co_store::{
 };
 use co_sys::Bytes;
 use co_watch::{
+    checkcounts::CheckLog,
     conflicts::ConflictsTold,
     costs::{
         Stretches,
@@ -78,7 +80,7 @@ use crate::{
 /// The file the owner writes the App's webhook secret to, in the watcher's folder: mode 600, 64 hex characters.
 const WEBHOOK_SECRET: &str = "github-webhook-secret";
 
-/// How far back `costs` counts what was joined and who helped.
+/// How far back `costs` counts what was joined, who helped and what was checked.
 const JOINED: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 /// `next`, `costs`, `github` and `webhook`.
@@ -92,7 +94,7 @@ pub enum WatchArgs {
     /// spared in the last seven days, a line for each repository: every piece that went into a request after its link
     /// counts as one that would have had the same reviews and one run of ci in a request of its own. Then for each of these
     /// days how many requests somebody else than their author helped with (`co pr helped`) or put a change into, and how
-    /// long the finished branches waited that got a place or went into another request. Last, what the daemon holds in
+    /// long the finished branches waited that got a place or went into another request. Then how the checks of `co check` ended, and their places. Last, what the daemon holds in
     /// memory now: its whole footprint, the file diffs it keeps for the open requests, and the bytes no table counts yet.
     Costs,
     /// What the co daemon asked of GitHub in the last hour: each login's calls by the part that made them and by route,
@@ -187,6 +189,13 @@ impl Company<'_> {
                 "\nwhat the lints found in the last thirty days\n{lints}"
             ))?;
         }
+        let checks = CheckLog::of(&Records::of(&home, &id));
+        let checks = checks.sums(JOINED, Timestamp::now()).map_err(Refusal::of)?;
+        if checks.asked > 0 {
+            out.print(format_args!(
+                "\nwhat `co check` was asked in the last seven days\n{checks}"
+            ))?;
+        }
         self.print_held(out)?;
         Ok(ExitCode::SUCCESS)
     }
@@ -242,15 +251,18 @@ impl Company<'_> {
         }
         let ledger =
             Ledger::of(&**self.reader()?).map_err(|error| refused(error.to_string()))?;
+        let routing =
+            Routing::load(self.build()).map_err(|error| refused(error.to_string()))?;
         let limits = self
             .build()
-            .limits()
+            .limits_by(&routing)
             .map_err(|error| refused(error.to_string()))?;
         let reads = Reads {
             ledger: Some(&ledger),
             store: self.reader()?,
             staff: None,
             limits: &limits,
+            asks_word: routing.asks_word,
             told: None,
             conflicts: Some(&ConflictsTold::default()),
             movers: None,

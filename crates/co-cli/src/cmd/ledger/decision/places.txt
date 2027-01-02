@@ -1,0 +1,9 @@
+
+Each sentence below needs a place. What a feature builds has it by --asked <feature>=<words>; of every other say by its number:
+--settled     the line of this decision holds it: 1,3
+--no-wish     it asks for nothing: 2,5-8
+--not-built   it is a wish and gets no work: "4: <why>". It goes to the owner as a question.
+--follows     a further decision on this message takes it: 6,7
+And what will be otherwise than the words, before the work:
+--otherwise   nothing, or once for each: "<number or feature>: <what comes instead>; why: <why>". Each goes to the owner.
+

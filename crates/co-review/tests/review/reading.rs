@@ -981,6 +981,7 @@ fn read_within(
         copy: None,
     };
     let patches = Patches {
+        from: None,
         plain: &plain,
         whole: &whole,
     };
@@ -1027,7 +1028,7 @@ fn functions_that_change_in_one_place_stay_together() -> Outcome {
 
 /// A change of three functions, of which the room takes two whole. Breaks: leave all three by their changed lines; cut the short
 /// one before the long; hide that one is cut, or what prints it; say of a caller that stands in part that it stands here;
-/// leave no room for the code around the change; or put anything beside changed lines that take all of the room.
+/// leave no room for the code around the change; or give a review where not even the names have room.
 #[test]
 fn the_functions_that_have_room_stand_whole() -> Outcome {
     let suite = Suite::open()?;
@@ -1101,6 +1102,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
     let most = ReviewLength::default().bytes();
     let told = |left: usize| -> Outcome<String> {
         let patches = Patches {
+            from: None,
             plain: &plain,
             whole: &whole,
         };
@@ -1138,6 +1140,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
     let lints = "the lints: nothing to say\n";
     let (plain_said, whole_said) = (format!("{plain}{lints}"), format!("{whole}{lints}"));
     let patches = Patches {
+        from: None,
         plain: &plain_said,
         whole: &whole_said,
     };
@@ -1153,6 +1156,7 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
         known: beside.known,
         parts: Vec::new(),
         words: BTreeSet::new(),
+        given: None,
     };
     let held = Held::at(&look, &clone, (&look.base, &commit), &plain_said)?;
     let beside = head.beside(patches, None, room(0), Some(&held))?;
@@ -1175,21 +1179,17 @@ fn the_functions_that_have_room_stand_whole() -> Outcome {
         beside.too_long
     );
 
-    let none = told(plain.len() - 1)?;
-    assert_eq!(count(&none), [3, 3, 3, 0], "{none}");
-    assert!(!none.contains("in part:"), "{none}");
+    let refused = told(plain.len() - 1).err().ok_or("it is given")?;
     assert!(
-        none.contains(&format!(
-            "`{command} short long`, typed in a clone of acme/shop"
-        )),
-        "{none}"
+        refused.to_string().contains("too huge for a review"),
+        "{refused}"
     );
     Ok(())
 }
 
 /// Breaks: go past the length of a review; leave out the near code before the far, or a caller before the types that unchanged
 /// lines name; leave room empty that something behind would fill; cut a step in its middle; hide that code is
-/// missing, or from where on; or cut the change itself.
+/// missing, or from where on; or print a change that is longer.
 #[test]
 fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
     // Each function of three lines takes about 6,000 bytes.
@@ -1257,7 +1257,9 @@ fn what_is_farthest_from_the_change_is_first_told_by_a_line() -> Outcome {
         .parts()
         .concat();
     let added = |text: &str| text.matches("+    code();\n").count();
-    assert_eq!(added(&text), added(&diff));
+    assert_eq!(added(&text), 0);
+    let named = format!("`{} b.rs:1-{}`", at.code(), added(&diff));
+    assert!(text.contains(&named), "{text}");
     assert!(text.contains(&beside.too_long));
     Ok(())
 }

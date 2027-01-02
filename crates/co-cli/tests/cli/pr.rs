@@ -145,6 +145,7 @@ use co_ledger::decisions::{
     Level,
     Reach,
     Wanted,
+    WordGiven,
 };
 use co_lints::{
     Find,
@@ -868,6 +869,7 @@ fn of_a_point(owner: &str) -> Result<(Case, TempDir), Box<dyn Error>> {
         task: Some(case.task.clone()),
         source: "chat:1".parse()?,
         supersedes: None,
+        owes_word: false,
         reach: None,
         keeps: None,
         wanted: Some(Wanted::Features(vec![keys.clone()])),
@@ -965,6 +967,57 @@ fn a_link_takes_a_free_row_once_its_points_are_answered() -> Result<(), Box<dyn 
     let holding = roster.holding(&work);
     let given: Vec<&str> = holding.iter().map(|one| one.conversation).collect();
     assert_eq!(given, ["claude-developer"]);
+    Ok(())
+}
+
+/// Break: leave whoever takes a row by its link without the word on the order that they answered beside.
+#[test]
+fn a_link_that_takes_a_row_shows_the_word_on_its_order() -> Result<(), Box<dyn Error>> {
+    let (case, company) = of_a_point("free (developer)")?;
+    case.hires_developers()?;
+    let routing = company.path().join("build/routing.toml");
+    let asks = fs::read_to_string(&routing)?.replacen(
+        "asks_word = false",
+        "asks_word = true",
+        1,
+    );
+    assert!(asks.contains("asks_word = true"));
+    fs::write(routing, asks)?;
+    company.path().commit_paths(&["build"], "the word");
+    let word = WordGiven {
+        order: "P-0001".parse()?,
+        places: Vec::new(),
+        otherwise: Vec::new(),
+        again: Vec::new(),
+        dropped: Vec::new(),
+        rows: Vec::new(),
+        by: "dry-lead".to_owned(),
+        at: "2026-12-01T11:00:00+00:00".parse()?,
+    };
+    let log = case.folder.root().join("decisions/events.jsonl");
+    let held = fs::read_to_string(&log)?;
+    fs::write(&log, held + &word.line().line()? + "\n")?;
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    let author = Author {
+        login: "lin",
+        is_bot: false,
+    };
+    case.gh_by(&head, &"b".repeat(40), &author);
+    let words = [
+        "pr",
+        "link",
+        &case.task,
+        NEW,
+        "--row",
+        "Lock",
+        "--point",
+        "P-0001.1=as asked",
+    ];
+    let linked = case.co("developer", &words, &checkout.path());
+    assert_eq!(linked.code, Some(0), "{}{}", linked.out, linked.err);
+    let told = "The word on P-0001, given beside yours: it says nothing of this row.";
+    assert!(linked.out.contains(told), "{}", linked.out);
     Ok(())
 }
 

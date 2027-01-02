@@ -4,6 +4,7 @@
 //! code is read when it is asked for.
 
 use super::{
+    Beside,
     Body,
     ENDING,
     FORM,
@@ -104,7 +105,7 @@ pub(crate) struct Head {
     #[serde(deserialize_with = "purse::list")]
     pub(crate) files: Vec<Name>,
     #[serde(deserialize_with = "purse::list")]
-    pub(crate) around: Vec<Name>,
+    pub(crate) around: Vec<Beside<Name>>,
     #[serde(deserialize_with = "purse::list")]
     pub(crate) left_out: Vec<LeftOut<Name>>,
     #[serde(deserialize_with = "purse::list")]
@@ -167,7 +168,7 @@ impl CrateFacts {
         if files.is_empty() {
             return Err(Unread::Empty(folder.to_owned()));
         }
-        let mut all = thread::scope(|scope| {
+        let all = thread::scope(|scope| {
             let read: Vec<_> = files
                 .into_iter()
                 .map(|path| scope.spawn(move || Self::of_file(path)))
@@ -176,13 +177,18 @@ impl CrateFacts {
                 .map(|one| one.join().unwrap_or_else(|why| panic::resume_unwind(why)))
                 .collect::<Result<Vec<_>, _>>()
         })?;
+        Ok(Self::each_once(all))
+    }
+
+    /// Those of `all` without the crates that are there with their tests too.
+    pub fn each_once(mut all: Vec<Self>) -> Vec<Self> {
         let tested: BTreeSet<_> = all
             .iter()
             .filter(|one| one.head.tests)
             .map(|one| one.head.root.clone())
             .collect();
         all.retain(|one| one.head.tests || !tested.contains(&one.head.root));
-        Ok(all)
+        all
     }
 
     fn of_file(path: PathBuf) -> Result<Self, Unread> {
@@ -254,7 +260,7 @@ impl CrateFacts {
             name(one);
         });
         self.head.around.iter().for_each(|one| {
-            name(one);
+            one.map(&mut name);
         });
         self.head.left_out.iter().for_each(|one| {
             one.map(&mut name);
@@ -286,6 +292,11 @@ impl CrateFacts {
     /// The crate's name, as code writes it.
     pub fn name(&self) -> &str {
         &self.head.krate
+    }
+
+    /// The file that it begins with.
+    pub fn root(&self) -> &str {
+        &self.head.root
     }
 
     /// Whether it was built with its tests.
@@ -356,8 +367,9 @@ impl CrateFacts {
     }
 
     /// The files of code in its package's folder.
-    pub fn around(&self) -> impl Iterator<Item = &str> {
-        self.head.around.iter().map(|name| self.text(*name))
+    pub fn around(&self) -> impl Iterator<Item = Beside<&str>> {
+        let around = self.head.around.iter();
+        around.map(|one| one.map(&mut |name| self.text(*name)))
     }
 
     /// What the files that were read hold beside the crate.

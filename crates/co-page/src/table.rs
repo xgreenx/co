@@ -448,7 +448,7 @@ where
             (index.shared(), missing, Places::of(index, projects))
         })?;
         tasks.sort_by(|one, other| orders.by_task(one, other));
-        let lineup = Lineup::of(store, orders, &tasks, &questions)?;
+        let lineup = Lineup::of(store, orders, &tasks, &questions, &self.talk.build)?;
         let (stages, untold) = match self.stages.serve(stages::Ask::default()) {
             Ok(stages) => (Some(stages), None),
             Err(refusal) => (None, Some(refusal.to_string())),

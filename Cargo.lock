@@ -485,6 +485,7 @@ dependencies = [
  "co-facts",
  "co-fixtures",
  "co-github",
+ "co-intents",
  "co-ledger",
  "co-lints",
  "co-memory",
@@ -692,6 +693,7 @@ version = "0.1.0"
 dependencies = [
  "co-facts",
  "indexmap",
+ "strsim",
  "tempfile",
  "thiserror 2.0.21",
 ]

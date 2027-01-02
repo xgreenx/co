@@ -21,10 +21,13 @@ mod walk;
 pub use alone::Alone;
 pub use by_name::{
     Around,
+    CompiledLines,
     Listed,
     Meant,
     NearTests,
+    Nearest,
     OnLines,
+    Written,
 };
 pub use descent::{
     NoDescent,
@@ -62,6 +65,7 @@ pub use sent::{
 };
 pub use shelf::{
     Brought,
+    CodeShelves,
     LastRecord,
     Look,
     NO_BASE,
@@ -72,6 +76,7 @@ pub use shelf::{
     TRIES,
     TraceShelf,
     Unseen,
+    WithCode,
 };
 pub use suites::{
     Laid,

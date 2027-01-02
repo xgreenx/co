@@ -3,6 +3,7 @@
 //! allows one.
 
 use std::{
+    borrow::Cow,
     collections::BTreeSet,
     sync::OnceLock,
 };
@@ -10,9 +11,14 @@ use std::{
 use co_core::{
     PrState,
     PullRequestRef,
+    RunRef,
     Sha,
 };
-use co_github::GitHub;
+use co_github::{
+    GitHub,
+    GitHubError,
+    crowd::Change,
+};
 use co_store::{
     store::ReadStore,
     task::{
@@ -69,14 +75,35 @@ impl Joins {
         if let Some(linked) = self.linked.get() {
             return Ok(linked);
         }
-        let linked = match &self.text {
-            Some(text) => Linked::read(github, text, pr, sha)?,
-            None => {
-                let text = github.issue_text(pr)?.body.unwrap_or_default();
-                Linked::read(github, &text, pr, sha)?
-            }
-        };
+        let linked = Linked::read(github, &self.description(github, pr)?, pr, sha)?;
         Ok(self.linked.get_or_init(|| linked))
+    }
+
+    /// The red run on the main branch that `pr` mends, as its description names it.
+    pub(crate) fn mends(
+        &self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+    ) -> Result<Option<RunRef>, GitHubError> {
+        let change = Change {
+            own: None,
+            branch: None,
+            files: &[],
+            text: &self.description(github, pr)?,
+        };
+        Ok(change.mends())
+    }
+
+    /// The description of `pr`, which GitHub is asked for where nobody told it.
+    fn description(
+        &self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+    ) -> Result<Cow<'_, str>, GitHubError> {
+        Ok(match &self.text {
+            Some(text) => Cow::from(text),
+            None => github.issue_text(pr)?.body.unwrap_or_default().into(),
+        })
     }
 }
 

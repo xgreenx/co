@@ -16,6 +16,7 @@ use co_review::{
     },
     plan_row::RowWrite,
     split::SplitAnswer,
+    worded::WordAnswer,
 };
 use co_store::{
     NewCell,
@@ -325,8 +326,12 @@ impl Desk {
             more: Some("it bakes"),
             steps: None,
         };
-        self.co("team-lead")
-            .plan_row(self.id(), row, SplitAnswer::Missing)
+        self.co("team-lead").plan_row(
+            self.id(),
+            row,
+            SplitAnswer::Missing,
+            WordAnswer::Missing,
+        )
     }
 }
 
@@ -461,7 +466,7 @@ fn a_row_adds_no_column_to_a_plan_that_was_edited_by_hand() -> Outcome {
     };
     let refused = desk
         .co("manager")
-        .plan_row(desk.id(), row, SplitAnswer::Missing)
+        .plan_row(desk.id(), row, SplitAnswer::Missing, WordAnswer::Missing)
         .refused();
     assert!(refused.contains("adds the column `shares`"), "{refused}");
     assert_eq!(desk.file("plan.md"), edited);

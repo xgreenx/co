@@ -17,6 +17,7 @@ use std::{
 use co_core::{
     AnsweredPoint,
     At,
+    DifferenceId,
     InScope,
     PointAnswer,
     PointAnswered,
@@ -88,6 +89,7 @@ use bonded::{
     Moved,
     SideAnswered,
 };
+pub(crate) use changed::PointsWait;
 pub use changed::{
     Answering,
     AsksOwner,
@@ -567,6 +569,9 @@ pub(crate) struct Answered {
     /// The question by which a point that was changed was put to the owner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     asked: Option<QuestionId>,
+    /// The difference from the owner's order that the change is, which asks him by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    difference: Option<DifferenceId>,
 }
 
 /// A reviewer's answer to a question of its role.
@@ -800,6 +805,7 @@ impl AnswerLog {
                         point: point.clone(),
                         changed: changed.clone(),
                         asked: given.asked,
+                        difference: given.difference,
                     }),
                     _ => None,
                 }
@@ -826,6 +832,7 @@ impl AnswerLog {
                     answer: said,
                 },
                 asked: answer.asked,
+                difference: answer.difference,
             };
             Some((point, said))
         });
@@ -845,6 +852,16 @@ impl AnswerLog {
                 answer.asked
             }
             _ => None,
+        })
+    }
+
+    /// Whether the author answered `question` at any head.
+    fn has_answer(&self, question: &Question) -> bool {
+        self.0.iter().any(|row| match &row.body {
+            RowBody::Answered { answers } => {
+                answers.iter().any(|one| one.to == *question)
+            }
+            _ => false,
         })
     }
 

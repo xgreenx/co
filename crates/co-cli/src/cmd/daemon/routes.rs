@@ -1,6 +1,7 @@
 //! The daemon's routes: each one's handler, all over one room, one read of the staff and one clock.
 
 mod cargo;
+mod checks;
 mod company;
 mod coworkers;
 mod disk;
@@ -240,6 +241,7 @@ impl Common<'_> {
         }));
         for group in [
             self.cargo(),
+            self.checks_counted(),
             self.company(),
             self.replies(),
             self.disk_frees(),

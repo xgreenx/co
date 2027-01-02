@@ -39,6 +39,7 @@ use crate::{
     conclusion::Conclusion,
     config::Group,
     details::Details,
+    difference::DifferenceId,
     ids::TaskId,
     named,
     orbit::Orbit,
@@ -610,6 +611,9 @@ pub struct PointAnswered {
     /// The question that asks the owner whether it may be changed so; none for another answer, and until he is asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked: Option<QuestionId>,
+    /// The difference from the owner's order that the change is, which asks him by itself; none for another answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difference: Option<DifferenceId>,
 }
 
 /// A row of the task's plan ended.
@@ -1712,7 +1716,8 @@ pub struct Verdict {
     /// The rounds of the review, for one that was asked in rounds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rounds: Vec<ReviewRound>,
-    /// Whether it rests on a summary: the conversation of its reviewer was shortened behind the change.
+    /// Whether it rests on a summary: the conversation of its reviewer was shortened behind the change. Only older ones do: none
+    /// is taken of such a change any more.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub from_summary: bool,
 }

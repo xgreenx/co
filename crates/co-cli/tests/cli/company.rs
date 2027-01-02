@@ -71,6 +71,7 @@ use co_cli::{
             InBackground,
             KeepsChat,
         },
+        ledger::LedgerArgs,
         offer::LiveOffers,
     },
     piped::{
@@ -235,6 +236,7 @@ use co_review::{
         FreshAsk,
         FreshRoute,
         Over,
+        ReviewsRoute,
     },
     merge::FilesRoute,
     news::{
@@ -398,6 +400,8 @@ struct Queue {
     due: Option<Over>,
     /// What runs in the background of the caller's chat.
     behind: KeepsChat,
+    /// The conversation that holds a review.
+    reviews: Option<String>,
     /// What each member has in hand.
     hands: BTreeMap<String, InHand>,
     /// What the memory holds on a review, and each review that it was asked about.
@@ -454,6 +458,7 @@ enum Written {
     Point(PointAsk),
     Action(NamedAction),
     Fresh(FreshAsk),
+    Conversation(String),
 }
 
 impl Post {
@@ -728,6 +733,7 @@ impl Case {
                 }
                 (MovesRoute::NAME, _, _) => Answer::of(&Moves::default()),
                 (FreshRoute::NAME, Some(Written::Fresh(asked)), _) if !asked.clears => Answer::of(&taken.1.lock().expect("the queue").due),
+                (ReviewsRoute::NAME, Some(Written::Conversation(asked)), _) => Answer::of(&(taken.1.lock().expect("the queue").reviews == Some(asked))),
                 (BehindRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").behind),
                 (ActionRoute::NAME, Some(Written::Held(Which::Own(conversation))), _) => {
                     let about = format!("developer/ask/{conversation}");
@@ -1382,6 +1388,13 @@ struct Line {
     action: CompanyArgs,
 }
 
+/// `co` as its command line reads a command of the ledger.
+#[derive(Parser)]
+struct LedgerLine {
+    #[command(subcommand)]
+    command: LedgerArgs,
+}
+
 /// `co <args>` as its command line reads it.
 pub(crate) fn action(args: &[&str]) -> CompanyArgs {
     Line::try_parse_from(["co"].iter().chain(args))
@@ -1460,7 +1473,16 @@ impl Desk {
 
     /// Writes `text` as that plan, past the command.
     pub(crate) fn plans(&self, text: &str) {
-        fs::write(self.case.path("plan.md"), text).expect("a plan");
+        self.writes("plan.md", text);
+    }
+
+    /// Puts `text` into the task's `spec.md`.
+    pub(crate) fn spec(&self, text: &str) {
+        self.writes("spec.md", text);
+    }
+
+    fn writes(&self, file: &str, text: &str) {
+        fs::write(self.case.path(file), text).expect("a file of the task");
     }
 
     /// Opens tasks up to `id`, whose plan is then `text`.
@@ -1547,6 +1569,30 @@ impl Desk {
         let mut out = Vec::new();
         self.runs_into(&mut out, key, args)?;
         Ok(String::from_utf8(out).expect("text"))
+    }
+
+    /// What `co decision <args>` prints for the member `local_<key>`, and whether it went through.
+    pub(crate) fn decides(
+        &self,
+        key: &str,
+        args: &[&str],
+    ) -> Result<(ExitCode, String), Refusal> {
+        let env = self.env(key);
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: co_cli::Company::new(&env, Build::at(&self.build), SystemClock),
+            out: &mut out,
+        };
+        let line = ["co", "decision"].iter().chain(args);
+        let line = LedgerLine::try_parse_from(line).expect("a decision command");
+        let code = ctx.run(line.command)?;
+        Ok((code, String::from_utf8(out).expect("text")))
+    }
+
+    /// The log of the decisions.
+    pub(crate) fn decisions(&self) -> String {
+        let store = self.case.folder.store();
+        store.read_log("decisions").expect("the log")
     }
 
     /// The same, printed into `out`.

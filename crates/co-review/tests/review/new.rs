@@ -37,6 +37,7 @@ use co_review::{
         Rewrite,
     },
     split::SplitAnswer,
+    worded::WordAnswer,
 };
 use co_store::{
     Plan,
@@ -304,6 +305,7 @@ fn the_manager_writes_the_new_task_s_intake_and_its_team_lead_does_not() -> Outc
         base: None,
         same: &[],
         split: SplitAnswer::Missing,
+        word: WordAnswer::Missing,
         steps: &[],
     };
     let lead = Assigned {

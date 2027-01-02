@@ -57,6 +57,7 @@ use serde::{
 
 use super::Files;
 use crate::{
+    answers::PointsWait,
     change::Checkout,
     company::{
         Company,
@@ -238,7 +239,8 @@ impl Company<'_> {
     /// its files and tags ask for approved the commit it stands at, for a file that the merge table leaves to the owner who
     /// did not say yes to that commit,
     /// without a passed run of each test that the table asks for, for a fault of the company's settings, for a
-    /// place that a lint refuses, before the lints looked at that commit, and where the main branch moved on.
+    /// place that a lint refuses, before the lints looked at that commit, while the owner did not agree to what its rows
+    /// do otherwise than he said, and where the main branch moved on.
     pub fn clears(
         &self,
         local: &Local<'_>,
@@ -265,6 +267,9 @@ impl Company<'_> {
         let Some(opened) = task.unshown(&subject) else {
             return Err(Refusal::new(format!("no task holds a change {name}.")).into());
         };
+        if let Some(PointsWait { why, .. }) = self.differences_at(name)?.waits() {
+            return Err(stays(why).into());
+        }
         let place = local.places.iter().find(|place| place.repo == opened.repo);
         let Some(place) = place else {
             return Err(stays(format!(

@@ -54,7 +54,7 @@ const LINES: [Line; 9] = [
     Line::on(Event::Stop, "hook stop", 30),
 ];
 
-/// The hook of a company with a role whose conversations are compacted later than the others'.
+/// The hook of a company where the conversations of a role, or those of a review, are compacted later than the others'.
 const COMPACT: Line = Line::on(Event::PreCompact, "hook compact", 10).only("auto");
 
 /// One hook: what it runs for, and co's arguments.
@@ -70,12 +70,12 @@ struct Line {
 impl Line {
     /// Each hook of the company whose settings `build` holds.
     fn all(build: &Build) -> Result<impl Iterator<Item = &'static Line>, ConfigError> {
-        let window = build.compaction(None)?.map(|all| all.window);
+        let all = build.compaction(None)?;
+        let window = all.map(|all| all.window);
         let own = build.own_compactions()?;
-        let compact = own
-            .values()
-            .any(|at| Some(*at) > window)
-            .then_some(&COMPACT);
+        let is_later = own.values().any(|at| Some(*at) > window)
+            || all.is_some_and(|all| all.review > all.window);
+        let compact = is_later.then_some(&COMPACT);
         Ok(LINES.iter().chain(compact))
     }
 

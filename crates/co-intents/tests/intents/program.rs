@@ -2,6 +2,7 @@
 
 use super::{
     CASES,
+    clippy,
     facts,
     lay,
     written,
@@ -16,10 +17,20 @@ use tempfile::TempDir;
 
 /// How `co-intents` ends over `folder` with a check, and what it prints.
 fn called(folder: &Path, check: &str) -> (Option<i32>, String, String) {
+    called_with(&[], folder, check)
+}
+
+/// The same with these options.
+fn called_with(
+    options: &[&str],
+    folder: &Path,
+    check: &str,
+) -> (Option<i32>, String, String) {
     let text = TempDir::new().expect("a folder");
     let file = text.path().join("checks");
     fs::write(&file, check).expect("the check");
     let output = Command::new(env!("CARGO_BIN_EXE_co-intents"))
+        .args(options)
         .arg(folder)
         .arg(&file)
         .output()
@@ -49,7 +60,27 @@ fn the_exit_code_tells_whether_all_hold() {
                 "must in directly\ncheck other\nfind call of Word::from_str\nmust in directly"
             ),
         ],
-        [Some(0), Some(1), Some(1), Some(2), Some(2), Some(1)]
+        [Some(0), Some(1), Some(3), Some(2), Some(2), Some(1)]
+    );
+}
+
+#[test]
+fn a_list_of_groups_is_read_from_a_file() {
+    let folder = facts();
+    let lists = TempDir::new().expect("a folder");
+    let list = lists.path().join("groups");
+    let list = list.to_str().expect("a path");
+    let check = "check it\nfind made\nmust not in act\n";
+    fs::write(list, "group made\nmake of Record\n").expect("the list");
+    let called = |options: &[&str]| called_with(options, folder.path(), check);
+    assert_eq!(called(&["--groups", list]).0, Some(0));
+    assert_eq!(called(&[]).0, Some(2));
+    fs::write(list, "made\n").expect("the list");
+    let (code, _, err) = called(&["--groups", list]);
+    assert_eq!(code, Some(2));
+    assert!(
+        err.starts_with(&format!("{list}: line 1, column 1: ")),
+        "{err}"
     );
 }
 
@@ -82,8 +113,8 @@ fn two_bodies_with_one_path_both_count() {
                  must arg path from call of Home::path";
     let (code, out, _) = called(folder.path(), check);
     assert_eq!(
-        (code, out.matches("  holds ").count()),
-        (Some(0), 2),
+        (code, out.contains("  0 no, 2 yes, ")),
+        (Some(3), true),
         "{out}"
     );
 }
@@ -136,27 +167,68 @@ fn facts_of_another_form_are_refused() {
     let err = refused(|bytes| bytes[0] = 99);
     assert_eq!(
         err,
-        "/cases.flow: it holds facts of form 99, and this program reads form 6: have them made anew\n"
+        "/cases.flow: it holds facts of form 99, and this program reads form 7: have them made anew\n"
     );
 }
 
+/// A file that is no Rust breaks no build, and its words count as names that were not read. They are kept once for a package.
 #[test]
-fn what_was_not_seen_is_named_with_the_reason() {
+fn a_broken_file_beside_a_crate_is_read_by_its_words() {
+    let package = TempDir::new().expect("a folder");
+    let source = package.path().join("src");
+    fs::create_dir(&source).expect("a folder");
+    let broken = "fn a() { let x = 1 let y = 0b12; act(); }";
+    for (file, text) in [
+        ("lib.rs", "pub fn act() {}\npub fn calls() { act(); }"),
+        ("main.rs", "fn main() {}"),
+        ("broken.rs", broken),
+    ] {
+        fs::write(source.join(file), text).expect("a file");
+    }
+    let facts = TempDir::new().expect("a folder");
+    for (file, name, crate_type) in [
+        ("src/lib.rs", "shop", "lib"),
+        ("src/main.rs", "sells", "bin"),
+    ] {
+        let done = clippy()
+            .args([file, "--crate-name", name, "--crate-type", crate_type])
+            .arg("--out-dir")
+            .arg(facts.path())
+            .current_dir(package.path())
+            .env("CARGO_MANIFEST_DIR", package.path())
+            .output()
+            .expect("our clippy");
+        let said = String::from_utf8_lossy(&done.stderr).into_owned();
+        assert_eq!((done.status.success(), said.as_str()), (true, ""));
+    }
+    let read = CrateFacts::read(facts.path()).expect("the facts");
+    let words =
+        |krate: &CrateFacts| -> usize { krate.around().map(|one| one.words.len()).sum() };
+    let kept: Vec<_> = read
+        .iter()
+        .map(|one| (one.name(), words(one) > 0))
+        .collect();
+    assert_eq!(kept, [("sells", false), ("shop", true)]);
+    let check = "check it\nfind call of act\nmust in calls";
+    let (code, out, _) = called(facts.path(), check);
+    let unread = "`act` stands in src/broken.rs, which was not read";
+    assert_eq!((code, out.contains(unread)), (Some(3), true), "{out}");
+}
+
+#[test]
+fn what_was_not_read_is_listed_with_the_reason() {
     let folder = facts();
     let check = "check it\nfind make of Record\nmust not in act";
-    let (_, out, _) = called(folder.path(), check);
-    let (_, unseen) = out.split_once("not seen:\n").expect("what was not seen");
-    assert_eq!(
-        unseen,
-        "\x20 for tests, measurements or examples: 1 places\n\
-         \x20   cases.rs:3270-3273 tests\n\
-         \x20 needs #[cfg(windows)]: 6 places\n\
-         \x20   cases.rs:3235-3235 There\n\
-         \x20   cases.rs:3241-3241 there\n\
-         \x20   cases.rs:3244-3244\n\
-         \x20   and 3 more\n\
-         \x20 a macro's call with a `cfg`, not looked into: 1 places\n\
-         \x20   cases.rs:3227-3230 only\n"
+    let (_, out, _) = called_with(&["--not-read"], folder.path(), check);
+    let (_, unread) = out.split_once("\n\n").expect("what was not read");
+    let why = "for tests, measurements or examples";
+    assert!(
+        unread.contains(&format!("not read: cases.rs:3270-3273 tests, {why}\n")),
+        "{unread}"
+    );
+    assert!(
+        unread.contains("not read: cases.rs:3235-3235 There, needs #[cfg(windows)]\n"),
+        "{unread}"
     );
 }
 
@@ -164,13 +236,14 @@ fn what_was_not_seen_is_named_with_the_reason() {
 #[test]
 fn the_same_code_as_a_program_has_the_same_answers() {
     let program = TempDir::new().expect("a folder");
-    fs::write(program.path().join("cases.flow"), written("bin")).expect("the facts");
+    fs::write(program.path().join("cases.flow"), written("cases", "bin"))
+        .expect("the facts");
     for check in [
         "find call of Store::write\nmust arg path from call of Home::path",
         "find call of act\nmust not after call of checked",
         "find make of Path::Only\nmust arg 1 from call of Home::path",
-        "find make of Path::Of\nmust field by from call of Home::path",
-        "find match on Kind\nmust names every variant",
+        "find make of Path::Of\nmust arg by from call of Home::path",
+        "find match on Kind\nmust names every case",
     ] {
         let check = format!("check it\n{check}");
         let places = |folder: &Path| {

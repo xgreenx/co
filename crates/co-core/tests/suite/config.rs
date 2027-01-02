@@ -115,20 +115,21 @@ impl Rewritten {
 
 /// Break: default to on, or need the line.
 #[test]
-fn a_plan_s_write_asks_for_its_split_and_its_steps_only_where_the_routing_table_says_so()
-{
+fn a_plan_s_write_asks_only_what_the_routing_table_says() {
     let company = Rewritten::new();
     let asks = || {
         let routing = Config::load(&company.build())
             .expect("the tables load")
             .routing;
-        (routing.asks_split, routing.asks_steps)
+        (routing.asks_split, routing.asks_steps, routing.asks_word)
     };
-    assert_eq!(asks(), (false, false));
+    assert_eq!(asks(), (false, false, false));
     company.rewrite("routing.toml", "", "asks_split = true\n");
-    assert_eq!(asks(), (true, false));
+    assert_eq!(asks(), (true, false, false));
     company.rewrite("routing.toml", "", "asks_steps = true\n");
-    assert_eq!(asks(), (true, true));
+    assert_eq!(asks(), (true, true, false));
+    company.rewrite("routing.toml", "", "asks_word = true\n");
+    assert_eq!(asks(), (true, true, true));
 }
 
 /// Breaks: ask all where the file says nothing, or take a line that lets nobody hear.
@@ -770,6 +771,7 @@ fn a_role_s_conversations_are_compacted_at_its_own_size() {
         Some(Compaction {
             window: 400_000,
             at,
+            review: at,
         })
     };
     let [developer, manager] = read("compact_at = 400000\n", "compact_at = 600000\n");
@@ -778,13 +780,45 @@ fn a_role_s_conversations_are_compacted_at_its_own_size() {
     let [lower, others] = read("compact_at = 400000\n", "compact_at = 300000\n");
     let lower = lower.expect("roles.toml reads").expect("a size");
     assert!(!lower.is_due(300_000) && lower.is_due(300_001));
-    assert!(!lower.waits(300_001), "what Claude Code begins goes on");
+    assert!(
+        !lower.waits(300_001, 300_001),
+        "what Claude Code begins goes on"
+    );
     assert!(!lower.is_near(359_999) && lower.is_near(360_000));
     let others = others.expect("roles.toml reads").expect("a size");
-    assert!(!others.is_due(400_001), "Claude Code compacts those");
+    assert!(
+        others.is_due(400_001),
+        "its session started with a larger window"
+    );
+    let all = "compact_at = 400000\nreview_compact_at = 600000\n";
+    let [higher, others] = read(all, "compact_at = 700000\n");
+    let higher = higher.expect("roles.toml reads").expect("a size");
+    assert_eq!(higher.of_review().at, 700_000);
+    let work = others.expect("roles.toml reads").expect("a size");
+    let review = work.of_review();
+    assert_eq!((work.at, review.at), (400_000, 600_000));
+    assert!(!work.waits(380_000, 380_000) && review.waits(599_999, 650_000));
+    assert!(!review.waits(600_000, 600_000), "it has its size");
+    assert!(review.waits(0, 300_000), "it was laid whole");
+    assert!(
+        !review.waits(299_999, 299_999),
+        "a model with less context compacts it"
+    );
+    assert!(!work.goes_by_use(299_999) && work.goes_by_use(300_000));
+    assert!(!review.goes_by_use(300_000), "nothing is later");
     let [developer, _] = read("", "");
     assert_eq!(developer.expect("roles.toml reads"), None);
     for (common, own, why) in [
+        (
+            "review_compact_at = 600000\n",
+            "",
+            "`review_compact_at` of `[common]` is 600000: it needs a `compact_at` there",
+        ),
+        (
+            "compact_at = 400000\nreview_compact_at = 399999\n",
+            "",
+            "`review_compact_at` of `[common]` is 399999",
+        ),
         (
             "compact_at = 99999\n",
             "",

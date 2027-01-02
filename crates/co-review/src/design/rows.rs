@@ -17,6 +17,7 @@ use co_core::{
     TaskId,
 };
 use co_github::GitHub;
+use co_ledger::decisions::OrderWords;
 use co_store::{
     NewCell,
     OwnerCell,
@@ -50,6 +51,7 @@ use crate::{
         Rewrite,
     },
     split::SplitAnswer,
+    worded::WordAnswer,
 };
 
 /// The heading below which `rows.md` says why no other split is faster.
@@ -326,6 +328,7 @@ impl Company<'_> {
         &mut self,
         of: &Subtask,
         design: &MergedDesign,
+        word: WordAnswer<'_>,
     ) -> Result<Designed, CompanyError> {
         let rows: DesignRows = design.rows.parse().map_err(|why| {
             Refusal::new(format!("the `rows.md` of {}: {why}", design.pr))
@@ -352,7 +355,8 @@ impl Company<'_> {
             // It ends first: the plan has to read as `co plan` wrote it for that.
             if large.open() {
                 let tasks = write.tasks()?.tasks;
-                let waits = Waits::of(&tasks, |id| write.plan(id), &told)?;
+                let word = OrderWords::read(self.config.routing.asks_word, write, write.now())?;
+                let waits = Waits::of(&tasks, |id| write.plan(id), &told, &word)?;
                 let staff = self.staff()?;
                 let own = task.member_of(&self.session).unwrap_or(&self.session.id);
                 let by = task.name_of(own, &staff).to_owned();
@@ -397,6 +401,7 @@ impl Company<'_> {
                 base: None,
                 same: &[],
                 split: SplitAnswer::Given(&rows.split),
+                word,
                 steps: &steps,
             };
             let mut planned = self.written(write, &rewrite, Some(known.clone()))?;

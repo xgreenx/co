@@ -2,6 +2,7 @@
 
 pub(crate) use crate::facts::Spot;
 use crate::{
+    closures::Ran,
     facts::{
         Block,
         Body,
@@ -18,15 +19,19 @@ use crate::{
         Place,
         Step,
         Type,
+        Unseen,
         Value,
         Variant,
+        Why,
         Write,
     },
     names::{
         self,
         Rules,
+        last,
     },
 };
+use co_facts::flow::stands_apart;
 use std::{
     cell::{
         OnceCell,
@@ -40,6 +45,7 @@ use std::{
     },
     iter,
     mem,
+    path::Path,
     rc::Rc,
 };
 
@@ -115,6 +121,48 @@ struct Kept<'f> {
     runs: OnceCell<(BTreeSet<Spot>, Option<String>)>,
     /// Why more may run it than is seen, where only functions that it leads to do.
     round: OnceCell<Option<String>>,
+    uses: OnceCell<Groups<Used>>,
+    ran: OnceCell<Ran>,
+}
+
+/// How a body uses what lies in a local.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum By {
+    /// As this argument of a call, from 0.
+    Arg(usize),
+    /// As this one of the values of a write.
+    Value(usize),
+    /// It branches by it.
+    Switch,
+}
+
+/// A use of a local.
+#[derive(Clone, Copy)]
+pub(crate) struct Used {
+    pub(crate) block: usize,
+    pub(crate) at: usize,
+    pub(crate) by: By,
+}
+
+impl Used {
+    /// What is used there: the local or a part of it.
+    pub(crate) fn place<'c, 'f>(&self, code: &'c Code<'f>) -> &'c Place<&'f str> {
+        const NONE: &Place<&str> = &Place {
+            local: 0,
+            steps: Vec::new(),
+        };
+        let block = &code.blocks()[self.block];
+        let value = match (self.by, &block.end) {
+            (By::Value(number), _) => &block.writes[self.at].of[number],
+            (By::Arg(number), End::Call(call)) => &call.args[number],
+            (_, End::Switch { on, .. }) => on,
+            _ => return NONE,
+        };
+        match value {
+            Value::Place(place) => place,
+            _ => NONE,
+        }
+    }
 }
 
 /// What may lie in a local.
@@ -160,7 +208,7 @@ impl<'f> Held<'f> {
             Value::Function(path) => {
                 self.runs.insert(path);
             }
-            Value::Fixed(_) => {}
+            Value::Fixed(_) | Value::Named(_) => {}
             Value::Untold(of) => {
                 self.runs.extend(of);
                 if !taken {
@@ -191,6 +239,11 @@ pub(crate) struct Lent<'f> {
 }
 
 impl<'f> Code<'f> {
+    /// The number of its crate.
+    pub(crate) fn home(&self) -> usize {
+        self.home
+    }
+
     fn kept(&self) -> &Kept<'f> {
         self.kept.get_or_init(Box::default)
     }
@@ -273,13 +326,95 @@ impl<'f> Code<'f> {
 
     /// Whether `block` may run a second time, other than to wait for an answer.
     pub(crate) fn repeats(&self, block: usize) -> bool {
-        let behind = self.behind(block);
-        behind[block]
-            && !self.calls().any(|(at, call)| {
-                behind[at]
-                    && names::fits("Future::poll", call.to)
-                    && self.behind(at)[block]
-            })
+        let waits = self.waits();
+        let mut seen = vec![false; self.blocks().len()];
+        let mut todo = vec![block];
+        while let Some(from) = todo.pop() {
+            for to in self.next(from) {
+                if to == block && !waits.contains(&(from, to)) {
+                    return true;
+                }
+                if !waits.contains(&(from, to)) && !mem::replace(&mut seen[to], true) {
+                    todo.push(to);
+                }
+            }
+        }
+        false
+    }
+
+    /// The ways from one block to the next on which an `.await` goes back to ask again.
+    fn waits(&self) -> BTreeSet<(usize, usize)> {
+        if self.facts.kind != Kind::Async {
+            return BTreeSet::new();
+        }
+        let polls = self.calls();
+        let polls = polls.filter(|(_, call)| names::fits("Future::poll", call.to));
+        let asked = polls.flat_map(|(_, call)| self.uses(call.result.local));
+        let asked = asked.filter_map(|used| {
+            let write = self.blocks()[used.block].writes.get(used.at)?;
+            matches!(write.makes, Makes::VariantOf(_)).then_some(write.to.local)
+        });
+        let branches = asked.flat_map(|local| self.uses(local));
+        let waits = branches.filter_map(|used| match &self.blocks()[used.block].end {
+            End::Switch { values, other, .. } => {
+                // `Ready` is the first case of `Poll`, `Pending` the second.
+                let pending = values.iter().find(|(number, _)| *number == "1");
+                Some((used.block, pending.map_or(*other, |(_, to)| *to)))
+            }
+            _ => None,
+        });
+        waits.collect()
+    }
+
+    /// All that it reads, each with its place.
+    pub(crate) fn values(&self) -> impl Iterator<Item = (Used, &Value<&'f str>)> {
+        self.blocks().iter().enumerate().flat_map(|(block, one)| {
+            let writes = one.writes.iter().enumerate();
+            let written = writes.flat_map(move |(at, write)| {
+                let of = write.of.iter().enumerate();
+                of.map(move |(number, of)| (at, By::Value(number), of))
+            });
+            let (args, on) = match &one.end {
+                End::Call(call) => (call.args.as_slice(), None),
+                End::Switch { on, .. } => (&[][..], Some(on)),
+                End::Drop { .. } | End::Go(_) | End::Return | End::Dead => {
+                    (&[][..], None)
+                }
+            };
+            let args = args.iter().enumerate();
+            let args = args.map(|(number, of)| (By::Arg(number), of));
+            let end = args.chain(on.map(|on| (By::Switch, on)));
+            let end = end.map(|(by, of)| (one.writes.len(), by, of));
+            let all = written.chain(end);
+            all.map(move |(at, by, of)| (Used { block, at, by }, of))
+        })
+    }
+
+    /// Where a local or a part of it is used.
+    pub(crate) fn uses(&self, local: usize) -> &[Used] {
+        let uses = self.kept().uses.get_or_init(|| {
+            let values = self.values();
+            let uses = values.filter_map(|(used, value)| match value {
+                Value::Place(place) => Some((place.local, used)),
+                _ => None,
+            });
+            Groups::new(self.locals().len(), uses.collect())
+        });
+        uses.of(local)
+    }
+
+    /// Where this closure runs, which is worked out by `make` once.
+    pub(crate) fn ran_by(&self, make: impl FnOnce() -> Ran) -> &Ran {
+        self.kept().ran.get_or_init(make)
+    }
+
+    /// The end of a block of this body, which has this number.
+    pub(crate) fn end_of(&self, body: usize, block: usize) -> Spot {
+        Spot {
+            body,
+            block,
+            at: self.blocks()[block].writes.len(),
+        }
     }
 
     /// Its calls, each with its block.
@@ -410,7 +545,7 @@ impl<'f> Code<'f> {
     }
 
     /// Where each local is given something, by block and place there.
-    fn given_at(&self, local: usize) -> &[(usize, usize)] {
+    pub(crate) fn given_at(&self, local: usize) -> &[(usize, usize)] {
         let all = self.kept().given.get_or_init(|| {
             let writes = self
                 .writes()
@@ -447,7 +582,10 @@ impl<'f> Code<'f> {
                 Value::Place(place) => {
                     self.borrows().get(&place.local).map(|of| of.local) != Some(local)
                 }
-                Value::Function(_) | Value::Fixed(_) | Value::Untold(_) => true,
+                Value::Function(_)
+                | Value::Fixed(_)
+                | Value::Named(_)
+                | Value::Untold(_) => true,
             })
     }
 
@@ -576,7 +714,10 @@ impl<'f> Code<'f> {
             let at = self.blocks()[block].writes.len();
             let places = call.args.iter().filter_map(|arg| match arg {
                 Value::Place(place) => self.locals()[place.local].holds.then_some(place),
-                Value::Function(_) | Value::Fixed(_) | Value::Untold(_) => None,
+                Value::Function(_)
+                | Value::Fixed(_)
+                | Value::Named(_)
+                | Value::Untold(_) => None,
             });
             let result = call.result.steps.contains(&Step::Behind);
             places
@@ -637,17 +778,14 @@ impl<'f> Code<'f> {
         for (block, at) in self.given_at(local) {
             let block = &self.blocks()[*block];
             if let Some(write) = block.writes.get(*at) {
-                if let (Makes::Borrow, [Value::Place(of)]) =
-                    (&write.makes, write.of.as_slice())
+                if let [Value::Place(of)] = write.of.as_slice()
                     && self.changes(&write.to)
-                {
-                    lends.places.push(of);
-                }
-                // A borrow that lies in what the body is given lends what it leads to, also as a copy.
-                if let (Makes::Same, [Value::Place(of)]) =
-                    (&write.makes, write.of.as_slice())
-                    && (1..=self.facts.args).contains(&of.local)
-                    && self.changes(&write.to)
+                    && match write.makes {
+                        Makes::Borrow => true,
+                        // A borrow that lies in what the body is given lends what it leads to, also as a copy.
+                        Makes::Same => (1..=self.facts.args).contains(&of.local),
+                        _ => false,
+                    }
                 {
                     lends.places.push(of);
                 }
@@ -722,11 +860,15 @@ impl<'f> Code<'f> {
 
 /// All crates that were read.
 pub struct Program<'f> {
+    facts: &'f [CrateFacts],
+    unread: OnceCell<BTreeSet<Unseen>>,
     crates: Vec<Home<'f>>,
     pub(crate) bodies: Vec<Code<'f>>,
     types: HashMap<&'f str, Type<&'f str>>,
     by_path: HashMap<&'f str, Vec<usize>>,
     elsewhere: OnceCell<HashMap<&'f str, Vec<usize>>>,
+    /// The bodies that each function is written in, its closures among them.
+    by_item: OnceCell<HashMap<&'f str, Vec<usize>>>,
     /// The bodies that may run a function which nothing in them names.
     pub(crate) unnamed: OnceCell<BTreeSet<usize>>,
     named: OnceCell<Named<'f>>,
@@ -734,6 +876,12 @@ pub struct Program<'f> {
     rules: RefCell<HashMap<&'f str, Rules>>,
     functions: OnceCell<BTreeSet<&'f str>>,
     own: OnceCell<BTreeSet<&'f str>>,
+    /// The last words that several of those share.
+    shared: OnceCell<BTreeSet<&'f str>>,
+    /// What is not read beside what the facts themselves tell of.
+    lacks: Vec<Unseen>,
+    /// The functions whose callers were asked for since this was last taken.
+    climbed: RefCell<BTreeSet<&'f str>>,
 }
 
 /// The texts that the crates' indexes name, and what each crate calls them.
@@ -791,16 +939,22 @@ impl<'f> Program<'f> {
     /// The crates whose facts these are.
     pub fn new(facts: &'f [CrateFacts]) -> Self {
         let mut program = Self {
+            facts,
+            unread: OnceCell::new(),
             crates: Vec::new(),
             bodies: Vec::new(),
             types: HashMap::new(),
             by_path: HashMap::new(),
             elsewhere: OnceCell::new(),
+            by_item: OnceCell::new(),
+            unnamed: OnceCell::new(),
             named: OnceCell::new(),
             rules: RefCell::new(HashMap::new()),
             functions: OnceCell::new(),
             own: OnceCell::new(),
-            unnamed: OnceCell::new(),
+            shared: OnceCell::new(),
+            lacks: Vec::new(),
+            climbed: RefCell::default(),
         };
         for (home, of) in facts.iter().enumerate() {
             program.crates.push(Home {
@@ -827,6 +981,47 @@ impl<'f> Program<'f> {
             }
         }
         program
+    }
+
+    /// The same, where whoever brings the facts knows that they lack this too. What is there for tests, measurements or
+    /// examples alone changes no answer.
+    pub fn lacking(mut self, lacks: impl IntoIterator<Item = Unseen>) -> Self {
+        let lacks = lacks
+            .into_iter()
+            .map(|one| match self.stands_apart(&one.file) {
+                true => Unseen {
+                    why: Why::Test,
+                    ..one
+                },
+                false => one,
+            });
+        self.lacks = lacks.collect();
+        self.unread = OnceCell::new();
+        self
+    }
+
+    /// Whether `file` is there for tests, measurements or examples alone, by the innermost package that holds it.
+    fn stands_apart(&self, file: &str) -> bool {
+        let below = self.facts.iter().filter_map(|one| {
+            let below = Path::new(file).strip_prefix(one.package()).ok()?;
+            Some((one.package().len(), below))
+        });
+        let below = below.max_by_key(|(depth, _)| *depth);
+        // Of a package that was not read at all the folder tells it.
+        below.map_or_else(
+            || {
+                let parents = Path::new(file).ancestors();
+                parents
+                    .filter_map(|parent| Path::new(file).strip_prefix(parent).ok())
+                    .any(stands_apart)
+            },
+            |(_, below)| stands_apart(below),
+        )
+    }
+
+    /// The functions whose callers were asked for since the last call.
+    pub(crate) fn take_climbed(&self) -> BTreeSet<&'f str> {
+        self.climbed.take()
     }
 
     fn named(&self) -> &Named<'f> {
@@ -884,6 +1079,15 @@ impl<'f> Program<'f> {
         self.crates.iter().any(|home| home.facts.name() == krate)
     }
 
+    /// The code that no facts tell of.
+    pub fn unread(&self) -> &BTreeSet<Unseen> {
+        self.unread.get_or_init(|| {
+            let mut unread = Unseen::of(self.facts);
+            unread.extend(self.lacks.iter().cloned());
+            unread
+        })
+    }
+
     /// Whether tests were read.
     pub(crate) fn tests(&self) -> bool {
         self.crates.iter().any(|home| home.facts.tests())
@@ -905,6 +1109,24 @@ impl<'f> Program<'f> {
         }
     }
 
+    /// What a constant of ours is worth, where it is one fixed value.
+    pub(crate) fn worth(&self, path: &str) -> Option<&'f str> {
+        let [body] = self.bodies_of(path) else {
+            return None;
+        };
+        let code = &self.bodies[*body];
+        let [(block, at)] = code.given_at(0) else {
+            return None;
+        };
+        let write = code.blocks()[*block].writes.get(*at)?;
+        match (&write.makes, write.of.as_slice()) {
+            (Makes::Same, [Value::Fixed(text)]) if write.to.steps.is_empty() => {
+                Some(text)
+            }
+            _ => None,
+        }
+    }
+
     /// What the rules of the language say of a function.
     pub(crate) fn rules(&self, path: &'f str) -> Rules {
         let mut all = self.rules.borrow_mut();
@@ -914,6 +1136,18 @@ impl<'f> Program<'f> {
     /// The bodies with this path: a library and its program may share one, and so do functions that a macro writes.
     pub(crate) fn bodies_of(&self, path: &str) -> &[usize] {
         self.by_path.get(path).map_or(&[], Vec::as_slice)
+    }
+
+    /// The bodies that a function with this path is written in, its closures and constants among them.
+    pub(crate) fn bodies_in(&self, item: &str) -> &[usize] {
+        let all = self.by_item.get_or_init(|| {
+            let mut all: HashMap<&'f str, Vec<usize>> = HashMap::new();
+            for (number, body) in self.bodies.iter().enumerate() {
+                all.entry(body.facts.item).or_default().push(number);
+            }
+            all
+        });
+        all.get(item).map_or(&[], Vec::as_slice)
     }
 
     /// Where a function is called, by its own path or as the trait's function that it is.
@@ -1001,6 +1235,10 @@ impl<'f> Program<'f> {
 
     /// Where a body is run: its calls, also those by its trait, or where its closure is made; and why there may be more.
     pub(crate) fn runs_of(&self, body: usize) -> (&BTreeSet<Spot>, Option<&String>) {
+        let code = &self.bodies[body];
+        if !code.is_closure() {
+            self.climbed.borrow_mut().insert(code.facts.path);
+        }
         let (runs, unseen) = self.seen_runs_of(body);
         let round = || {
             let round = self.bodies[body].kept().round.get_or_init(|| {
@@ -1085,6 +1323,11 @@ impl<'f> Program<'f> {
     /// Where a field is given something by itself.
     pub(crate) fn setters(&self, field: &str) -> Vec<Spot> {
         self.spots(field, |index| &index.setters)
+    }
+
+    /// Where a field is read.
+    pub(crate) fn readers(&self, field: &str) -> Vec<Spot> {
+        self.spots(field, |index| &index.read)
     }
 
     /// Where a field is lent to be changed.
@@ -1188,8 +1431,18 @@ impl<'f> Program<'f> {
     /// The functions whose code was read.
     pub(crate) fn own(&self) -> &BTreeSet<&'f str> {
         self.own.get_or_init(|| {
-            let own = self.bodies.iter().filter(|code| !code.is_closure());
+            let own = self.bodies.iter();
+            let own = own.filter(|code| code.facts.kind == Kind::Function);
             own.map(|code| code.facts.path).collect()
+        })
+    }
+
+    /// The last words that the paths of several functions end with whose code was read.
+    pub(crate) fn shared(&self) -> &BTreeSet<&'f str> {
+        self.shared.get_or_init(|| {
+            let mut seen = BTreeSet::new();
+            let words = self.own().iter().map(|path| last(path));
+            words.filter(|word| !seen.insert(*word)).collect()
         })
     }
 
@@ -1207,8 +1460,35 @@ impl<'f> Program<'f> {
         of.map(|(path, _)| *path).collect()
     }
 
+    /// The structs whose fields are known.
+    pub(crate) fn structs(&self) -> BTreeSet<&'f str> {
+        let of = self.types.iter().filter(|(_, of)| !of.fields.is_empty());
+        of.map(|(path, _)| *path).collect()
+    }
+
     /// The fields that are read somewhere.
     pub(crate) fn fields(&self) -> BTreeSet<&'f str> {
-        self.texts(|index| index.read.iter().copied())
+        self.texts(|index| index.read.names())
+    }
+
+    /// The fields that are set somewhere by themselves, or lent to be changed.
+    pub(crate) fn fields_set(&self) -> BTreeSet<&'f str> {
+        self.texts(|index| index.setters.names().chain(index.lenders.names()))
+    }
+
+    /// The constants and statics that the code has or names.
+    pub(crate) fn constants(&self) -> BTreeSet<&'f str> {
+        let own = self.bodies.iter().map(|code| &code.facts);
+        let own = own.filter(|one| one.kind == Kind::Constant && one.path == one.item);
+        let mut all = self.texts(|index| index.constants.iter().copied());
+        all.retain(|path| {
+            let bodies = self.bodies_of(path);
+            bodies.iter().all(|one| {
+                let facts = &self.bodies[*one].facts;
+                facts.path == facts.item
+            })
+        });
+        all.extend(own.map(|one| one.path));
+        all
     }
 }

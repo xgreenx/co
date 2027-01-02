@@ -18,11 +18,20 @@ The middle number grows when a company has to do something: a settings file, a c
   `crates/co-adapters/tests/codex/RECORDING.md` says how a new release is tried.
 - **A page of your own that reads `unseen` of `page.table` or `page.stream` takes `rows` of `page.mail` in its place,** with the update:
   the two no longer answer it.
+- **Where you have `build/unreleased.toml`, write an entry there before the update for each of these switches that stays off:** `describes`,
+  `looks.clean`, `looks.situations`, `looks.sentences`, `looks.reader`, `looks.writer`, `row_end.asks` and `row_end.drafts` of
+  `memory.toml`, `decided` and `dollars_a_day` of `reader.toml`, and `asks_word` of `routing.toml`. `co settings check` fails on each
+  one without an entry, where its file is there. The version before only tells of an entry whose switch it does not know.
 
 **What you may add**
 
 - **The card that a member reads at its start can carry a shared part on reading code.** Write it in `build/templates/shared/code.md` and name
   `$code` in `card/standing.md`, `card/contractor.md` or both. A company that names it nowhere needs no such file.
+- **A check can name a group of steps, such as `outside` or `lasting write`.** The list stands in
+  `intents/<owner>/<name>/groups.txt` of the company's build folder, one for each repository, and `co check` reads it by itself.
+  The name then stands wherever a step does, and behind `in` where all its steps are calls. Several steps with `or` between them
+  count as one without a name. A name in the list that the code no longer has is told with its group and line, and what rests on
+  its absence is "can't tell". `co-intents --groups <list>` takes such a file.
 - **The daemon has each of the owner's decisions judged once it is done:** one call to the model, without a tool and without the
   prompt cache, says whether somebody can use it again. `[decided]` in `build/reader.toml` turns it on, with the moment `from` which
   decisions count and the most `dollars` that one judgement may cost, out of `dollars_a_day`. Without the table none is judged.
@@ -37,6 +46,7 @@ The middle number grows when a company has to do something: a settings file, a c
     decisions log as before.
 - **The daemon has each waiting note read by itself,** soon after it is kept, one at a time. `dollars_a_day` in `build/reader.toml`
   turns it on and is the most that the readings of a UTC day may cost; without it, `co memory read` alone reads a note.
+  - A version before this one refuses `reader.toml` with that key: take it out before you go back to one.
   - Its writer hears with a later turn what the reader said, and is not woken for it.
   - A note that rests on a message is read too, whoever may open that message. The log names the message and holds no reason
     of the reader's. A text that it put right, and its topic, go in only where the writer may open the message. A writer who may not
@@ -56,11 +66,10 @@ The middle number grows when a company has to do something: a settings file, a c
   records the verdict. It holds for whom `co memory on` names.
 - **A review that does not fit into its chat is told.** Where `co` lays a review that fills the chat, the message that starts the
   reader gives about how many tokens it takes, what the chat held before, and the size at which Claude Code shortens a chat. The lead
-  of the task hears the same. Nothing of the review is left out.
-- **A verdict says that it rests on a summary.** Where the chat was shortened after the change was laid in it, `co verdict` says so to
-  its writer and to the lead, and the verdict says it in the thread, in `co pr state` and in the task's `status.md`.
+  of the task hears the same.
 - **A role's prompt can carry files that other roles do not get.** `carries = ["build/templates/shared/design.md"]` at a role in
-  `roles.toml` puts each of them, whole, behind the role's own text or its brief. `co roles gen` writes them in.
+  `roles.toml` puts each of them, whole, behind the role's own text or its brief. `co roles gen` writes them in. A version before
+  this one refuses `roles.toml` with the key: take it out before you go back to one.
 - **The owner's page can show at each row of a plan what is its own.**
   - `page.talk` asked with a `row` answers its notes, the questions about it with the owner's answers, what merged for it and its
     end too, no longer the comments alone. In the talk of the whole task each answer, note, question and end says its `row`.
@@ -81,13 +90,22 @@ The middle number grows when a company has to do something: a settings file, a c
   - `[row_end]` of `build/memory.toml` says whom: `asks` and `drafts` are `"nobody"`, `"all"` or a list of names. Without it the line on
     a note stays for everybody. An older version of `co` refuses the table, so take it out before a step back.
   - `co settings check` refuses a name there that no member has.
-  - While one of them names nobody, `build/unreleased.toml` needs an entry for it, `row_end.asks` or `row_end.drafts` of `memory.toml`.
 - **The index of a repository can keep the code of each Rust function,** for checks that follow a value or the order of calls:
-  `functions = ["<owner>/<name>"]` in `build/compiles.toml`. This machine then makes its indexes, and a build after a change takes
-  about twice as long. Commits that hold the same crate share its file. The files of a repository's own commits take 2 GiB at most
+  `functions = ["<owner>/<name>"]` in `build/compiles.toml`. A build after a change then takes about twice as long.
+  Where another machine reads the repository, those files that this machine lacks come from there with the index, and each is
+  checked before it is kept. Commits that hold the same crate share its file. The files of a repository's own commits take 2 GiB at most
   beside what its open pull requests need, and so do those of the changes that commands point at, and those of each pull request
   from outside. Set the key once this version serves, and take it out before you go back: an older one reads nothing of a
   `compiles.toml` that has it.
+- **`co check` asks what must hold in the code, and a program answers for each place.** It reads a check of three or four
+  lines on standard input: which places it is about, and what must hold there. It answers yes, no or can't tell by what the
+  compiler said of the code, and shows the code around each no. `co check --words` prints the language, with an example of each
+  question: who reaches a place, what ran before or behind it, lost failures, forgotten cases, calls in a loop, and where an
+  argument comes from. It reads Rust alone. `--at <commit>` asks about a commit and has it built first where that is needed; a
+  commit of a stranger is not built. It ends with 0 where all hold, 1 at a no, 2 where a check does not run, and 3 where
+  something stays open or code that serves was not read. An answer that is longer than the session shows leaves out first
+  the lists that its flags add, then the code around each no, and one that is too long even so is refused. `functions` in `compiles.toml` names the repositories that it can read.
+  `co costs` tells how the checks of the last seven days ended.
 - **The daemon can look for the memories that fit a member's step while the work goes on.** `co hook post`, `failed`, `prompt` and
   `stop` tell it of each call once it has returned, of each prompt and of the last words, and a later hook hands over what a look
   found, once, with the step that it was about. Nothing waits for a look and nothing is refused.
@@ -100,6 +118,7 @@ The middle number grows when a company has to do something: a settings file, a c
 - **The daemon can keep for each decision, note and part of the company's own texts when it matters, and finds them by it.** With
   `describes = true` in `build/memory.toml` the model for plain searches names up to four situations of each new or changed text, ten
   texts a question and five dollars a day at the most. Without that line nothing is asked and nothing is paid.
+  - A version before this one refuses `memory.toml` with that line: take it out before you go back to one.
   - `co memory near "<what somebody is about to do>"` prints the nearest texts that you may read, by their situations, their writer's
     moment and their own words; `--for <member>` leaves out what that member may not read. The search's model runs in that command and
     never in the daemon, which has the vectors made by a program that ends.
@@ -108,6 +127,29 @@ The middle number grows when a company has to do something: a settings file, a c
   - The daemon keeps the descriptions in `memory-described.json` and the vectors in the folder `memory-vectors`, both in its folder of
     the store. Where `kept` of `[lock]` in `build/shell.toml` names that folder's files one by one, name these two and lay the lock
     before you turn it on: else a member's command can write them.
+- **A recorded order says what will be done otherwise, before its work starts.** With `asks_word = true` in `build/routing.toml`, each
+  new order of the owner's gets a word on it: what will be otherwise, and a place for each of its sentences. Without the line
+  nothing is asked, and an order recorded before it owes no word. An older version does not read a `routing.toml` with this line: add
+  it once this version serves, and take it out before you go back.
+  - `co decision add` takes `--otherwise "<feature or sentence>: <what instead>; why: <why>"`, or `--otherwise nothing`, and
+    `--settled`, `--no-wish`, `--not-built` and `--follows` for the sentences that no feature is asked by. The first call prints them
+    numbered, and a sentence without a place refuses the record.
+  - `co plan row` and `co plan write` ask the same of a row that is new, or whose `feature`, `what` or `gives` changes.
+  - Each difference goes to the owner as a question of its own, once. `co decision word` gives a word later, and asks again what
+    was not asked. `co decision show <id> --said` prints the word and how each difference stands.
+- **Work on an order of the owner's begins only once the word on it is whole.** With `asks_word = true` in `build/routing.toml`, a
+  row rests while a sentence of its order has no place, while nobody said what the row does otherwise, and while the owner did not
+  agree to a difference. Without the line no row rests.
+  - `co take` offers no such row, and says why with the command that ends it. `co order` and the page show it as waiting, and its
+    lead hears what it lacks. Whoever has such a row in work hears that it rests, and that it goes on.
+  - Whoever takes a row answers before the word is shown. Where the owner agreed to a difference already, `<point>=agreed d1`
+    names it, for a point that it is about, and nobody asks the owner again.
+  - A request, or a change without one, can't be approved or merged while a difference on one of its rows, of any task, doesn't go
+    ahead.
+  - `co next` names the orders without a place for each sentence to a manager, and the resting rows to their lead. The chat of a task
+    lists the sentences that got no work.
+  - A difference that a write of several rows names, `--otherwise d1`, stays on the rows that it stands on. One that stands on none
+    of them is refused.
 - **`co costs` ends with what the daemon keeps in memory now.** It asks the daemon, which counts on demand, holding no
   lock longer than one count and telling no text of a conversation. It prints the daemon's whole footprint, a line for
   the file diffs the daemon keeps for the open requests — how many requests, how many open, the bytes and the single
@@ -116,7 +158,8 @@ The middle number grows when a company has to do something: a settings file, a c
   older one, has the command print that the memory was not read and end well.
 - **The daemon finds the memories that fit a member's step.** For whom `co memory on` names, a program reads beside the work what the
   member may read, and hands over what bears on the step. It is off until `[looks]` in
-  `build/memory.toml` turns a way on and gives the day its dollars:
+  `build/memory.toml` turns a way on and gives the day its dollars. A version before this one refuses `memory.toml` with that table:
+  take it out before you go back to one.
   - `situations = true` holds the words of the step against the situations of each text, and a small model sifts the nearest twenty.
     It needs `describes = true`.
   - `sentences = true` has a small model say in sentences what the member is doing and comes to next, and looks for the texts whose
@@ -174,8 +217,17 @@ The middle number grows when a company has to do something: a settings file, a c
   - The model is shown each feature and whether it was built, and can answer `built` only where one was.
 - **A program that `co` ends on a Mac leaves nothing running.** macOS misses a process that is being started while its group is
   killed. It lived on then, also after a daemon that was gone.
+- **A change longer than a review reaches its reviewer with the essential, and the rest by name.** Above `[printed] tokens` of
+  `reviews.toml` data and tests leave the patches first, then new functions, and changed places of standing code last, as far as the
+  length asks. A list names each by the function that
+  holds it, with its place, its size and the command that prints it. A later look keeps to the same length. Each changed line was printed before, however
+  long the change was, and the text said that a smaller request reads better.
 - **A team lead's answer to whether a task is still needed is taken.** Before, `co` asked the lead and then refused
   `co task needed` with "may not hand in a line `needed`", so only a manager could answer.
+- **The request that mends a red main branch merges by itself.** Its author names the red run, by `co pr says <link> --mends <run>`. Once its
+  branch holds the red commit and it passed the check that is red there, it no longer waits for a passing run on the main branch. Every
+  other request waits as before. Where that check runs after a merge alone, where `stops_merges` is set, and where no `[[main]]` row names
+  the workflow, a person merges it.
 - **`co decision tie --read` and `co decision add --message` keep the owner's message.** The daemon took the conversation that the
   owner typed it in for the member who hands it in, and refused the write.
 - **A note is kept by when it matters, in a sentence.** `co memory propose` asks three things where it asked five: when the note
@@ -218,6 +270,20 @@ The middle number grows when a company has to do something: a settings file, a c
   work to a review and back goes from one size to the other with the conversation.
   - A chat that keeps one conversation for all it does, such as a team lead's, has the lower size for its reviews too.
   - A conversation with nothing left to do is not compacted: its rows have ended or wait for their merge alone.
+- **`review_compact_at` of `[common]` in `roles.toml` is the size at which a conversation that holds a review is compacted.** With
+  a lower `compact_at` there, Claude Code shortens a conversation of work by itself, in the middle of a turn too, and `co hook
+  compact` puts that off for one of a review.
+  - Without the key a review keeps the size of `[common]`. One smaller than `compact_at` is refused.
+  - `co hook settings` prints the `PreCompact` hook for it, and `co settings check` asks for that.
+  - The hook counts what came into a conversation since its last call, such as a review that was laid there whole.
+  - A session that started with a larger window is compacted between two turns, at the size that the settings name now.
+  - A version before this one refuses `roles.toml` with the key: take it out before you go back to one.
+- **A review stands in its reader's conversation again once Claude Code compacted that.** `co msg relaid <conversation>` prints, for a
+  plugin that answers the compaction, which part of the conversation's start stays before the summary and what stands behind it:
+  what is new since the look that the start holds, or the whole review. `co verdict` refuses a verdict from a conversation that was
+  compacted and shows the change no more, and names `co pr take <link>`, which prints it again. `co pr take` is not
+  refused any more once it gave more time, nor once its reader gave the verdict: it prints the change where the conversation lost it.
+  A review that is too huge for the conversation is told as that.
 - **A chat starts on its review only once that stands there.** The daemon reads a review for some seconds before it lays it into the
   chat. It no longer starts the chat meanwhile, whose member then had to take the review by hand.
 - **A start of the daemon no longer reads every finished folder again.** What a round over the members' folders found of
@@ -242,15 +308,17 @@ The middle number grows when a company has to do something: a settings file, a c
 - **An answer to an `--ask` wakes whoever asked, also where it is sent with `--notice`.** It waited before for the asker's next prompt,
   so an idle chat stood still with its answer unread. `co msg taken` still wakes nobody, and neither does a `--notice` that answers no
   ask for words.
-- **`co code` brings each thing that it is asked for whole, however many stand in one call.** Functions, lines and files of up to 400 lines
-  share all that a session shows of one output, `CO_OUTPUT_SHOWN` or 30,000 characters, and so do the callers, types and tests of
-  `--callers` and `--around`. What is more than that comes whole by one command, which the answer names.
 - **A role's `compact_at` in `roles.toml` may be lower than that of `[common]`.** `co` then has the plugin that delivers messages
   compact each conversation of the role that is longer, between two turns, whatever messages or asks are open.
   - `co msg prompt --clears <conversation>` prints `compact` in place of `clear`. It is empty: the summary is Claude Code's own.
   - `co msg shortened` tells the daemon what became of it, which logs the size before and after, or why it was refused.
   - `[leads]` in `fresh.toml` has no effect any more: a team lead's conversation is no longer ended for an empty one.
   - A version before this one refuses `roles.toml` with a lower size: take it out before you go back to one.
+- **`co code` answers a question that is typed as code from what the compiler knows.** `fn judge(`, `struct Question`, `.judge(` and
+  `one|other` were searched for by their letters; they bring the whole code now, with the places that call it. Where a type has no
+  function of the name, the answer says so and tells what has it; `Kind::Push` brings the enum with all who name it, and each line
+  that holds the variant. What was found by letters is told as that. Behind a name whose callers are all told, lines in files that
+  the compiler read are only counted.
 - **A member on Codex changes files by commands alone.** Codex's own patch tool is off at each start, in a resumed thread too.
 - **A member on Codex starts without the tools that its work does not need.** Codex's web search, its own agents, its goals, its
   image viewer and its image generator are off at each start, in a resumed thread too.
@@ -299,6 +367,15 @@ The middle number grows when a company has to do something: a settings file, a c
   their result will stand in. Typed in a session of Claude Code it ran them inside it, where those that start a sandbox failed.
 - **What the owner has not read at a row is counted in one place, `rows` of `page.mail`.** `page.table` and `page.stream` no longer
   give `unseen` at a row, which counted the answers to comments alone.
+- **`co code` answers all that was asked for in one call, whatever its size.** A file comes as its text and no longer as an outline, a
+  name of several places with the code of each, a text with each line and each function that holds it, a history with all its commits
+  and all lines that each changed. What nobody asked for stays short, and the answer names the command for more: the callers beside a
+  name, the other lines that hold it, and the rest of a long block around a text in a file that is no code.
+  A mod of Claude Code puts the answer into the conversation as a row of its own: `co hook bring` prints what waits for the reader of a
+  call, `co hook brought` notes what a request of the model carried, and `CO_CARRIES`, with the id of the conversation, says that the
+  session has such a mod. Without one `co hook post` brings the answer, and of one longer than a call shows where its code stands, else its two ends, with a file that holds all.
+  An answer past the room of the conversation names each function with its place and its size, without the code; where that is too huge as well, it is
+  an error. So is a review whose change has too many files for a line on each, in place of a command that lists them.
 - **Words that a later `--keep` marks leave the intake too.** `co decision add` and `co decision tie` write each line anew that a
   decision on the message cites. Its number stays.
 - **A failed read of GitHub counts as no fact against a version.** The next look reads it again. Before, one timeout called every

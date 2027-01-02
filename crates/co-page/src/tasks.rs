@@ -407,7 +407,7 @@ impl Serves for OpenTasks {
         let specs = Specs::of(&self.store, shown.iter().map(|head| &head.id), &tasks)
             .inspect_err(|error| tracing::warn!(%error, "co-page: how far the features are is not known"))
             .ok();
-        let lineup = Lineup::of(&self.store, orders, &tasks, &questions)?;
+        let lineup = Lineup::of(&self.store, orders, &tasks, &questions, &self.build)?;
         let times = Times::of(&self.build)
             .inspect_err(
                 |error| tracing::warn!(%error, "co-page: the page shows no time of a chain"),

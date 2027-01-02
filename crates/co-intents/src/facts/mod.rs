@@ -3,6 +3,7 @@
 mod unseen;
 
 pub use co_facts::flow::{
+    Beside,
     Block,
     Body,
     Call,
