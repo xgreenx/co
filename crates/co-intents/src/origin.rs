@@ -35,7 +35,7 @@ use std::collections::{
 const INSIDE: usize = 100;
 /// How many looks one place may take, and all places of a question together: a bound on time and memory for a check that
 /// nobody has tried before. What hangs on a look that is not taken by then is not known.
-const LOOKS: usize = 400_000;
+const LOOKS: usize = 2_000_000;
 const LOOKS_OF_ALL: usize = 4_000_000;
 /// Where the language keeps what changes behind a shared borrow.
 const CELLS: [&str; 3] = ["core::cell::", "std::sync::", "core::sync::"];
