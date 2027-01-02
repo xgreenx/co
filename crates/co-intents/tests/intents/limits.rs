@@ -118,6 +118,18 @@ pub mod bounded {
             inner(length);
         }
     }
+    pub fn by_count(all: &[u8]) {
+        let mut length = 0;
+        while length < limit_of(all) {
+            if length < MOST {
+                take(length);
+            }
+            length += 1;
+        }
+    }
+    fn limit_of(all: &[u8]) -> usize {
+        all.len()
+    }
     pub fn by_loop(all: &[usize]) {
         for length in all {
             if *length > MOST {
@@ -156,11 +168,36 @@ pub mod unbounded {
             limit();
         }
     }
+    pub fn copied_before(mut length: usize, other: usize) {
+        let first = length;
+        length = other;
+        if length > MOST {
+            return;
+        }
+        take(first);
+    }
     pub fn fixed_too_large() {
         take(9999);
     }
     pub fn read(text: &str) {
         take(text.parse().unwrap_or(0));
+    }
+    pub fn found(all: &[usize]) {
+        if let Some(length) = all.iter().copied().next() {
+            take(length);
+        }
+    }
+    pub fn counted(all: &[usize]) {
+        let mut length = 0;
+        for _ in all {
+            length += 1;
+        }
+        take(length);
+    }
+    pub fn looks_up(all: &[usize], length: usize) {
+        if all[length] <= MOST {
+            take(length);
+        }
     }
     fn inner(length: usize) {
         take(length);
@@ -277,6 +314,12 @@ pub mod others {
             wait(time);
         }
     }
+    pub fn limited_wait(time: Duration) {
+        if time > LONGEST {
+            return;
+        }
+        wait(time);
+    }
     pub fn long_wait(time: Duration) {
         wait(time);
     }
@@ -314,6 +357,14 @@ pub mod crashes {
     pub fn index_of_vec(list: &Vec<u8>, at: usize) -> u8 {
         list[at]
     }
+    pub fn index_of_loop(list: &[u8]) -> u8 {
+        let (mut at, mut sum) = (0, 0);
+        while at < list.len() {
+            sum ^= list[at];
+            at += 1;
+        }
+        sum
+    }
     pub fn set_in_vec(list: &mut Vec<u8>, at: usize) {
         list[at] = 1;
     }
@@ -343,6 +394,13 @@ pub mod crashes {
     }
     pub fn turns(one: i32) -> i32 {
         -one
+    }
+    pub const ADDED: [usize; 1] = [super::LEAST + super::MOST];
+    pub fn part(all: &[u8], at: usize) -> usize {
+        ADDED[0] + usize::from(all[at])
+    }
+    pub fn rest_of(text: &str) -> &str {
+        &text["head".len()..]
     }
     pub fn gets(list: &[u8], at: usize) -> Option<u8> {
         list.get(at).copied()

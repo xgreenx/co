@@ -72,7 +72,7 @@ fn what_no_rule_proves_is_not_known() {
 #[test]
 fn all_places_are_asked() {
     let count = |module: &str| taken(module, "compared").len();
-    assert_eq!(["bounded", "unbounded", "untold"].map(count), [15, 8, 12]);
+    assert_eq!(["bounded", "unbounded", "untold"].map(count), [16, 12, 12]);
 }
 
 /// A limit that may be reached is not below it, and a lower one is asked for by other words.
@@ -151,12 +151,24 @@ fn values_that_are_no_plain_numbers_are_compared() {
     );
     assert_eq!(
         says("find call of wait\nmust arg time compared"),
-        told([("short_wait", Holds), ("long_wait", Not)])
+        told([
+            ("short_wait", Holds),
+            ("limited_wait", Holds),
+            ("long_wait", Not)
+        ])
+    );
+    assert_eq!(
+        says("find call of wait\nmust arg time at most const LONGEST"),
+        told([
+            ("short_wait", Open),
+            ("limited_wait", Open),
+            ("long_wait", Not)
+        ])
     );
     // A float that is no number is neither more nor less.
     assert_eq!(
         says("find call of weigh\nmust arg weight at most a fixed value"),
-        told([("weight_by_no", Not), ("weight_by_yes", Holds)])
+        told([("weight_by_no", Open), ("weight_by_yes", Holds)])
     );
 }
 
@@ -170,25 +182,32 @@ fn the_places_that_may_crash_are_found() {
     assert_eq!(
         of("index"),
         [
+            "looks_up",
             "index_of_array",
             "index_of_slice",
             "fixed_in_slice",
             "index_of_vec",
+            "index_of_loop",
             "set_in_vec",
             "key_of_map",
+            "part",
         ]
     );
-    assert_eq!(of("slice"), ["slice_of_text"]);
+    assert_eq!(of("slice"), ["slice_of_text", "rest_of"]);
     assert_eq!(of("division"), ["divides", "divides_looked_at"]);
     assert_eq!(
         of("overflow"),
         [
+            "by_count",
+            "counted",
             "changed_in_a_loop",
             "change",
             "by_sum",
+            "index_of_loop",
             "halves",
             "adds",
-            "turns"
+            "turns",
+            "part"
         ]
     );
 }
@@ -209,6 +228,17 @@ fn a_crash_is_asked_by_who_reaches_it_and_by_its_values() {
             "find crash of index\nwhere in index_of_slice or in fixed_in_slice\nmust arg index compared"
         ),
         told([("index_of_slice", Holds), ("fixed_in_slice", Open)])
+    );
+    assert_eq!(
+        says(
+            "find crash of index\nwhere in index_of_loop\n\
+             must arg index less than call of len"
+        ),
+        told([("index_of_loop", Holds)])
+    );
+    assert_eq!(
+        says("find crash of slice\nmust arg range compared"),
+        told([("slice_of_text", Not), ("rest_of", Open)])
     );
 }
 

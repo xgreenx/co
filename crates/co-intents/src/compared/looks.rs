@@ -25,6 +25,7 @@ use crate::{
         short,
     },
     program::{
+        Code,
         Program,
         Spot,
     },
@@ -65,8 +66,10 @@ pub(crate) struct MadeOf<'f> {
     pub(crate) given: bool,
     /// The function that was not looked into and made a part of it.
     pub(crate) untold: Option<String>,
-    /// Whether a call made a part of it.
+    /// Whether a part of it comes from outside, as the time does.
     called: bool,
+    /// Whether something in it was given more than one value, as what a loop counts.
+    several: bool,
     /// Whether a comparison or a closure decided something on the way.
     decided: bool,
 }
@@ -74,7 +77,7 @@ pub(crate) struct MadeOf<'f> {
 impl MadeOf<'_> {
     /// Whether all of it stands in the code.
     pub(crate) fn is_fixed(&self) -> bool {
-        self.places.is_empty() && !self.called && !self.given
+        !self.several && !self.called && !self.given && self.untold.is_none()
     }
 
     fn meets(&self, other: &Place<&str>) -> bool {
@@ -206,7 +209,7 @@ impl<'p, 'f> Looks<'p, 'f> {
                     false => None,
                 }
             }
-            By::Value(copied) if asked.is_same(copied) => {
+            By::Value(copied) if asked.is_same(program, copied) => {
                 let sides = match (number, asked.limit) {
                     (Some(number), Some(limit)) => limit.stands_number(program, number),
                     _ => return Some(Look::Looked(Sides::ANY)),
@@ -216,7 +219,7 @@ impl<'p, 'f> Looks<'p, 'f> {
                     false => Some(Look::Looked(sides)),
                 }
             }
-            By::Variant(copied) if asked.is_same(copied) => {
+            By::Variant(copied) if asked.is_same(program, copied) => {
                 Some(Look::Looked(Sides::ANY))
             }
             By::Value(Copied { place, .. }) => {
@@ -227,7 +230,8 @@ impl<'p, 'f> Looks<'p, 'f> {
             }
             By::Variant(Copied { place, .. }) => {
                 let of = self.made_from(body, place);
-                let is_part = place.meets(asked.place);
+                let depth = asked.place.steps.len();
+                let is_part = place.meets(asked.place) && place.steps.len() >= depth;
                 match is_part || (of.decided && of.meets(asked.place)) {
                     true => told(derived),
                     false => None,
@@ -248,7 +252,10 @@ impl<'p, 'f> Looks<'p, 'f> {
         let Value::Place(place) = value else {
             return false;
         };
-        asked.is_same(&self.program.copied_from(at, place.behind(behind)))
+        asked.is_same(
+            self.program,
+            &self.program.copied_from(at, place.behind(behind)),
+        )
     }
 
     /// What the branch at the end of a block is by.
@@ -375,8 +382,10 @@ impl<'p, 'f> Looks<'p, 'f> {
             let lent = code.lent().iter().filter(|lent| lent.place.local == local);
             let lent =
                 lent.map(|lent| (lent.block, code.blocks()[lent.block].writes.len()));
-            for (block, at) in given.chain(lent) {
-                let values = of.takes_in(&code.blocks()[block], at);
+            let given: Vec<_> = given.chain(lent).collect();
+            of.several |= given.len() > 1;
+            for (block, at) in given {
+                let values = of.takes_in(program, &code.blocks()[block], at);
                 let places = values.iter().filter_map(|value| match value {
                     Value::Place(place) => Some(place),
                     _ => None,
@@ -402,8 +411,8 @@ impl<'p, 'f> Looks<'p, 'f> {
 
     /// What a call answers, as it is worked out of what it is given.
     pub(crate) fn answer_of(&self, body: usize, call: &Call<&'f str>) -> MadeOf<'f> {
-        let mut all = self.made_of(body, &call.args);
-        all.takes_call(call);
+        let mut all = self.made_of(body, call.worked_with());
+        all.takes_call(self.program, call);
         all
     }
 
@@ -541,12 +550,31 @@ struct Asked<'a, 'f> {
 
 impl<'f> Asked<'_, 'f> {
     /// Whether what was copied is the value that is asked about, and is the same still at the branch.
-    fn is_same(&self, copied: &Copied<'f>) -> bool {
-        let Copied { place, read, lasts } = copied;
-        let between = |at: &Spot| *at >= *read && *at < self.end;
-        place == self.place
-            && (*lasts
-                || (read.block == self.end.block && !self.changes.iter().any(between)))
+    fn is_same(&self, program: &Program<'f>, copied: &Copied<'f>) -> bool {
+        copied.place == *self.place
+            && (copied.lasts
+                || self.is_unchanged(&program.bodies[copied.read.body], copied))
+    }
+
+    /// Whether one way alone leads from where it was read to the branch, and nothing on it may change the value.
+    fn is_unchanged(&self, code: &Code<'f>, copied: &Copied<'f>) -> bool {
+        let Copied { read, .. } = copied;
+        let mut block = self.end.block;
+        for _ in code.blocks() {
+            let first = if block == read.block { read.at } else { 0 };
+            let mut here = self.changes.iter().filter(|at| at.block == block);
+            if here.any(|at| at.at >= first) {
+                return false;
+            }
+            if block == read.block {
+                return true;
+            }
+            let [before] = code.before(block) else {
+                return false;
+            };
+            block = *before;
+        }
+        false
     }
 }
 
@@ -567,6 +595,7 @@ impl<'f> MadeOf<'f> {
         self.places.extend(other.places.iter().cloned());
         self.given |= other.given;
         self.called |= other.called;
+        self.several |= other.several;
         self.decided |= other.decided;
         if self.untold.is_none() {
             self.untold.clone_from(&other.untold);
@@ -582,6 +611,7 @@ impl<'f> MadeOf<'f> {
     /// Takes in the write at a place of a block or the call at its end, and answers the values that it is given.
     fn takes_in<'c>(
         &mut self,
+        program: &Program<'f>,
         block: &'c Block<&'f str>,
         at: usize,
     ) -> &'c [Value<&'f str>] {
@@ -594,8 +624,8 @@ impl<'f> MadeOf<'f> {
                 &write.of
             }
             (None, End::Call(call)) => {
-                self.takes_call(call);
-                &call.args
+                self.takes_call(program, call);
+                call.worked_with()
             }
             _ => return &[],
         };
@@ -603,8 +633,11 @@ impl<'f> MadeOf<'f> {
         values
     }
 
-    fn takes_call(&mut self, call: &Call<&'f str>) {
-        self.called = true;
+    fn takes_call(&mut self, program: &Program<'f>, call: &Call<&'f str>) {
+        let rules = program.rules(call.real);
+        // The language works the same out of the same, but where it asks somebody else or the clock.
+        let alone = call.args.is_empty() && !fits("mem::size_of", call.to);
+        self.called |= alone || rules.cell || rules.outside;
         self.decided |= call.decides() || !call.run.is_empty();
         if call.dynamic || !is_language(call.real) || !call.run.is_empty() {
             let name = if call.real.is_empty() {
@@ -617,12 +650,22 @@ impl<'f> MadeOf<'f> {
     }
 }
 
-trait Decides {
+trait Works<'f> {
     /// Whether it compares what it is given.
     fn decides(&self) -> bool;
+    /// What its answer is worked out of: what lies at an index says nothing of that.
+    fn worked_with(&self) -> &[Value<&'f str>];
 }
 
-impl Decides for Call<&str> {
+impl<'f> Works<'f> for Call<&'f str> {
+    fn worked_with(&self) -> &[Value<&'f str>] {
+        let looks_up = ["Index::index", "IndexMut::index_mut"];
+        match looks_up.iter().any(|name| fits(name, self.to)) {
+            true => self.args.get(..1).unwrap_or_default(),
+            false => &self.args,
+        }
+    }
+
     fn decides(&self) -> bool {
         let names = ["Ord::cmp", "PartialOrd::partial_cmp"];
         let tests = TESTS.iter().map(|(name, _)| *name);
