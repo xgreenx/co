@@ -101,6 +101,12 @@ fn in_a_round<T: Named>(what: T, left: usize) {
 pub fn starts_it() {
     in_a_round(Home, 3);
 }
+async fn in_a_future<T: Named>(what: T) {
+    store(what, 1);
+}
+pub async fn waits_for_it() {
+    in_a_future(Home).await;
+}
 pub fn on_shelves() {
     Shelf(Home).keep([1, 2]);
 }
@@ -125,25 +131,45 @@ fn run(lines: &str) -> Result<Answer, Refused> {
 /// yes or no of what only the running program or a caller that is not there tells.
 #[test]
 fn a_type_is_the_one_that_each_way_gives() {
-    for (line, [keep, plain, lent, two, one, behind, nobody, closure, round]) in [
+    for (
+        line,
+        [
+            keep,
+            plain,
+            lent,
+            two,
+            one,
+            behind,
+            nobody,
+            closure,
+            round,
+            future,
+        ],
+    ) in [
         (
             "must arg what is Home",
-            [Holds, Holds, Holds, Not, Holds, Open, Open, Holds, Holds],
+            [
+                Holds, Holds, Holds, Not, Holds, Open, Open, Holds, Holds, Holds,
+            ],
         ),
         (
             "must arg what is typed::Home or arg what is Row",
-            [Holds, Holds, Holds, Holds, Holds, Open, Open, Holds, Holds],
+            [
+                Holds, Holds, Holds, Holds, Holds, Open, Open, Holds, Holds, Holds,
+            ],
         ),
         (
             "must not arg what is Row",
-            [Holds, Holds, Holds, Not, Holds, Open, Open, Holds, Holds],
+            [
+                Holds, Holds, Holds, Not, Holds, Open, Open, Holds, Holds, Holds,
+            ],
         ),
         (
             "must maybe arg what is Row",
-            [Not, Not, Not, Holds, Not, Open, Open, Not, Not],
+            [Not, Not, Not, Holds, Not, Open, Open, Not, Not, Not],
         ),
-        ("must arg times is usize", [Holds; 9]),
-        ("must arg 2 is Home", [Not; 9]),
+        ("must arg times is usize", [Holds; 10]),
+        ("must arg 2 is Home", [Not; 10]),
     ] {
         let expected = [
             ("keep", keep),
@@ -155,6 +181,7 @@ fn a_type_is_the_one_that_each_way_gives() {
             ("by_nobody", nobody),
             ("in_closure", closure),
             ("in_a_round", round),
+            ("in_a_future", future),
         ];
         let answer = run(line).expect("an answer");
         assert_eq!(says_of(answer), told(expected), "{line}");
