@@ -135,9 +135,15 @@ impl Compaction {
     /// The smallest window that Claude Code takes from it.
     pub const LEAST: u64 = 100_000;
 
-    /// Whether a conversation of `tokens` is compacted soon: nine tenths of its size are full.
+    /// The size at which Claude Code compacts one, in the middle of a turn too. What co begins at a lower size waits for the
+    /// end of a turn.
+    pub fn by_claude(&self) -> u64 {
+        self.at.max(self.window)
+    }
+
+    /// Whether Claude Code compacts a conversation of `tokens` soon: nine tenths of that size are full.
     pub fn is_near(&self, tokens: u64) -> bool {
-        tokens >= self.at / 10 * 9
+        tokens >= self.by_claude() / 10 * 9
     }
 
     /// Whether a compaction that Claude Code begins at `tokens` waits: only for a role with a size above the window. One
@@ -146,9 +152,14 @@ impl Compaction {
         self.at > self.window && (self.window / 2..self.at).contains(&tokens)
     }
 
-    /// Whether co begins one between two turns at `tokens`: only for a role with a size under the window.
+    /// Whether co begins them, between two turns: only for a role with a size under the window.
+    pub fn is_by_co(&self) -> bool {
+        self.at < self.window
+    }
+
+    /// Whether co begins one at `tokens`.
     pub fn is_due(&self, tokens: u64) -> bool {
-        self.at < self.window && tokens > self.at
+        self.is_by_co() && tokens > self.at
     }
 }
 

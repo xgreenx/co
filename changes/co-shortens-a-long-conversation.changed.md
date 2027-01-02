@@ -3,3 +3,4 @@
   - `co msg prompt --clears <conversation>` prints `compact`, what the summary keeps, in place of `clear`.
   - `co msg shortened` tells the daemon what became of it, which logs the size before and after, or why it was refused.
   - `[leads]` in `fresh.toml` has no effect any more: a team lead's conversation is no longer ended for an empty one.
+  - A version before this one refuses `roles.toml` with a lower size: take it out before you go back to one.

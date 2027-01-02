@@ -67,6 +67,8 @@ pub struct LastCall {
     pub tokens: u64,
     /// When it answered.
     pub at: Timestamp,
+    /// Whether the conversation was compacted after it, so that the next one reads fewer.
+    pub is_compacted: bool,
     /// Whether an account reached its limit after it: another one, whose cache does not hold the conversation, may serve
     /// the next call.
     pub limited: bool,

@@ -750,8 +750,8 @@ fn what_no_role_of_the_company_can_give_is_refused_when_the_tables_load() {
 }
 
 /// A role's conversations are compacted at its own size, everybody else's at that of `[common]`; a size of its own needs
-/// that one, and is no smaller, since every session starts with it. One under Claude Code's own least is
-/// refused. Breaks: take a role's own as the window, or a smaller one.
+/// that one, since every session starts with it, and co begins the compactions at a smaller one. One under Claude Code's
+/// own least is refused. Breaks: take a role's own as the window; or wait for co where Claude Code compacts.
 #[test]
 fn a_role_s_conversations_are_compacted_at_its_own_size() {
     let read = |common: &str, own: &str| {
@@ -779,6 +779,7 @@ fn a_role_s_conversations_are_compacted_at_its_own_size() {
     let lower = lower.expect("roles.toml reads").expect("a size");
     assert!(!lower.is_due(300_000) && lower.is_due(300_001));
     assert!(!lower.waits(300_001), "what Claude Code begins goes on");
+    assert!(!lower.is_near(359_999) && lower.is_near(360_000));
     let others = others.expect("roles.toml reads").expect("a size");
     assert!(!others.is_due(400_001), "Claude Code compacts those");
     let [developer, _] = read("", "");

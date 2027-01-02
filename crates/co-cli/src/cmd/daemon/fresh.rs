@@ -5,6 +5,7 @@ use std::sync::Arc;
 use co_core::{
     Build,
     ChangeName,
+    Compaction,
     ConfigError,
     Home,
     Refusal,
@@ -166,7 +167,7 @@ impl Freshness {
     }
 
     /// What the summary of `conversation` keeps, which the member that `caller` asks for runs, where that is longer than its role's
-    /// may be by the settings; none for any other.
+    /// may be by the settings; none for any other, and for one that its chat is about to leave.
     fn shortens(
         &self,
         caller: &Caller,
@@ -180,10 +181,14 @@ impl Freshness {
         let Some(member) = member.filter(|_| runs) else {
             return Ok(None);
         };
-        let Some(size) = self.looks.settings().build.compaction(Some(&member.role))?
-        else {
+        let size = self.looks.settings().build.compaction(Some(&member.role))?;
+        let Some(size) = size.filter(Compaction::is_by_co) else {
             return Ok(None);
         };
+        let have = self.looks.assignments(&roster)?;
+        if have.next(session.as_str()).is_some() {
+            return Ok(None);
+        }
         let unread =
             |error| Refusal::new(format!("the conversation did not read: {error}"));
         let id = conversation.parse().map_err(Refusal::of)?;

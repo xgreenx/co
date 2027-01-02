@@ -54,7 +54,7 @@ fn it_lists_what_the_settings_keep_off() -> Result<(), Box<dyn Error>> {
     };
     let off = told()?;
     assert!(
-        off.starts_with("Switched off: 40\n- questions about calls: "),
+        off.starts_with("Switched off: 39\n- questions about calls: "),
         "{off}"
     );
     assert!(off.contains("On trial: 0\n"), "{off}");

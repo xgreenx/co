@@ -167,14 +167,6 @@ by = "manager"
 switch = { file = "fresh.toml", key = "rest.summed_before" }
 
 [[feature]]
-name = "an empty conversation for a lead"
-does = "begins an empty conversation for a team lead whose calls read more than a number of tokens, with a page of what goes on"
-why = "a new company has not measured what its leads' conversations cost"
-needs = "a number of tokens above which a new start is cheaper"
-by = "team-lead"
-switch = { file = "fresh.toml", key = "leads" }
-
-[[feature]]
 name = "a conversation for each row"
 does = "has a chat go on with its next row or review in the conversation of that one, which whoever goes on with it gets too"
 why = "a chat of the app does not start on every file, and nobody has tried yet on which it does here"

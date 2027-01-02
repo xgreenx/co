@@ -8,6 +8,7 @@ use std::{
     },
     error::Error,
     fs,
+    path::PathBuf,
     process::{
         self,
         Command,
@@ -387,6 +388,36 @@ impl Case {
         self.daemon.looks(&self.room, &self.daemon.github(), staff)
     }
 
+    /// Has co shorten a developer's conversation past 300,000 tokens, where Claude Code does so at 600,000: the settings' file.
+    fn shortens_at_300_000(&self) -> Outcome<PathBuf> {
+        let roles = self.folder.suite().root().join("settings/roles.toml");
+        let sized = fs::read_to_string(&roles)?
+            .replacen("compact_at = 400000\n", "compact_at = 600000\n", 1)
+            .replacen(
+                "[role.developer]\n",
+                "[role.developer]\ncompact_at = 300000\n",
+                1,
+            );
+        // A write through a link would change the sample of all tests.
+        fs::remove_file(&roles)?;
+        fs::write(&roles, sized)?;
+        Ok(roles)
+    }
+
+    /// The line of a call that read `tokens`.
+    fn call(tokens: u64) -> String {
+        let now = At::from(jiff::Timestamp::now());
+        let usage = format!(r#"{{"usage":{{"cache_read_input_tokens":{tokens}}}}}"#);
+        format!(r#"{{"type":"assistant","timestamp":"{now}","message":{usage}}}"#) + "\n"
+    }
+
+    /// The member's conversation holds `lines`.
+    fn holds(&self, lines: &str) -> Outcome {
+        let project = Home::at(self.home.path()).claude_projects().join("dev");
+        fs::create_dir_all(&project)?;
+        Ok(fs::write(project.join(format!("{RUNS}.jsonl")), lines)?)
+    }
+
     /// What the daemon answers the member, whose program names `conversation` and `clears` it.
     fn due(&self, conversation: &str, clears: bool) -> Outcome<Option<Over>> {
         let ask = FreshAsk {
@@ -503,27 +534,11 @@ fn a_member_is_written_down_for_the_conversation_that_its_processes_run() -> Out
 #[test]
 fn a_conversation_past_its_roles_size_is_shortened() -> Outcome {
     let case = Case::open()?;
-    let roles = case.folder.suite().root().join("settings/roles.toml");
-    let given = fs::read_to_string(&roles)?;
-    let sized = given
-        .replacen("compact_at = 400000\n", "compact_at = 600000\n", 1)
-        .replacen(
-            "[role.developer]\n",
-            "[role.developer]\ncompact_at = 300000\n",
-            1,
-        );
-    // A write through a link would change the sample of all tests.
-    fs::remove_file(&roles)?;
-    fs::write(&roles, &sized)?;
+    let sized = case.shortens_at_300_000()?;
     case.runs()?;
     let now = At::from(jiff::Timestamp::now());
-    let project = Home::at(case.home.path()).claude_projects().join("dev");
-    fs::create_dir_all(&project)?;
-    let call = |tokens: u64| {
-        let usage = format!(r#"{{"usage":{{"cache_read_input_tokens":{tokens}}}}}"#);
-        format!(r#"{{"type":"assistant","timestamp":"{now}","message":{usage}}}"#) + "\n"
-    };
-    let holds = |lines: &str| fs::write(project.join(format!("{RUNS}.jsonl")), lines);
+    let call = Case::call;
+    let holds = |lines: &str| case.holds(lines);
     let shortens = || case.asks::<ShortensRoute>(&RUNS.to_owned());
     assert_eq!(shortens()?, None, "it holds nothing yet");
     holds(&call(300_000))?;
@@ -542,7 +557,8 @@ fn a_conversation_past_its_roles_size_is_shortened() -> Outcome {
     assert_eq!(shortens()?, None, "it was compacted");
     holds(&format!("{}{boundary}\n{}", call(300_001), call(300_002)))?;
     assert_eq!(shortens()?.as_deref(), Some(KEEPS), "it grew again");
-    fs::write(&roles, sized.replacen("compact_at = 300000\n", "", 1))?;
+    let given = fs::read_to_string(&sized)?;
+    fs::write(&sized, given.replacen("compact_at = 300000\n", "", 1))?;
     assert_eq!(shortens()?, None, "its role names no size");
     Ok(())
 }
@@ -585,8 +601,8 @@ fn a_chat_whose_member_is_being_woken_does_not_end() -> Outcome {
 }
 
 /// The member worked on a row, took the next one and has a review too. Breaks: answer the review first, and nothing starts the
-/// chat again; wake a member at rest for its next row; keep it from the review that it still ends; or move a chat that nobody
-/// exchanges.
+/// chat again; wake a member at rest for its next row; keep it from the review that it still ends; move a chat that nobody
+/// exchanges; or shorten a conversation that its chat is about to leave.
 #[test]
 fn a_next_row_goes_on_before_a_review() -> Outcome {
     for is_exchanged in [true, false] {
@@ -614,6 +630,10 @@ fn a_next_row_goes_on_before_a_review() -> Outcome {
         let due = case.due(RUNS, false)?;
         let is_due = matches!(due, Some(Over::Took(_)));
         assert_eq!(is_due, is_exchanged, "{due:?}");
+        case.shortens_at_300_000()?;
+        case.holds(&Case::call(300_001))?;
+        let shortens = case.asks::<ShortensRoute>(&RUNS.to_owned())?;
+        assert_eq!(shortens.is_none(), is_exchanged, "{shortens:?}");
         let moves = || -> Outcome<Vec<String>> {
             let next = case.chats().next(&BTreeMap::new(), &|_| true)?.into_iter();
             Ok(next.map(|next| next.session).collect())

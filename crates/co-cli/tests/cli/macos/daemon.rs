@@ -2956,16 +2956,6 @@ impl Lab {
         )?)
     }
 
-    /// dev-2 ends a turn in its conversation: what the hook prints.
-    fn stops(&self) -> String {
-        let input = format!(
-            r#"{{"session_id": "{LAST}", "hook_event_name": "Stop", "stop_hook_active": false}}"#
-        );
-        let ran = self.run_fed(&input, &["hook", "stop"]);
-        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-        ran.out
-    }
-
     /// Opens a task of dev-2's with the plan of `rows`, committed as `co plan` does; the task.
     fn opens(&self, title: &str, rows: &str) -> Result<String, Box<dyn Error>> {
         let (store, build) = (self.store.store(), Build::compiled());
