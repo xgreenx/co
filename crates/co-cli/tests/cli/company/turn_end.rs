@@ -342,7 +342,7 @@ fn a_conversation_that_holds_a_review_is_compacted_later() {
     let post = case.daemon();
     assert!(!waits(390_000), "it works on a row");
     assert!(!names_piece(), "it is nearly full");
-    post.1.lock().expect("the queue").holds_review = true;
+    post.1.lock().expect("the queue").reviews = Some("claude-dev-9".to_owned());
     assert!(!waits(600_000), "it has the size of a review");
     assert!(waits(390_000), "it reviews");
     assert!(names_piece(), "it has room");

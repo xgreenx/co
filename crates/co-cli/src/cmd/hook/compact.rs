@@ -24,6 +24,7 @@ use co_session::{
     ContextSize,
     transcript::Transcript,
 };
+use co_watch::conversations::exchange::Crowded;
 use serde::Deserialize;
 
 use crate::{
@@ -41,12 +42,12 @@ use crate::{
     },
 };
 
-/// How long the hook waits for the daemon: Claude Code ends it after 10 s.
-const DEADLINE: Duration = Duration::from_secs(5);
+/// How long the hook waits for the daemon. Claude Code ends the hook after 10 s and compacts then.
+const DEADLINE: Duration = Duration::from_secs(3);
 
 /// How large a conversation is, and when it is compacted.
 pub(crate) struct Fullness {
-    /// The tokens its last call read; 0 before the first one.
+    /// The tokens its last call read, or about those that each conversation begins with where none tells.
     pub(crate) tokens: u64,
     /// About how many it holds with what came since, such as a review that was laid whole.
     about: u64,
@@ -75,7 +76,8 @@ impl Fullness {
             .map_err(|e| Refusal::new(format!("the transcript did not read: {e}")))?;
         let length = ctx.company.build().review_length()?;
         let since = usize::try_from(since).unwrap_or(usize::MAX);
-        let about = read.saturating_add(length.tokens_in(since));
+        let tokens = read.unwrap_or(Crowded::BEGINS);
+        let about = tokens.saturating_add(length.tokens_in(since));
         // A session without a role is nobody's whom a review is given.
         let counts = role.is_some() && compaction.goes_by_use(about);
         let reviews = counts
@@ -88,7 +90,7 @@ impl Fullness {
             false => compaction,
         };
         Ok(Some(Fullness {
-            tokens: read,
+            tokens,
             about,
             compaction,
         }))

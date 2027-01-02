@@ -86,15 +86,15 @@ fn a_conversation_s_size_tells_what_came_since_its_last_call() {
     let boundary = "{\"type\":\"system\",\"subtype\":\"compact_boundary\"}\n";
     let text =
         "{\"type\":\"user\",\"message\":{\"content\":\"the \\\"usage\\\" of it\"}}\n";
-    assert_eq!(size(&[]), (0, 0));
-    assert_eq!(size(&[text, text]), (0, 2 * text.len()));
+    assert_eq!(size(&[]), (None, 0));
+    assert_eq!(size(&[text, text]), (None, 2 * text.len()));
     assert_eq!(
         size(&[text, call, text, other]),
-        (7, call.len() + text.len() + other.len())
+        (Some(7), call.len() + text.len() + other.len())
     );
     assert_eq!(
         size(&[text, call, boundary, text]),
-        (0, boundary.len() + text.len())
+        (None, boundary.len() + text.len())
     );
 }
 

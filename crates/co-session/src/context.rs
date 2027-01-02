@@ -64,8 +64,8 @@ impl Usage {
 /// How large a conversation is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContextSize {
-    /// The tokens that the model read in its last call; 0 before the first one, or the first after a compaction.
-    pub read: u64,
+    /// The tokens that the model read in its last call; none before the first one, or the first after a compaction.
+    pub read: Option<u64>,
     /// The bytes that its transcript has from that call on, or from the compaction: what the next call reads besides.
     pub since: u64,
 }
@@ -107,12 +107,12 @@ impl Transcript {
             }
             let read = message.filter(|_| !is_compacted);
             return Ok(ContextSize {
-                read: read.map_or(0, |message| message.usage.read()),
+                read: read.map(|message| message.usage.read()),
                 since: end.saturating_sub(lines.at()),
             });
         }
         Ok(ContextSize {
-            read: 0,
+            read: None,
             since: end,
         })
     }
