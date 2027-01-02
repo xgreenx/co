@@ -242,6 +242,28 @@ fn a_file_stays_as_long_as_a_commit_names_it() -> Outcome {
     Ok(())
 }
 
+/// Breaks: let the files of all commits grow without end, or have those of the newest go before those of an older one.
+#[test]
+fn the_oldest_commit_s_files_go_first_for_room() -> Outcome {
+    let program = shop()?;
+    let kept = Kept::new()?;
+    let first = program.indexed()?;
+    kept.shelf.keep(&first, None)?;
+    let of_first = kept.files()?;
+    program.write("cup/src/lib.rs", &format!("{CUP}pub fn rinse() {{}}\n"))?;
+    let second = program.indexed()?;
+    kept.shelf.keep(&second, None)?;
+    let of_second: BTreeSet<String> = second.named()?.into_values().flatten().collect();
+    let big = of_first.difference(&of_second).next().ok_or("no file")?;
+    let big = fs::File::options().write(true).open(kept.room.join(big))?;
+    // It takes no place on the disk.
+    big.set_len(2 * 1024 * 1024 * 1024)?;
+    kept.shelf.keep_only(&BTreeSet::new(), &BTreeMap::new())?;
+    assert!(kept.shelf.holds(first.commit())?, "its index stays");
+    assert_eq!(kept.files()?, of_second);
+    Ok(())
+}
+
 trait FileOf {
     /// The file of the index of `commit`, beside the folder `room`.
     fn file_of(&self, commit: &Sha, room: &Path) -> Outcome<PathBuf>;
