@@ -205,13 +205,16 @@ impl AwayCompiler {
         reads_as: &dyn Fn(&[u8]) -> Result<Answered, NotRead>,
     ) -> Result<Answered, Unmade> {
         let own = &self.own;
-        let nowhere = || Refusal::new("the settings name no machine that reads it now");
-        let lanes = Lanes::if_there(&own.build).map_err(Refusal::of)?;
+        // What the settings lack, they lack for each commit.
+        let nowhere =
+            || Unmade::Lost("the settings name no machine that reads it now".to_owned());
+        let lanes = Lanes::if_there(&own.build)
+            .map_err(|error| Unmade::Lost(error.to_string()))?;
         let lanes = lanes.ok_or_else(nowhere)?;
         let (leaves, folder) = lanes.reads(repo).ok_or_else(nowhere)?;
         let co = self.co.as_ref().ok_or_else(nowhere)?;
         let names = Names::of(&own.build, &own.home, own.env.clone());
-        let search = NameSearch(names.map_err(Refusal::of)?);
+        let search = NameSearch(names.map_err(|error| Unmade::Lost(error.to_string()))?);
         let git = System::default();
         let runners = Runners::readable(&own.build);
         let folder = own.home.path().join(folder);
@@ -245,7 +248,14 @@ impl AwayCompiler {
             tracing::warn!(%repo, commit = %read.commit, %why, "the other machine reads a commit anew: its answer is refused");
             reads.forgets(&wanted)?;
         }
-        reads.read(&wanted, || self.brings(co))?;
+        let mut has_program = true;
+        let brings = || self.brings(co).inspect_err(|_| has_program = false);
+        let read = reads.read(&wanted, brings);
+        read.map_err(|why| match has_program {
+            true => why.into(),
+            // No commit that is to be read has a part in it.
+            false => Unmade::Lost(why.to_string()),
+        })?;
         let packed = reads.given(&wanted, MOST_PACKED)?;
         let packed = packed.ok_or_else(|| {
             Refusal::new("the other machine read it, and has no answer of it")
@@ -267,8 +277,16 @@ impl AwayCompiler {
             return Ok((answered, false));
         };
         let shelf = Shelf::of(&self.state, wanted.of.repo);
-        let WithCode { index, is_astray } =
-            index.bringing(&shelf, |names, most| reads.code(wanted, names, most))?;
+        let mut is_lost = false;
+        let asks = |names: &[String], most| {
+            let code = reads.code(wanted, names, most).map_err(Unmade::from);
+            code.inspect_err(|why| is_lost = matches!(why, Unmade::Lost(_)))
+        };
+        let WithCode { index, is_astray } = index.bringing(&shelf, asks)?;
+        let index = match is_lost {
+            true => index.after_loss(),
+            false => index,
+        };
         Ok((Answered::Index(index), is_astray))
     }
 
