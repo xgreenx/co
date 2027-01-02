@@ -405,9 +405,12 @@ impl ReadError {
         }
     }
 
-    /// Whether claude never started, so the reading made no call and cost nothing.
-    pub fn never_ran(&self) -> bool {
-        matches!(self, ReadError::Run(RunError::Spawn { .. }))
+    /// The same in dollars, and 0 where claude did not start.
+    pub fn dollars(&self) -> Option<f64> {
+        match self {
+            ReadError::Run(RunError::Spawn { .. }) => Some(0.0),
+            _ => self.spent().map(|tokens| tokens.usd),
+        }
     }
 
     /// Whether it keeps every note from a verdict for now, and not the one that was read alone.

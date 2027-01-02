@@ -65,13 +65,8 @@ const HOURLY: SignedDuration = SignedDuration::from_hours(1);
 /// What came of the reading of a note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reading {
-    /// It went live or out.
-    Done {
-        /// What its writer alone may hear of it.
-        said: String,
-        /// The outcome without a word of the reader's, which anybody may hear.
-        brief: String,
-    },
+    /// It went live or out, and this is what its writer may hear of it.
+    Done(String),
     /// None began: the readings of the day cost all that they may.
     Spent,
     /// None began: the settings have none begin by itself.
@@ -203,23 +198,26 @@ impl Unjudged {
     }
 
     /// What `writer` hears of the note `id`, which has moved: no later pass tells of it.
-    fn outcome(
-        &self,
-        id: NoteId,
-        writer: String,
-        said: String,
-        brief: String,
-    ) -> Option<Tell> {
+    fn outcome(&self, id: NoteId, writer: String, said: String) -> Option<Tell> {
         let text = match self.sends.reaches(&writer) {
             Ok(true) => said,
             // Whoever would hear it in the writer's place may not open what it quotes.
             Ok(false) => return None,
             Err(error) => {
                 tracing::warn!(%id, %error, "who hears of a note that was read is not known");
-                brief
+                self.ended(id)?
             }
         };
         Some(Tell::notice(To::chat(writer), text, Wake::Ride))
+    }
+
+    /// How the note `id` ended, without a word of its reader's: none where the store does not tell either.
+    fn ended(&self, id: NoteId) -> Option<String> {
+        let notes = Notes::of(&*self.store).ok()?;
+        Some(match notes.note(id).ok()?.state {
+            State::Live => format!("{id} is live."),
+            _ => format!("{id} is turned away."),
+        })
     }
 
     /// Reads the oldest note that is due. Under a stop that leaves some rows out none is read either.
@@ -254,15 +252,15 @@ impl Unjudged {
             let reading = self.reads.read(id, writer.as_deref(), now);
             // A reading takes minutes, and a rest begins at its end.
             let ended = now.max(self.sends.clock.now());
-            if matches!(reading, Reading::Done { .. } | Reading::Failed(_)) {
+            if matches!(reading, Reading::Done(_) | Reading::Failed(_)) {
                 told.stopped = None;
             }
             match reading {
-                Reading::Done { said, brief } => {
+                Reading::Done(said) => {
                     told.failed.remove(&id);
                     told.spent = None;
                     done = Some(id);
-                    tells.extend(writer.and_then(|to| self.outcome(id, to, said, brief)));
+                    tells.extend(writer.and_then(|to| self.outcome(id, to, said)));
                 }
                 Reading::Spent => {
                     told.spent = Some(now.utc_day());
