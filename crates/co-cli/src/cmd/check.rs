@@ -33,6 +33,7 @@ use co_callers::{
     Hunk,
     RustItems,
     Shelf,
+    ShelfError,
     Why as NoIndexWhy,
 };
 use co_core::{
@@ -377,34 +378,45 @@ impl CheckArgs {
         };
         let shelves = [Some(daemon.clone()), Some(daemon.pointed()), own(&here)];
         let shelves: Vec<Shelf> = shelves.into_iter().flatten().collect();
-        let found = match at {
-            Some(_) => company
-                .facts_at(&shelves, (code.repo(), &head), code.folder())?
-                .map(|(read_at, facts)| (read_at, facts, Read::Nearest(None)))
-                .map_err(|none| none.refusal(head.short_sha())),
-            None => company.facts_here(&shelves, &code)?,
+        let begins = match &self.since {
+            Some(since) => {
+                let since = Indexed::asked(since, &folder, company, own)?;
+                Some(Start::of(&since, &code)?)
+            }
+            None => None,
         };
-        let (read_at, facts, read) = match found {
+        let found = match (&begins, at) {
+            (Some(begins), _) => {
+                let ends = (code.repo(), [begins, &head]);
+                company.facts_of_both(&shelves, ends, code.folder())?.map(
+                    |[start, (read_at, facts)]| {
+                        ((read_at, facts, Read::Nearest(None)), Some(start))
+                    },
+                )
+            }
+            (None, Some(_)) => company
+                .facts_at(&shelves, (code.repo(), &head), code.folder())?
+                .map(|(read_at, facts)| ((read_at, facts, Read::Nearest(None)), None))
+                .map_err(|none| none.refusal(head.short_sha())),
+            (None, None) => {
+                let found = company.facts_here(&shelves, &code)?;
+                found.map(|found| (found, None))
+            }
+        };
+        let ((read_at, facts, read), before) = match found {
             Ok(found) => found,
             Err(why) => return Ok(Err(why)),
         };
-        let start = match &self.since {
-            Some(since) => {
-                let since = Indexed::asked(since, &folder, company, own)?;
-                let at = Start::of(&since, &code)?;
-                match company.facts_at(&shelves, (code.repo(), &at), code.folder())? {
-                    Ok((start, before)) => Some(Start {
-                        touched: Touched::between(
-                            (&start, &before),
-                            (&read_at, &facts),
-                            code.folder(),
-                        )?,
-                        at,
-                        facts: before,
-                    }),
-                    Err(none) => return Ok(Err(none.refusal(at.short_sha()))),
-                }
-            }
+        let start = match begins.zip(before) {
+            Some((at, (start, before))) => Some(Start {
+                touched: Touched::between(
+                    (&start, &before),
+                    (&read_at, &facts),
+                    code.folder(),
+                )?,
+                at,
+                facts: before,
+            }),
             None => None,
         };
         let differ = match code.commit_read() {
@@ -469,6 +481,42 @@ impl Company<'_> {
             }
             Err(error) => Err(CheckArgs::refused(error)),
         }
+    }
+
+    /// The facts of both `ends` of a change of `repo`, as [`Company::facts_at`] has those of one: compiled for one system wherever
+    /// both are to be had for it, since code for another system is in none of them.
+    fn facts_of_both(
+        &self,
+        shelves: &[Shelf],
+        (repo, ends): (&Repo, [&Sha; 2]),
+        folder: &Path,
+    ) -> Result<Result<[(Sha, CommitCode); 2], Refusal>, Refusal> {
+        let of_one_system = || -> Result<Option<[(Sha, CommitCode); 2]>, ShelfError> {
+            let shelves = CodeShelves::of(shelves)?;
+            let [base, head] = ends;
+            let (base, head) = (shelves.coded_as(base)?, shelves.coded_as(head)?);
+            let both = shelves.both([&base, &head])?;
+            Ok(both.map(|[before, now]| [(base, before), (head, now)]))
+        };
+        if let Some(both) = of_one_system().map_err(Refusal::of)? {
+            return Ok(Ok(both));
+        }
+        let [base, head] = ends;
+        let now = match self.facts_at(shelves, (repo, head), folder)? {
+            Ok(now) => now,
+            Err(none) => return Ok(Err(none.refusal(head.short_sha()))),
+        };
+        let before = match self.facts_at(shelves, (repo, base), folder)? {
+            Ok(before) => before,
+            Err(none) => return Ok(Err(none.refusal(base.short_sha()))),
+        };
+        // A build that one end waited for may have brought the system of the other.
+        if before.1.compiled_for != now.1.compiled_for
+            && let Some(both) = of_one_system().map_err(Refusal::of)?
+        {
+            return Ok(Ok(both));
+        }
+        Ok(Ok([before, now]))
     }
 
     /// The facts of the folder of `code` as it stands: those of the nearest commit where no Rust file changed since, else those
@@ -808,7 +856,17 @@ impl Subject {
         );
         if let Some(start) = &self.start {
             let since = start.at.short_sha();
-            return format!("{repo}, what the change from {since} to {head} did\n\n");
+            let (before, now) = (&start.facts.compiled_for, &self.facts.compiled_for);
+            let apart = match before == now {
+                true => String::new(),
+                false => format!(
+                    "the facts of {since} were compiled for {before}, those of {head} for {now}: code for one of them alone counts as \
+                     not read\n"
+                ),
+            };
+            return format!(
+                "{repo}, what the change from {since} to {head} did\n{apart}\n"
+            );
         }
         match self.code.commit_read() {
             Some(_) if self.head == self.read_at => format!("{repo} at {head}\n\n"),

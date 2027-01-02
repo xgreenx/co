@@ -2,6 +2,7 @@
 //! commit's index names.
 
 use crate::{
+    CompiledFor,
     Index,
     index::Cut as _,
 };
@@ -157,6 +158,8 @@ pub struct CommitCode {
     pub crates: Vec<CrateFacts>,
     /// The crates whose code is not.
     pub missing: Vec<NoCode>,
+    /// The system that all of them were compiled for.
+    pub compiled_for: CompiledFor,
 }
 
 /// A crate whose code is not there.
@@ -170,7 +173,11 @@ pub struct NoCode {
 
 impl CommitCode {
     /// That of `flows`, whose files lie in `room`.
-    pub(crate) fn read(flows: Flows, room: &Path) -> CommitCode {
+    pub(crate) fn read(
+        flows: Flows,
+        room: &Path,
+        compiled_for: CompiledFor,
+    ) -> CommitCode {
         let read = thread::scope(|scope| {
             let reads: Vec<_> = flows
                 .into_iter()
@@ -196,6 +203,7 @@ impl CommitCode {
         CommitCode {
             crates: CrateFacts::each_once(crates),
             missing: missing.into_iter().collect(),
+            compiled_for,
         }
     }
 }
