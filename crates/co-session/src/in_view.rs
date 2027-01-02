@@ -51,6 +51,8 @@ struct Preserved {
 
 #[derive(Deserialize)]
 struct Message {
+    /// That of the model's answer, whose every block has a line of its own.
+    id: Option<String>,
     content: Option<Content>,
     usage: Option<Usage>,
 }
@@ -119,6 +121,17 @@ impl Usage {
     }
 }
 
+/// The model's first answer, as far as a read from the end has come.
+struct FirstAnswer {
+    id: Option<String>,
+    /// The tokens that the model read for it.
+    read: u64,
+    /// How many answers of tools stand behind its first line.
+    behind: usize,
+    /// How many of them stand behind the first line of the model's next answer.
+    later: usize,
+}
+
 /// What a tool answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolAnswer {
@@ -135,6 +148,8 @@ pub struct InView {
     pub answers: Vec<ToolAnswer>,
     /// How many of them stood there before the model's first answer.
     opening: usize,
+    /// How many behind those are what the calls of that answer brought.
+    first: usize,
     /// The tokens that the model read for that answer; none before it, and where old answers were cleared since.
     pub begins: Option<u64>,
 }
@@ -144,6 +159,12 @@ impl InView {
     pub fn opening(&self) -> &[ToolAnswer] {
         self.answers.get(..self.opening).unwrap_or_default()
     }
+
+    /// Those that the calls of the model's first answer brought.
+    pub fn first(&self) -> &[ToolAnswer] {
+        let behind = self.answers.get(self.opening..).unwrap_or_default();
+        behind.get(..self.first).unwrap_or_default()
+    }
 }
 
 impl Transcript {
@@ -152,8 +173,7 @@ impl Transcript {
         let file = File::open(self.path())?;
         let end = file.metadata()?.len();
         let mut answers = Vec::new();
-        // The model's first answer as far as it is read, with how many stand behind it.
-        let mut first = None;
+        let mut first: Option<FirstAnswer> = None;
         // What the last compaction kept, once its line is read.
         let mut kept: Option<BTreeSet<String>> = None;
         let mut tail = Vec::new();
@@ -191,12 +211,21 @@ impl Transcript {
                 Some(_) => continue,
                 None => &mut answers,
             };
-            let Some(Message { content, usage }) = message else {
+            let Some(Message { id, content, usage }) = message else {
                 continue;
             };
-            if kept.is_none() {
-                let read = usage.map(|usage| usage.read()).filter(|read| *read > 0);
-                first = read.map(|read| (read, into.len())).or(first);
+            let read = usage.map(|usage| usage.read()).filter(|read| *read > 0);
+            if let Some(read) = read.filter(|_| kept.is_none()) {
+                let later = first.map_or(0, |next| match next.id == id {
+                    true => next.later,
+                    false => next.behind,
+                });
+                first = Some(FirstAnswer {
+                    id,
+                    read,
+                    behind: into.len(),
+                    later,
+                });
             }
             let Some(Content::Blocks(blocks)) = content else {
                 continue;
@@ -213,11 +242,12 @@ impl Transcript {
             }
         }
         answers.reverse();
-        let opening = first.map_or(0, |(_, behind)| answers.len() - behind);
+        let opening = first.as_ref().map_or(0, |one| answers.len() - one.behind);
         answers.extend(tail.into_iter().rev());
         Ok(InView {
             opening,
-            begins: first.map(|(read, _)| read),
+            first: first.as_ref().map_or(0, |one| one.behind - one.later),
+            begins: first.map(|one| one.read),
             answers,
         })
     }

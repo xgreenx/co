@@ -266,9 +266,9 @@ impl LaysAgain for Prints {
 }
 
 /// A reviewer's conversation is compacted. Breaks: give nothing for an open review, or something for another conversation or a
-/// review that is over; keep a start without a look, or one that leaves no room, which is compacted again at once; take what
-/// the model read after its first answer for the start; lay a review that has no room and not say what to run; or measure a
-/// conversation of a review by the size of work.
+/// review that is over; keep a start without a look, or one that leaves no room, with what the model's first answer brought, which
+/// is compacted again at once; take what the model read after its first answer for the start; lay a review that has no room and not
+/// say what to run; or measure a conversation of a review by the size of work.
 #[test]
 fn a_compacted_conversation_gets_its_open_review_again() -> Outcome {
     let case = Case::open()?;
@@ -350,6 +350,8 @@ fn a_compacted_conversation_gets_its_open_review_again() -> Outcome {
     };
     let long = format!("{laid}\n{}", Case::call(390_000));
     whole(&long)?;
+    let brought = other.replace("a list", &"w".repeat(1_500_000));
+    whole(&format!("{laid}\n{}{brought}\n", Case::call(60_000)))?;
     whole(&format!("{other}\n{}", Case::call(60_000)))?;
     whole(&format!("{}{laid}\n", Case::call(60_000)))?;
 
