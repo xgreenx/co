@@ -402,6 +402,8 @@ impl<'tcx> HasRoom<'tcx> for ty::Ty<'tcx> {
 
 /// Where the language looks for itself whether something fits, in one body.
 struct Looks<'tcx> {
+    tcx: TyCtxt<'tcx>,
+    env: TypingEnv<'tcx>,
     /// The locals that hold what it finds: nobody in the code asked for that.
     own: HashSet<mir::Local>,
     /// The locals that hold what the code calculates of fixed numbers alone.
@@ -411,8 +413,10 @@ struct Looks<'tcx> {
 }
 
 impl<'tcx> Looks<'tcx> {
-    fn of(body: &mir::Body<'tcx>) -> Self {
+    fn of(body: &mir::Body<'tcx>, tcx: TyCtxt<'tcx>) -> Self {
         let mut looks = Self {
+            tcx,
+            env: TypingEnv::post_analysis(tcx, body.source.def_id()),
             own: HashSet::new(),
             fixed: HashSet::new(),
             worth: HashMap::new(),
@@ -477,28 +481,27 @@ impl<'tcx> Looks<'tcx> {
     }
 
     /// The bits of a number that the code fixes.
-    fn worth(
-        &self,
-        one: &Operand<'tcx>,
-        body: &mir::Body<'tcx>,
-        tcx: TyCtxt<'tcx>,
-    ) -> Option<u128> {
-        let of = match one {
-            Operand::Constant(of) => of,
+    fn worth(&self, one: &Operand<'tcx>) -> Option<u128> {
+        match one {
+            Operand::Constant(of) => self.bits(of),
             Operand::Copy(place) | Operand::Move(place) => {
-                self.worth.get(&place.as_local()?)?
+                self.bits(self.worth.get(&place.as_local()?)?)
             }
-            Operand::RuntimeChecks(_) => return None,
-        };
-        let env = TypingEnv::post_analysis(tcx, body.source.def_id());
+            Operand::RuntimeChecks(_) => None,
+        }
+    }
+
+    /// The bits of a constant number; none for one that is known only where its function is used, as a const parameter.
+    fn bits(&self, of: &ConstOperand<'tcx>) -> Option<u128> {
         let of = of.const_;
-        of.ty().is_integral().then(|| of.try_eval_bits(tcx, env))?
+        let bits = || of.try_eval_bits(self.tcx, self.env);
+        of.ty().is_integral().then(bits)?
     }
 
     /// Whether a value is fixed by the code, as far as it stands there or is calculated of such.
-    fn is_fixed(&self, one: &Operand<'_>) -> bool {
+    fn is_fixed(&self, one: &Operand<'tcx>) -> bool {
         match one {
-            Operand::Constant(_) => true,
+            Operand::Constant(of) => self.bits(of).is_some(),
             Operand::Copy(place) | Operand::Move(place) => {
                 self.fixed.contains(&place.local)
                     && place
@@ -770,7 +773,7 @@ impl<'tcx> Reader<'tcx> {
                 local.name = Some(self.draft.name(one.name.to_string()));
             }
         }
-        let looks = Looks::of(body);
+        let looks = Looks::of(body, self.tcx);
         let blocks = body.basic_blocks.iter();
         let blocks = blocks.map(|one| self.block(id, body, one, &looks));
         let blocks = blocks.collect();
@@ -816,7 +819,7 @@ impl<'tcx> Reader<'tcx> {
             TerminatorKind::Assert { cond, msg, .. } => (cond, msg),
             _ => return None,
         };
-        let worth = |one: &Operand<'tcx>| looks.worth(one, body, tcx);
+        let worth = |one: &Operand<'tcx>| looks.worth(one);
         let (by, of) = match &**msg {
             AssertKind::BoundsCheck { len, index } => {
                 let fits = worth(index).zip(worth(len));
@@ -938,6 +941,9 @@ impl<'tcx> Reader<'tcx> {
         let of = tcx.trait_of_assoc(*id)?;
         let mut all = CALCULATES.iter();
         let (item, by) = all.find(|(item, _)| tcx.is_lang_item(of, *item))?;
+        if *by == Misfit::Overflow && !tcx.sess.overflow_checks() {
+            return None;
+        }
         let bare = |one: &Spanned<Operand<'tcx>>| one.node.ty(body, tcx).peel_refs();
         let is_time = |of: ty::Ty<'tcx>| {
             let adt = of.ty_adt_def().map(|adt| adt.did());
@@ -952,7 +958,7 @@ impl<'tcx> Reader<'tcx> {
         if !numbers && !time {
             return None;
         }
-        let worth = |one: &Spanned<Operand<'tcx>>| looks.worth(&one.node, body, tcx);
+        let worth = |one: &Spanned<Operand<'tcx>>| looks.worth(&one.node);
         let of = match args {
             [_, by] if divides && worth(by).is_some_and(|by| by != 0) => return None,
             [one, by] if divides => vec![by, one],

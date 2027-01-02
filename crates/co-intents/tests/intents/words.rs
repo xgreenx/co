@@ -48,7 +48,7 @@ fn run_within(facts: &[u8], lines: &str, bound: Bound) -> Answer {
 fn written_of(text: &str) -> Vec<u8> {
     let folder = TempDir::new().expect("a folder");
     fs::write(folder.path().join("many.rs"), text).expect("the code");
-    written_in(folder.path(), "many", "lib")
+    written_in(folder.path(), "many", "lib", &[])
 }
 
 /// What it says of each place that is meant.

@@ -44,14 +44,15 @@ static SMALL: LazyLock<Vec<u8>> = LazyLock::new(|| written("small", "lib"));
 /// The facts that our clippy writes of a file beside this one as a crate of its name and of this type.
 fn written(name: &str, crate_type: &str) -> Vec<u8> {
     let here = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/intents");
-    written_in(Path::new(here), name, crate_type)
+    written_in(Path::new(here), name, crate_type, &[])
 }
 
-/// The same of a file in this folder.
-fn written_in(source: &Path, name: &str, crate_type: &str) -> Vec<u8> {
+/// The same of a file in this folder, with more options for the compiler.
+fn written_in(source: &Path, name: &str, crate_type: &str, more: &[&str]) -> Vec<u8> {
     let folder = TempDir::new().expect("a folder");
     let done = clippy()
         .args(["--crate-name", name, "--crate-type", crate_type])
+        .args(more)
         .arg("--out-dir")
         .arg(folder.path())
         .arg(format!("{name}.rs"))

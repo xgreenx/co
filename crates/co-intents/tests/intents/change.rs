@@ -79,7 +79,8 @@ const GUARDED: &str =
 fn facts(name: &str, text: &str) -> CrateFacts {
     let source = TempDir::new().expect("a folder");
     fs::write(source.path().join(format!("{name}.rs")), text).expect("the code");
-    CrateFacts::of(written_in(Path::new(source.path()), name, "lib")).expect("the facts")
+    CrateFacts::of(written_in(Path::new(source.path()), name, "lib", &[]))
+        .expect("the facts")
 }
 
 /// What these lines of `shop.rs` came in the place of, where its functions stand.

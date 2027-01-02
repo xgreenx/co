@@ -315,7 +315,7 @@ impl CrateFacts {
     }
 
     /// Whether it was built so that a number which is too large for its type ends the program. Where it was not, its code
-    /// has no [`Misfit::Overflow`](super::Misfit).
+    /// has [`Misfit::Overflow`](super::Misfit) only where the smallest number may be divided by -1.
     pub fn overflow(&self) -> bool {
         self.head.overflow
     }

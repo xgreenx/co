@@ -593,6 +593,21 @@ pub mod crashes {
     pub fn adds_fixed() -> usize {
         64 * 1024 * 1024
     }
+    pub fn lacks_named() -> usize {
+        super::MOST - super::LEAST
+    }
+    pub fn last_of<const N: usize>(_all: [u8; N]) -> usize {
+        N - 1
+    }
+    pub trait Long {
+        const LENGTH: usize;
+    }
+    pub fn last_of_a_type<T: Long>() -> usize {
+        T::LENGTH - 1
+    }
+    pub fn shifted_by<const N: usize>() -> u64 {
+        1 << N
+    }
     pub fn turns(one: i32) -> i32 {
         -one
     }

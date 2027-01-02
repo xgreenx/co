@@ -731,7 +731,7 @@ impl<'p, 'f> Run<'p, 'f> {
         if let Find::Crashes(None | Some(Misfit::Overflow)) = find {
             named.extend(self.program.wrapping().map(|name| {
                 format!(
-                    "{name} is built without overflow checks, so no place is told where a number overflows"
+                    "{name} is built without overflow checks, so of the places where a number overflows only divisions are told"
                 )
             }));
         }

@@ -116,7 +116,7 @@ fn two_bodies_with_one_path_both_count() {
     let more = format!("{}\npub fn more() {{}}\n", include_str!("cases.rs"));
     fs::write(source.path().join("cases.rs"), more).expect("the code");
     let folder = facts();
-    let twin = written_in(source.path(), "cases", "lib");
+    let twin = written_in(source.path(), "cases", "lib", &[]);
     fs::write(folder.path().join("twin.flow"), twin).expect("the facts");
     let (code, out, _) = called(folder.path(), FROM_PATH);
     assert_eq!(
