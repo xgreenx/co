@@ -344,6 +344,8 @@ pub enum Msg {
     /// What a mod that delivers prompts the session with, as JSON: the unread messages it carries, its text and the reminder that names
     /// them, or the seconds left in this member's quiet window; marks nothing.
     Prompt(Prompt),
+    /// What became of a shortening that `co msg prompt --clears` asked the mod for; the daemon logs it.
+    Shortened(ShortenedArgs),
     /// Mark these unread messages read: the session's own, once it acted on what a mod delivered.
     Read(MarkRead),
     /// Run in the background: exits when this session has unread messages.
@@ -430,6 +432,7 @@ impl Msg {
             Msg::Show(show) => show.queue(),
             Msg::List(list) => list.queue(),
             Msg::Prompt(prompt) => prompt.queue(),
+            Msg::Shortened(shortened) => shortened.queue(),
             Msg::Read(read) => read.queue(),
             Msg::Wait(wait) => wait.queue(),
             Msg::Hand(hand) => hand.queue(),
@@ -448,6 +451,7 @@ impl Msg {
             Msg::Show(show) => show.run(mail),
             Msg::List(list) => list.run(mail),
             Msg::Prompt(prompt) => prompt.run(mail),
+            Msg::Shortened(shortened) => shortened.run(mail),
             Msg::Read(read) => read.run(mail),
             Msg::Wait(wait) => wait.run(mail),
             Msg::Hand(hand) => hand.run(mail),

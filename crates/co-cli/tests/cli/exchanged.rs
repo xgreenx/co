@@ -103,10 +103,11 @@ use co_messages::{
 };
 use co_review::{
     fresh::{
-        Due,
         FreshAsk,
         FreshRoute,
+        KEEPS,
         Over,
+        ShortensRoute,
     },
     next_piece::{
         PieceAsk,
@@ -387,7 +388,7 @@ impl Case {
     }
 
     /// What the daemon answers the member, whose program names `conversation` and `clears` it.
-    fn due(&self, conversation: &str, clears: bool) -> Outcome<Option<Due>> {
+    fn due(&self, conversation: &str, clears: bool) -> Outcome<Option<Over>> {
         let ask = FreshAsk {
             conversation: conversation.to_owned(),
             clears,
@@ -497,6 +498,55 @@ fn a_member_is_written_down_for_the_conversation_that_its_processes_run() -> Out
     Ok(())
 }
 
+/// Breaks: shorten at the size itself; keep a long conversation for an ask in hand; shorten one that was compacted since its last
+/// call, again and again; or one of a role that names no size of its own.
+#[test]
+fn a_conversation_past_its_roles_size_is_shortened() -> Outcome {
+    let case = Case::open()?;
+    let roles = case.folder.suite().root().join("settings/roles.toml");
+    let given = fs::read_to_string(&roles)?;
+    let sized = given
+        .replacen("compact_at = 400000\n", "compact_at = 600000\n", 1)
+        .replacen(
+            "[role.developer]\n",
+            "[role.developer]\ncompact_at = 300000\n",
+            1,
+        );
+    // A write through a link would change the sample of all tests.
+    fs::remove_file(&roles)?;
+    fs::write(&roles, &sized)?;
+    case.runs()?;
+    let now = At::from(jiff::Timestamp::now());
+    let project = Home::at(case.home.path()).claude_projects().join("dev");
+    fs::create_dir_all(&project)?;
+    let call = |tokens: u64| {
+        let usage = format!(r#"{{"usage":{{"cache_read_input_tokens":{tokens}}}}}"#);
+        format!(r#"{{"type":"assistant","timestamp":"{now}","message":{usage}}}"#) + "\n"
+    };
+    let holds = |lines: &str| fs::write(project.join(format!("{RUNS}.jsonl")), lines);
+    let shortens = || case.asks::<ShortensRoute>(&RUNS.to_owned());
+    assert_eq!(shortens()?, None, "it holds nothing yet");
+    holds(&call(300_000))?;
+    assert_eq!(shortens()?, None, "it is at the size");
+    holds(&call(300_001))?;
+    let id = case.room.read(Mailroom::next_id);
+    let ask = format!(
+        r#"{{"id":"{id}","at":"{now}","sender":"local_peer","name":"dry-peer","to":["{DEV}"],"address":"{DEV}","text":"Which base?","asks_back":true}}"#
+    );
+    case.room
+        .add(vec![Record::Sent(serde_json::from_str(&ask)?)])?;
+    assert_eq!(shortens()?.as_deref(), Some(KEEPS));
+    assert_eq!(case.asks::<ShortensRoute>(&OTHER.to_owned())?, None);
+    let boundary = r#"{"type":"system","subtype":"compact_boundary"}"#;
+    holds(&format!("{}{boundary}\n", call(300_001)))?;
+    assert_eq!(shortens()?, None, "it was compacted");
+    holds(&format!("{}{boundary}\n{}", call(300_001), call(300_002)))?;
+    assert_eq!(shortens()?.as_deref(), Some(KEEPS), "it grew again");
+    fs::write(&roles, sized.replacen("compact_at = 300000\n", "", 1))?;
+    assert_eq!(shortens()?, None, "its role names no size");
+    Ok(())
+}
+
 /// The exchange noted that it is under way, and a tick had claimed a wake before. Breaks: end the chat beside the wake, or
 /// while no ringer is open that could tell; or refuse the end where another member is woken.
 #[test]
@@ -561,7 +611,7 @@ fn a_next_row_goes_on_before_a_review() -> Outcome {
             case.folder.append(&case.task, &session(DEV), body, None)?;
         }
         case.has_seats("local_peer", &[jiff::Timestamp::now().into()])?;
-        let due = case.due(RUNS, false)?.map(|due| due.over);
+        let due = case.due(RUNS, false)?;
         let is_due = matches!(due, Some(Over::Took(_)));
         assert_eq!(is_due, is_exchanged, "{due:?}");
         let moves = || -> Outcome<Vec<String>> {

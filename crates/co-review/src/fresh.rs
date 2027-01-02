@@ -1,5 +1,5 @@
 //! Members whose next work goes on in another conversation than they run: they left a piece for the next one, or have a
-//! review; and team leads whose conversation grew too long.
+//! review; and those whose conversation is shortened, since it grew past the size of their role.
 
 use std::{
     collections::{
@@ -14,10 +14,8 @@ use co_core::{
     At,
     ChangeName,
     CompanyRoles,
-    TEAM_LEAD,
     daemon::Route,
 };
-use co_messages::messages::left_open::LeftOpen;
 use co_store::{
     Plan,
     action::{
@@ -55,10 +53,6 @@ use co_store::{
         Assignments,
     },
     exchanges::Exchanges,
-    fresh_reviews::{
-        FreshLeads,
-        LastCall,
-    },
 };
 
 /// The next piece of a member, taken while its conversation held another.
@@ -103,15 +97,6 @@ pub struct TookSeat {
     pub at: At,
 }
 
-/// A team lead's conversation that grew past what the company says.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Long {
-    /// When it began.
-    pub since: At,
-    /// The tokens that its last call read.
-    pub tokens: u64,
-}
-
 /// Why nothing needs the memory of a member's conversation any more. It reads as what the member did in it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Over {
@@ -119,8 +104,6 @@ pub enum Over {
     Took(TookRow),
     /// It has a review, which its chat goes on with in the conversation of that review.
     Seat(TookSeat),
-    /// It leads, and each call reads too much.
-    Long(Long),
 }
 
 impl Over {
@@ -142,64 +125,7 @@ impl fmt::Display for Over {
         match self {
             Over::Took(took) => write!(f, "took {took}"),
             Over::Seat(took) => write!(f, "have the review of {}", took.change),
-            Over::Long(Long { tokens, .. }) => {
-                write!(f, "read {tokens} tokens at each call")
-            }
         }
-    }
-}
-
-/// A member whose memory nothing needs any more.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Due {
-    /// What it did in its conversation, which is over.
-    pub over: Over,
-    /// What it left open by message.
-    pub left_open: LeftOpen,
-}
-
-impl From<Over> for Due {
-    fn from(over: Over) -> Due {
-        Due {
-            over,
-            left_open: LeftOpen::default(),
-        }
-    }
-}
-
-impl Due {
-    /// `member` with the conversation that it runs since `since`, whose last call was `last`, by the rule of `leads`; none
-    /// for one that is no team lead, and while the conversation is short.
-    pub fn of_lead(
-        leads: FreshLeads,
-        member: &Member,
-        since: At,
-        last: LastCall,
-    ) -> Option<Due> {
-        let tokens = last.tokens;
-        (member.role == TEAM_LEAD && tokens > leads.over)
-            .then(|| Over::Long(Long { since, tokens }).into())
-    }
-
-    /// Whether its next piece is known and goes on in another conversation than this one.
-    pub fn moves(&self) -> bool {
-        matches!(self.over, Over::Took(_) | Over::Seat(_))
-    }
-
-    /// The same, knowing what the member left open by message; none while it is in the middle of a review, which it knows
-    /// from this conversation alone. The next piece waits for none.
-    pub fn leaving(self, left_open: LeftOpen) -> Option<Due> {
-        let long = matches!(self.over, Over::Long(_));
-        (!(long && left_open.reviews)).then_some(Due { left_open, ..self })
-    }
-
-    /// What the empty conversation of a team lead reads first.
-    pub fn begins(&self) -> String {
-        format!(
-            "This conversation is new: you {} in the last one, whose memory is gone. Go on from the overview that came as it \
-             started; `co staff overview` prints it anew.{}",
-            self.over, self.left_open
-        )
     }
 }
 
@@ -210,7 +136,7 @@ pub struct FreshRoute;
 impl Route for FreshRoute {
     const NAME: &'static str = "member.fresh";
     type Ask = FreshAsk;
-    type Answer = Option<Due>;
+    type Answer = Option<Over>;
 }
 
 /// The conversation that a member's program asks for.
@@ -220,6 +146,42 @@ pub struct FreshAsk {
     pub conversation: String,
     /// Whether the program that asks can clear it: only then does `co` begin to follow the session's conversations.
     pub clears: bool,
+}
+
+/// What the summary of a shortened conversation keeps.
+pub const KEEPS: &str = "Keep each order that is still in force, in its own words; leave out those that a later one replaced. Keep \
+                         every open ask and hold with its id and link, what is in work and by whom, and the next step.";
+
+/// `member.shortens`: what the summary of the conversation that is asked for keeps, where the caller's program shortens it now;
+/// none while it is no longer than its role's may be.
+pub struct ShortensRoute;
+
+impl Route for ShortensRoute {
+    const NAME: &'static str = "member.shortens";
+    type Ask = String;
+    type Answer = Option<String>;
+}
+
+/// `member.shortened`: what became of the shortening that `member.shortens` asked for. The daemon logs it.
+pub struct ShortenedRoute;
+
+impl Route for ShortenedRoute {
+    const NAME: &'static str = "member.shortened";
+    type Ask = Shortened;
+    type Answer = ();
+}
+
+/// What became of a shortening.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shortened {
+    /// The conversation.
+    pub conversation: String,
+    /// The tokens that it held before, where the program knows.
+    pub before: Option<u64>,
+    /// Those that it holds now.
+    pub after: Option<u64>,
+    /// Why it was refused; none where it was done.
+    pub refused: Option<String>,
 }
 
 /// Where a member begins the row that it takes.

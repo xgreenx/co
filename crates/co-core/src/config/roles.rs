@@ -45,17 +45,13 @@ pub(crate) enum BadRoles {
         "`compact_at` of role {0} needs one in `[common]`, which every session starts with"
     )]
     Alone(String),
-    /// A role's own number under that of the others.
-    #[error(
-        "`compact_at` of role {role} is {own}, under the {common} of `[common]`: a role's own can only be higher"
-    )]
-    Under {
+    /// A role's own number so small that a compaction would leave the conversation above it.
+    #[error("`compact_at` of role {role} is {own}: {least} tokens or more", least = Compaction::LEAST)]
+    SmallOwn {
         /// The role.
         role: String,
         /// Its number.
         own: u64,
-        /// That of `[common]`.
-        common: u64,
     },
 }
 
@@ -79,11 +75,10 @@ impl TryFrom<RolesFile> for Roles {
         for (key, prompt) in &role {
             match (prompt.compact_at, common.compact_at) {
                 (Some(_), None) => return Err(BadRoles::Alone(key.clone())),
-                (Some(own), Some(common)) if own < common => {
-                    return Err(BadRoles::Under {
+                (Some(own), _) if own < Compaction::LEAST => {
+                    return Err(BadRoles::SmallOwn {
                         role: key.clone(),
                         own,
-                        common,
                     });
                 }
                 _ => {}
@@ -124,7 +119,8 @@ impl RolePrompt {
     }
 }
 
-/// When Claude Code compacts the conversations of a role, in tokens of context.
+/// When the conversations of a role are compacted, in tokens of context: by Claude Code at the window, later for a role
+/// with a higher size of its own, and by co for one with a lower size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Compaction {
     /// The window every session starts with, whatever its role.
@@ -148,6 +144,11 @@ impl Compaction {
     /// that begins under half the window comes from a model with a smaller context, which would overflow.
     pub fn waits(&self, tokens: u64) -> bool {
         self.at > self.window && (self.window / 2..self.at).contains(&tokens)
+    }
+
+    /// Whether co begins one between two turns at `tokens`: only for a role with a size under the window.
+    pub fn is_due(&self, tokens: u64) -> bool {
+        self.at < self.window && tokens > self.at
     }
 }
 

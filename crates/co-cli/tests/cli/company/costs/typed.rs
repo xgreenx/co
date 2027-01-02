@@ -354,6 +354,11 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "msg unread", &["msg.inbox"]),
     asks("developer", "msg list word", &["msg.find"]),
     asks("developer", "msg prompt", &["msg.prompt"]),
+    asks(
+        "developer",
+        "msg shortened c-1 --after 40000",
+        &["member.shortened"],
+    ),
     asks("developer", "msg taken M-0001", &["msg.taken"]),
     asks(
         "developer",
