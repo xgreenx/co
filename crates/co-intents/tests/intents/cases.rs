@@ -2030,6 +2030,25 @@ pub mod untold {
         write();
     }
 
+    pub fn by_a_closure_in_a_closure(store: &Store, home: &Home) {
+        let mut path = "/tmp".to_owned();
+        let mut write = || {
+            let mut set = || path = home.path();
+            set();
+            store.write(&path).ok();
+        };
+        write();
+    }
+
+    pub fn by_each_in_a_closure(store: &Store, home: &Home) {
+        let mut path = "/tmp".to_owned();
+        let mut write = || {
+            [1].iter().for_each(|_| path = home.path());
+            store.write(&path).ok();
+        };
+        write();
+    }
+
     pub struct Said;
 
     impl Display for Said {
@@ -2103,6 +2122,64 @@ pub mod untold {
     pub fn what_it_answers_fails() -> Result<(), String> {
         let done = checked("row").map(|()| other())?;
         done?;
+        Ok(())
+    }
+
+    fn redo(done: &mut Result<(), String>) {
+        *done = other();
+    }
+
+    pub fn a_lent_one_fails() -> Result<(), String> {
+        let mut done = checked("row");
+        redo(&mut done);
+        done?;
+        Ok(())
+    }
+
+    pub fn a_borrowed_one_fails() -> Result<(), String> {
+        let mut done = checked("row");
+        {
+            let to = &mut done;
+            *to = other();
+        }
+        done?;
+        Ok(())
+    }
+
+    pub fn a_replaced_one_fails() -> Result<(), String> {
+        let mut done = checked("row");
+        std::mem::replace(&mut done, other()).ok();
+        done?;
+        Ok(())
+    }
+
+    pub fn one_through_a_borrow_fails() -> Result<(), String> {
+        let mut done = Ok(());
+        {
+            let to = &mut done;
+            *to = checked("row");
+        }
+        done?;
+        Ok(())
+    }
+
+    pub fn one_in_a_list_fails() -> Result<(), String> {
+        let mut all = vec![checked("row")];
+        all.pop().unwrap()?;
+        Ok(())
+    }
+
+    pub fn one_put_in_a_list_fails() -> Result<(), String> {
+        let mut all = Vec::new();
+        all.push(checked("row"));
+        all.pop().unwrap()?;
+        Ok(())
+    }
+
+    pub fn one_in_some_fails() -> Result<(), String> {
+        if let Some(done) = Some(checked("row")) {
+            done?;
+        }
         Ok(())
     }
 

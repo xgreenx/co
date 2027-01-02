@@ -721,9 +721,14 @@ impl<'f> Code<'f> {
         for (block, at) in self.given_at(local) {
             let block = &self.blocks()[*block];
             if let Some(write) = block.writes.get(*at) {
-                if let (Makes::Borrow, [Value::Place(of)]) =
-                    (&write.makes, write.of.as_slice())
+                if let [Value::Place(of)] = write.of.as_slice()
                     && self.changes(&write.to)
+                    && match write.makes {
+                        Makes::Borrow => true,
+                        // A borrow that lies in what the body is given lends what it leads to, also as a copy.
+                        Makes::Same => (1..=self.facts.args).contains(&of.local),
+                        _ => false,
+                    }
                 {
                     lends.places.push(of);
                 }

@@ -156,11 +156,11 @@ fn what_was_not_read_is_listed_with_the_reason() {
     let (_, unread) = out.split_once("\n\n").expect("what was not read");
     let why = "for tests, measurements or examples";
     assert!(
-        unread.contains(&format!("not read: cases.rs:2169-2172 tests, {why}\n")),
+        unread.contains(&format!("not read: cases.rs:2246-2249 tests, {why}\n")),
         "{unread}"
     );
     assert!(
-        unread.contains("not read: cases.rs:2134-2134 There, needs #[cfg(windows)]\n"),
+        unread.contains("not read: cases.rs:2211-2211 There, needs #[cfg(windows)]\n"),
         "{unread}"
     );
 }
