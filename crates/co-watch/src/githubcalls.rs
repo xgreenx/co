@@ -9,22 +9,13 @@ use std::{
         VecDeque,
     },
     fmt,
-    fs::{
-        self,
-        OpenOptions,
-    },
-    io::{
-        self,
-        Write as _,
-    },
-    path::PathBuf,
+    io,
     sync::Arc,
     time::Duration,
 };
 
 use co_core::{
     At,
-    IfThere as _,
     TEAM_LEAD,
 };
 use co_github::{
@@ -41,21 +32,22 @@ use co_github::{
     Times,
 };
 use co_messages::messages::record::Wake;
-use co_store::stamp::UtcDay as _;
 use jiff::{
     SignedDuration,
     Timestamp,
-    civil::Date,
 };
 use serde::{
     Deserialize,
     Serialize,
 };
 
-use crate::duty::{
-    Duty,
-    Records,
-    Tell,
+use crate::{
+    daylines::DayLines,
+    duty::{
+        Duty,
+        Records,
+        Tell,
+    },
 };
 
 /// How often the calls are written down.
@@ -135,59 +127,21 @@ pub struct Call {
 
 /// The minutes on the disk: a file of JSON lines for each day in UTC, a week of them.
 #[derive(Clone, Debug)]
-pub struct CallLog(PathBuf);
+pub struct CallLog(DayLines);
 
 impl CallLog {
     /// The log beside the duties' `records`.
     pub fn of(records: &Records) -> CallLog {
-        CallLog(records.folder.join("github-calls"))
+        CallLog(DayLines {
+            folder: records.folder.join("github-calls"),
+            days: DAYS,
+        })
     }
 
-    fn file(&self, day: Date) -> PathBuf {
-        self.0.join(format!("{day}.jsonl"))
-    }
-
-    /// Writes `minutes` at the end of the file of the day of `now`. Its first line deletes the file that is too old.
-    fn add(&self, minutes: &[Minute], now: Timestamp) -> io::Result<()> {
-        let day = now.utc_day();
-        let file = self.file(day);
-        if !file.try_exists()? {
-            fs::create_dir_all(&self.0)?;
-            for age in 1..=DAYS {
-                let old = day
-                    .checked_sub(jiff::Span::new().days(DAYS + age))
-                    .map_err(io::Error::other)?;
-                fs::remove_file(self.file(old)).if_there()?;
-            }
-        }
-        let mut lines = Vec::new();
-        for minute in minutes {
-            serde_json::to_writer(&mut lines, minute)?;
-            lines.push(b'\n');
-        }
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(file)?
-            .write_all(&lines)
-    }
-
-    /// The minutes of the last `span` before `now`, at most a day, the oldest first. A line that a death cut short is
-    /// left out.
+    /// The minutes of the last `span` before `now`, the oldest first.
     fn last(&self, span: SignedDuration, now: Timestamp) -> io::Result<Vec<Minute>> {
-        let from = now - span;
-        let mut days = vec![from.utc_day(), now.utc_day()];
-        days.dedup();
-        let mut minutes = Vec::new();
-        for day in days {
-            let text = fs::read_to_string(self.file(day))
-                .if_there()?
-                .unwrap_or_default();
-            let read = text
-                .lines()
-                .filter_map(|line| serde_json::from_str::<Minute>(line).ok());
-            minutes.extend(read.filter(|minute| Timestamp::from(minute.at) > from));
-        }
+        let mut minutes: Vec<Minute> = self.0.last(span, now)?;
+        minutes.retain(|minute| Timestamp::from(minute.at) > now - span);
         Ok(minutes)
     }
 }
@@ -398,7 +352,7 @@ impl Duty for GitHubCalls {
         if minutes.is_empty() {
             return Ok(Vec::new());
         }
-        self.log.add(&minutes, now)?;
+        self.log.0.add(&minutes, now)?;
         let payers: Vec<Payer> =
             minutes.iter().map(|minute| minute.payer.clone()).collect();
         self.recent.extend(minutes);

@@ -25,6 +25,10 @@ pub enum Why {
     Macro,
     /// No crate that was built names the file.
     Unnamed,
+    /// It reads otherwise now than where the facts were made.
+    Differs,
+    /// Its crate has none, for this reason.
+    NoFacts(String),
 }
 
 /// Code that no facts tell of.
@@ -45,8 +49,13 @@ pub struct Unseen {
 
 impl Unseen {
     /// Whether it may run where this program does, or where it is built otherwise.
-    pub(crate) fn serves(&self) -> bool {
+    pub fn serves(&self) -> bool {
         self.why != Why::Test
+    }
+
+    /// Whether it is code that is read otherwise, so that no answer that rests on the rest is whole.
+    pub(crate) fn is_missed(&self) -> bool {
+        matches!(self.why, Why::Differs | Why::NoFacts(_))
     }
 
     /// Whether this word stands in it as a name.
@@ -154,6 +163,8 @@ impl fmt::Display for Why {
             Self::Needs(needs) => write!(f, "needs {needs}"),
             Self::Macro => f.write_str("a macro's call with a `cfg`, not looked into"),
             Self::Unnamed => f.write_str("in no crate that was built"),
+            Self::Differs => f.write_str("changed since the facts were made"),
+            Self::NoFacts(why) => write!(f, "its crate has no facts: {why}"),
         }
     }
 }

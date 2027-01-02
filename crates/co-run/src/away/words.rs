@@ -12,6 +12,7 @@ use serde::{
 };
 
 use super::{
+    CodeName,
     RepositoryRow,
     Stays,
 };
@@ -66,8 +67,11 @@ pub(crate) enum Asks {
     Read(Reading),
     /// Gives the bytes of the answer and nothing else. It takes no files.
     Give(Reading),
-    /// Lets the answer go, so the commit is read anew. It takes no files.
+    /// Lets the answer go with the files beside it, so the commit is read anew. It takes no files.
     Forget(Reading),
+    /// Gives those of these files that lie beside the answer, packed by [`Packing`](super::Packing), and nothing else. It
+    /// takes no files.
+    Code(Reading, Vec<CodeName>),
 }
 
 /// A commit as the lints read it, by which its answer is known.

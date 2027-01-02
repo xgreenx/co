@@ -485,6 +485,7 @@ dependencies = [
  "co-facts",
  "co-fixtures",
  "co-github",
+ "co-intents",
  "co-ledger",
  "co-lints",
  "co-memory",
