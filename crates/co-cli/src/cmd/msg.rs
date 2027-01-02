@@ -22,6 +22,7 @@ pub use inbox::{
     Inbox,
     MarkRead,
     Prompt,
+    RelaidArgs,
     ShortenedArgs,
     Show,
     Unread,
@@ -347,6 +348,8 @@ pub enum Msg {
     Prompt(Prompt),
     /// What became of a shortening that `co msg prompt --clears` asked the mod for; the daemon logs it.
     Shortened(ShortenedArgs),
+    /// What stands beside the summary of this conversation, for a mod that answers its compaction: the review that is open in it, as JSON.
+    Relaid(RelaidArgs),
     /// Mark these unread messages read: the session's own, once it acted on what a mod delivered.
     Read(MarkRead),
     /// Run in the background: exits when this session has unread messages.
@@ -434,6 +437,7 @@ impl Msg {
             Msg::List(list) => list.queue(),
             Msg::Prompt(prompt) => prompt.queue(),
             Msg::Shortened(shortened) => shortened.queue(),
+            Msg::Relaid(relaid) => relaid.queue(),
             Msg::Read(read) => read.queue(),
             Msg::Wait(wait) => wait.queue(),
             Msg::Hand(hand) => hand.queue(),
@@ -453,6 +457,7 @@ impl Msg {
             Msg::List(list) => list.run(mail),
             Msg::Prompt(prompt) => prompt.run(mail),
             Msg::Shortened(shortened) => shortened.run(mail),
+            Msg::Relaid(relaid) => relaid.run(mail),
             Msg::Read(read) => read.run(mail),
             Msg::Wait(wait) => wait.run(mail),
             Msg::Hand(hand) => hand.run(mail),

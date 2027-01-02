@@ -148,12 +148,23 @@ pub struct FreshAsk {
     pub clears: bool,
 }
 
-/// `member.shortens`: whether the caller's program shortens the conversation that is asked for now, which is longer than its
-/// role's may be.
+/// `member.shortens`: whether the caller's program shortens the conversation that is asked for now, which is longer than
+/// the settings allow for what it holds.
 pub struct ShortensRoute;
 
 impl Route for ShortensRoute {
     const NAME: &'static str = "member.shortens";
+    const WRITES: bool = false;
+    type Ask = String;
+    type Answer = bool;
+}
+
+/// `member.reviews`: whether the conversation that is asked for, which the caller's chat runs, was begun for a review. It is
+/// compacted later than one of work.
+pub struct ReviewsRoute;
+
+impl Route for ReviewsRoute {
+    const NAME: &'static str = "member.reviews";
     const WRITES: bool = false;
     type Ask = String;
     type Answer = bool;
@@ -179,6 +190,37 @@ pub struct Shortened {
     pub after: Option<u64>,
     /// Why it was refused; none where it was done.
     pub refused: Option<String>,
+}
+
+/// `member.relaid`: what stands in the conversation that is asked for, which Claude Code compacts now, beside its summary: the
+/// review that its member has open. None where that has none.
+pub struct RelaidRoute;
+
+impl Route for RelaidRoute {
+    const NAME: &'static str = "member.relaid";
+    type Ask = String;
+    type Answer = Option<Relaid>;
+}
+
+/// A review that stands in a conversation again once that is compacted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Relaid {
+    /// What the member reads of it, behind the summary.
+    pub says: String,
+    /// The last call of the conversation's start that is kept before the summary, as it was; none where nothing of it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keeps: Option<String>,
+    /// What stands behind the summary.
+    pub calls: Vec<RelaidCall>,
+}
+
+/// A command that was run for a member, and what it printed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelaidCall {
+    /// The command.
+    pub command: String,
+    /// What it printed.
+    pub printed: String,
 }
 
 /// Where a member begins the row that it takes.
@@ -275,10 +317,7 @@ impl FreshStart<'_> {
     pub(crate) fn given(&self, member: &Member) -> Option<&[Action]> {
         let session = &*member.session;
         let running = self.exchanged(session)?;
-        if let Some(lent) = self.roster.lent.get(session) {
-            return Some(&lent.actions);
-        }
-        Some(self.roster.known_to(session, &running.conversation))
+        Some(self.roster.lies_in(session, &running.conversation))
     }
 
     /// Whether the chat of `member`, whose conversations [are exchanged](FreshStart::is_exchanged), runs one that was given none

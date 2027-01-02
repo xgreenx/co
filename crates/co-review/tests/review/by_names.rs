@@ -146,6 +146,7 @@ impl Change {
             known: given.beside.known.clone(),
             parts: Vec::new(),
             words: [].into(),
+            given: None,
         }
     }
 
@@ -270,7 +271,8 @@ fn the_largest_of_many_small_functions_are_named() -> Outcome {
     Ok(())
 }
 
-/// Breaks: go past the length where no piece is long enough to leave by itself, or where even the names have no room.
+/// Breaks: go past the length where no piece is long enough to leave by itself, or give a review where not even a line for each
+/// file has room.
 #[test]
 fn many_small_files_fit_too() -> Outcome {
     let names: Vec<String> = (0..300).map(|at| format!("src/f{at}.rs")).collect();
@@ -280,17 +282,15 @@ fn many_small_files_fit_too() -> Outcome {
     });
     let files: Vec<_> = files.collect();
     let change = Change::of(&[&[("a.md", Some("a\n".to_owned()))], &files])?;
-    for left in [60_000, 10_000] {
-        let given = change.given(1, left, None)?;
-        assert!(given.text.len() <= left, "{} of {left}", given.text.len());
-        let named = given.text.matches("new, all of it").count();
-        let standing = given.text.matches("diff --git").count();
-        let more = given.text.split("\n").find_map(|line| {
-            let count = line.split_once(" files more, which have no room here by name");
-            count?.0.parse::<usize>().ok()
-        });
-        assert_eq!(named + standing + more.unwrap_or_default(), 300, "{left}");
-    }
+    let given = change.given(1, 60_000, None)?;
+    assert!(given.text.len() <= 60_000, "{}", given.text.len());
+    let named = given.text.matches("new, all of it").count();
+    let standing = given.text.matches("diff --git").count();
+    assert_eq!(named + standing, 300);
+    let refused = change.given(1, 10_000, None).err().ok_or("it is given")?;
+    let refused = refused.to_string();
+    assert!(refused.contains("too huge for a review"), "{refused}");
+    assert!(refused.contains("It touches 300 files"), "{refused}");
     Ok(())
 }
 
@@ -462,7 +462,7 @@ fn a_piece_has_the_name_of_what_holds_it() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take the names off the end of the list, whatever they stand for; or give no command for those that went.
+/// Breaks: take the names off the end of the list, whatever they stand for.
 #[test]
 fn many_small_files_hide_no_large_one() -> Outcome {
     let names: Vec<String> = (0..1_500).map(|at| format!("a/f{at}.md")).collect();
@@ -471,17 +471,11 @@ fn many_small_files_hide_no_large_one() -> Outcome {
     let mut files: Vec<_> = files.collect();
     files.push(("z/keys.rs", Some(function("signs", 300, "signs"))));
     let change = Change::of(&[&[("a.txt", Some("a\n".to_owned()))], &files])?;
-    let given = change.given(1, 20_000, None)?;
+    let given = change.given(1, 120_000, None)?;
     let text = &given.text;
-    assert!(text.len() <= 20_000, "{}", text.len());
+    assert!(text.len() <= 120_000, "{}", text.len());
     assert!(text.contains("z/keys.rs"), "{text}");
     assert!(text.contains("fn signs()"), "{text}");
-    let (_, lists) = text
-        .split_once("no room here by name: `git ")
-        .ok_or("none")?;
-    let (lists, _) = lists.split_once('`').ok_or("no end")?;
-    let words: Vec<&str> = lists.split(' ').collect();
-    assert!(change.path.run(&words).contains("1501 files changed"));
     Ok(())
 }
 

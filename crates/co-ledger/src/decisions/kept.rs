@@ -48,12 +48,16 @@ impl KeptLedger {
         }
     }
 
+    /// How the log of `store` stands now; none where there is none.
+    pub fn stamp(store: &ReadStore) -> Result<Option<FileStamp>, StoreError> {
+        let path = store.root().join(Line::FOLDER).join(CURRENT);
+        FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })
+    }
+
     /// The decisions as the log holds them now. The file is stamped before it is read, so a line written meanwhile has
     /// the next call read it again.
     pub fn read(&self) -> Result<ReadLedger, LogError> {
-        let path = self.store.root().join(Line::FOLDER).join(CURRENT);
-        let stamp =
-            FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
+        let stamp = KeptLedger::stamp(&self.store)?;
         let mut kept = self.read.lock().whole();
         if let Some(read) = kept.as_ref().filter(|read| read.stamp == stamp) {
             return Ok(read.clone());

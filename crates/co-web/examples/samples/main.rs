@@ -575,6 +575,7 @@ impl Company {
         fs::create_dir(company.home.path().join("build"))?;
         company.set("page.toml", "unnamed = []\n")?;
         company.set("projects.toml", "shop = [\"acme/shop\"]\n")?;
+        company.set("routing.toml", &Build::compiled().text("routing.toml")?)?;
         company.hire(members)?;
         Ok(company)
     }
@@ -771,6 +772,7 @@ impl Company {
             task: None,
             source: "chat:1".parse()?,
             supersedes: None,
+            owes_word: false,
             reach: Some(Reach::of(level, Ends::Task)?),
             word: None,
             message: None,
@@ -1003,6 +1005,7 @@ impl Company {
     fn plan(&self, room: &Arc<Room>) -> Outcome<Rows> {
         let route = TaskPlan {
             questions: room.clone(),
+            build: self.build(),
             staff: self.staff(),
             screens: self.screens(),
             store: Arc::clone(self.store().reading()),

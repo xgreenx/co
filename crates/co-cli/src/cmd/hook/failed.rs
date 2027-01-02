@@ -189,9 +189,13 @@ impl FailedHook {
             error: input.error,
         });
         let now = ctx.company.now();
-        let mut taker = Home::of_env()
-            .ok()
-            .and_then(|home| Taker::of((&input.whose, call.as_ref()), &home, now));
+        let mut taker = Home::of_env().ok().and_then(|home| {
+            Taker::of(
+                (&input.whose, call.as_ref()),
+                (&home, ctx.company.env()),
+                now,
+            )
+        });
         let mut is_read = true;
         // A subagent's turn is not the conversation's.
         if let (Some(taker), None) = (&mut taker, &whose) {

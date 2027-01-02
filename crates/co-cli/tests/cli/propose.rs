@@ -235,6 +235,7 @@ impl Member {
                 task: task.map(str::to_owned),
                 source: format!("chat:{n}").parse().expect("a source"),
                 supersedes: None,
+                owes_word: false,
                 reach: None,
                 keeps: None,
                 wanted: None,

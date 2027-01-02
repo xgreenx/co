@@ -46,6 +46,7 @@ mod closures;
 mod deeds;
 pub mod facts;
 mod fate;
+mod groups;
 mod lent;
 mod names;
 mod order;
@@ -59,6 +60,7 @@ mod unnamed;
 pub use answer::{
     Answer,
     Found,
+    Gone,
     Meant,
     NotRead,
     Outcome,
@@ -72,6 +74,7 @@ pub use facts::{
     Unseen,
     Why,
 };
+pub use groups::Groups;
 pub use program::Program;
 pub use run::Refused;
 pub use text::{

@@ -10,6 +10,7 @@ use self::{
     decision::{
         Added,
         DecisionCommand,
+        PutDifferences,
     },
     gripes::{
         GripeArgs,
@@ -34,6 +35,7 @@ use co_core::{
     Build,
     ClosedTasks,
     Config,
+    DecisionId,
     Home,
     IfThere as _,
     MANAGER,
@@ -326,6 +328,15 @@ impl Command for LedgerArgs {
                 })
                 .collect()
         };
+        // Puts each difference from `order` that the owner was not asked about yet.
+        let put = |order: DecisionId, task: Option<&TaskId>| {
+            PutDifferences {
+                store: company.reader()?,
+                daemon: company.daemon(),
+                task,
+            }
+            .put(&[order])
+        };
         let printed = match self {
             LedgerArgs::Decision(DecisionCommand::Add(add)) => {
                 let recorded = match add.run(
@@ -346,11 +357,23 @@ impl Command for LedgerArgs {
                 let mut printed = recorded.to_string();
                 printed.push_str(&built(recorded.planned.as_ref())?);
                 printed.push_str(&told(recorded.notices()));
+                if recorded.word.is_some() {
+                    printed.push_str(&put(recorded.decision.id, None)?);
+                }
                 printed
             }
             LedgerArgs::Decision(DecisionCommand::Work(work)) => {
                 let worked = work.run(&writes()?, || company.new_pin())?;
-                format!("{worked}{}", built(worked.planned.as_ref())?)
+                let mut printed = format!("{worked}{}", built(worked.planned.as_ref())?);
+                if worked.word.is_some() {
+                    printed.push_str(&put(worked.decision.id, None)?);
+                }
+                printed
+            }
+            LedgerArgs::Decision(DecisionCommand::Word(word)) => {
+                let given = word.run(&writes()?)?;
+                let told = given.map(|given| given.to_string());
+                told.unwrap_or_default() + &put(word.id, word.task.as_ref())?
             }
             LedgerArgs::Decision(DecisionCommand::Confirm(confirm)) => {
                 confirm.run(&writes()?)?

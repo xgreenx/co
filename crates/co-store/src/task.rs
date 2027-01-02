@@ -1839,14 +1839,15 @@ impl Task {
     }
 
     /// Each point that a row would build otherwise than the owner said, with its row and the question that asks him; none
-    /// where he was not asked yet.
+    /// where he was not asked yet. One that is a difference from his order is asked there, and is left out.
     pub fn points_changed(
         &self,
     ) -> impl Iterator<Item = (&str, PointId, Option<QuestionId>)> {
         self.points.iter().flat_map(|(row, points)| {
             let changed = points
                 .iter()
-                .filter(|(_, said)| said.answered.answer.proposed().is_some());
+                .filter(|(_, said)| said.answered.answer.proposed().is_some())
+                .filter(|(_, said)| said.difference.is_none());
             changed.map(move |(point, said)| (row.as_str(), *point, said.asked))
         })
     }

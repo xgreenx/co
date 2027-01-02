@@ -26,6 +26,7 @@ struct RolesFile {
 #[derive(Default, Deserialize)]
 struct Common {
     compact_at: Option<u64>,
+    review_compact_at: Option<u64>,
 }
 
 /// Why `roles.toml` is refused as a whole.
@@ -45,6 +46,11 @@ pub(crate) enum BadRoles {
         "`compact_at` of role {0} needs one in `[common]`, which every session starts with"
     )]
     Alone(String),
+    /// A review's number, with none for the others or a smaller one.
+    #[error(
+        "`review_compact_at` of `[common]` is {0}: it needs a `compact_at` there, which is no larger"
+    )]
+    Review(u64),
     /// A role's own number so small that a compaction would leave the conversation above it.
     #[error("`compact_at` of role {role} is {own}: {least} tokens or more", least = Compaction::LEAST)]
     SmallOwn {
@@ -63,6 +69,8 @@ pub(crate) struct Roles {
     pub(crate) names: RoleNames,
     /// The context in tokens at which a session compacts itself; none leaves it to Claude Code.
     pub(crate) compact_at: Option<u64>,
+    /// The same for one that holds a review; none leaves it at that of every session.
+    pub(crate) review_compact_at: Option<u64>,
 }
 
 impl TryFrom<RolesFile> for Roles {
@@ -71,6 +79,12 @@ impl TryFrom<RolesFile> for Roles {
     fn try_from(RolesFile { common, role }: RolesFile) -> Result<Roles, BadRoles> {
         if let Some(small) = common.compact_at.filter(|&at| at < Compaction::LEAST) {
             return Err(BadRoles::Small(small));
+        }
+        let of_review = common.review_compact_at;
+        if let Some(review) =
+            of_review.filter(|&at| common.compact_at.is_none_or(|all| at < all))
+        {
+            return Err(BadRoles::Review(review));
         }
         for (key, prompt) in &role {
             match (prompt.compact_at, common.compact_at) {
@@ -92,6 +106,7 @@ impl TryFrom<RolesFile> for Roles {
             role,
             names,
             compact_at: common.compact_at,
+            review_compact_at: common.review_compact_at,
         })
     }
 }
@@ -120,14 +135,16 @@ impl RolePrompt {
     }
 }
 
-/// When the conversations of a role are compacted, in tokens of context: by Claude Code at the window, later for a role
-/// with a higher size of its own, and by co for one with a lower size.
+/// When the conversations of a role are compacted, in tokens of context: by Claude Code at the window, in the middle of a turn
+/// too, later for a role with a higher size of its own or for a review, and by co for a role with a lower size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Compaction {
     /// The window every session starts with, whatever its role.
     pub window: u64,
-    /// The size a conversation of the role is compacted at. One of a review keeps the window where this is smaller.
+    /// The size a conversation of the role is compacted at.
     pub at: u64,
+    /// The size of one that holds a review, which has room for the whole change: never smaller than the window or the role's.
+    pub review: u64,
 }
 
 impl Compaction {
@@ -135,6 +152,14 @@ impl Compaction {
     pub const VARIABLE: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
     /// The smallest window that Claude Code takes from it.
     pub const LEAST: u64 = 100_000;
+
+    /// The same for a conversation that holds a review.
+    pub fn of_review(self) -> Compaction {
+        Compaction {
+            at: self.review,
+            ..self
+        }
+    }
 
     /// The size at which Claude Code compacts one, in the middle of a turn too. What co begins at a lower size waits for the
     /// end of a turn.
@@ -147,20 +172,29 @@ impl Compaction {
         tokens >= self.by_claude() / 10 * 9
     }
 
-    /// Whether a compaction that Claude Code begins at `tokens` waits: only for a role with a size above the window. One
-    /// that begins under half the window comes from a model with a smaller context, which would overflow.
-    pub fn waits(&self, tokens: u64) -> bool {
-        self.at > self.window && (self.window / 2..self.at).contains(&tokens)
+    /// Whether what a conversation of about `tokens` is for decides when it is compacted: one of a review goes on where one of
+    /// work does not.
+    pub fn goes_by_use(&self, tokens: u64) -> bool {
+        self.review > self.at && self.fills_window(tokens)
     }
 
-    /// Whether co begins them, between two turns: only for a role with a size under the window.
-    pub fn is_by_co(&self) -> bool {
-        self.at < self.window
+    /// Whether a compaction that Claude Code begins waits: only for a size above the window, of which the last call `read` less.
+    /// Claude Code counts what came since too and begins some ten thousand tokens under the window. Where the conversation, of
+    /// `about` so many, does not fill the window, the compaction comes from a model with a smaller context, which would overflow.
+    pub fn waits(&self, read: u64, about: u64) -> bool {
+        self.at > self.window && read < self.at && self.fills_window(about)
     }
 
-    /// Whether co begins one at `tokens`.
+    /// Whether `tokens` are as many as a conversation holds that Claude Code compacts for its window: three quarters of it, which
+    /// leaves room for a wrong estimate.
+    fn fills_window(&self, tokens: u64) -> bool {
+        tokens >= self.window / 4 * 3
+    }
+
+    /// Whether co begins one at `tokens`, between two turns: for a role with a size under the window, and for a session that
+    /// started with a larger window than the settings name now.
     pub fn is_due(&self, tokens: u64) -> bool {
-        self.is_by_co() && tokens > self.at
+        tokens > self.at
     }
 }
 

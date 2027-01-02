@@ -14,6 +14,7 @@ use co_core::{
     At,
     CompanySession,
     DecisionId,
+    DifferenceId,
     MANAGER,
     OneLine as _,
     QuestionId,
@@ -118,6 +119,10 @@ pub struct OwnersAnswer<'a> {
     pub put: Option<&'a Put>,
     /// The decision it replaces, which was in force when the question was asked.
     pub replaces: Option<DecisionId>,
+    /// Whether it is one of the answers that the question offered.
+    pub chosen: bool,
+    /// The difference from an order that the question puts.
+    pub difference: Option<DifferenceId>,
     /// The word.
     pub said: &'a Said,
 }
@@ -292,6 +297,14 @@ impl Placed {
     }
 }
 
+/// What sets a question that goes straight to the owner apart from others.
+pub(crate) struct Apart {
+    /// What makes it the owner's, where neither its answers nor its asker does.
+    pub(crate) his: Option<His>,
+    /// The difference from an order that it asks about.
+    pub(crate) difference: Option<DifferenceId>,
+}
+
 impl Questioning {
     /// Puts `open` on the owner's list for a manager, in the write that takes it from the members.
     pub(crate) fn to_owner(
@@ -321,6 +334,25 @@ impl Questioning {
         ask: Asking,
         his: Option<His>,
     ) -> Result<Placed, Refusal> {
+        self.straight_about(
+            by,
+            scene,
+            ask,
+            Apart {
+                his,
+                difference: None,
+            },
+        )
+    }
+
+    /// The same, with what sets the question `Apart`: refused where one about its difference is out already.
+    pub(crate) fn straight_about(
+        &self,
+        by: &answer::Asking,
+        scene: &Scene,
+        ask: Asking,
+        Apart { his, difference }: Apart,
+    ) -> Result<Placed, Refusal> {
         let put = ToOwner {
             advice: ask.because.clone().unwrap_or_default(),
             details: ask.owner.as_deref().cloned().unwrap_or_default(),
@@ -329,13 +361,21 @@ impl Questioning {
         };
         let at = self.now();
         let me = by.member.as_str();
-        let question = ask.asked(QuestionId::after(0), me, at);
+        let question = Question {
+            difference,
+            ..ask.asked(QuestionId::after(0), me, at)
+        };
         let mut listing = self.listing(scene, &question, put)?;
         listing.details.his = his;
         let mut others = scene.holding(MANAGER);
         others.retain(|manager| manager != me);
         let others = self.reachable(scene, others);
         self.append(|mailroom| {
+            let out = difference
+                .and_then(|one| mailroom.questions().about_difference(one));
+            if let Some((difference, out)) = difference.zip(out) {
+                return Err(Refusal::new(format!("{out} asks about {difference} already")));
+            }
             let question = Question {
                 id: mailroom.questions().next(),
                 ..question
@@ -714,6 +754,8 @@ impl Questioning {
             settles: &one.settles,
             put: put.as_ref(),
             replaces: one.replaces,
+            chosen: one.chosen,
+            difference: one.difference,
             said: &said,
         })?;
         let decided = Decided {

@@ -661,6 +661,20 @@ impl CallBoard {
             .map(change)
     }
 
+    /// The review that `member` reads, and its seat: the one taken last, where a lead reads several.
+    fn held(&self, member: &str) -> Option<(ChangeName, OpenSeat)> {
+        let followed = self.followed.lock().whole();
+        let seats = followed
+            .iter()
+            .flat_map(|(change, one)| one.seats.iter().map(move |seat| (change, seat)));
+        let own = seats.filter(|(_, seat)| {
+            seat.to.as_deref() == Some(member)
+                && matches!(seat.act, Some(Act::Review { .. }))
+        });
+        let (change, seat) = own.max_by_key(|(_, seat)| seat.since)?;
+        Some((change.clone(), seat.clone()))
+    }
+
     /// What `change` makes of the open seat that `member` may take and `fits` lets through: one that a message waits at, by
     /// `asked`, else the one that has waited longest; none where there is none. Nobody holds two seats of one request.
     fn oldest<T>(
@@ -896,6 +910,16 @@ impl Route for HearRoute {
     type Answer = Option<String>;
 }
 
+/// Where a member's chat goes on with a review.
+struct Stands {
+    /// What the member does, by the name that its conversation is kept under.
+    action: Action,
+    /// Since when the member has it.
+    since: At,
+    /// Whether that is another conversation, once the turn is over.
+    moves: bool,
+}
+
 /// Why no seat was given.
 #[derive(Debug, Error)]
 pub enum NotTaken {
@@ -930,11 +954,6 @@ pub enum NotTaken {
         .0.task, .0.row
     )]
     RowAhead(Subtask),
-    /// The caller has had the seat for longer already.
-    #[error(
-        "you asked for more time on {0} once: give your verdict, or its role takes the seat"
-    )]
-    Longer(ChangeName),
     /// What the conversation was begun for, or who has what, did not read.
     #[error("{0}")]
     Unread(Refusal),
@@ -1222,32 +1241,32 @@ impl SeatTakes {
                 session: member.to_owned(),
                 group,
             };
-            let is_there = goes_there
-                && self.is_there(member, &assigned).map_err(NotTaken::Unread)?;
-            let has = self.once(&assigned).map_err(NotTaken::Unread)?;
-            let moves = goes_there
-                && !is_there
-                && has.as_ref().is_some_and(|has| has.goes.is_some());
-            let since = has.as_ref().map_or(assigned.at, |has| has.since);
-            let action = has.map_or_else(|| assigned.action.clone(), |has| has.kept_by);
+            let Stands {
+                action,
+                since,
+                moves,
+            } = self
+                .stands(goes_there, &assigned)
+                .map_err(NotTaken::Unread)?;
             if moves {
                 self.writes(assigned, "assigned")?;
             }
             // The time for a review counts once it is read, not for the way there.
             let arrives = !moves && goes_there && self.arrived(member, since);
-            if !writes
-                && !moves
-                && !arrives
-                && self.board.longer(change, member) == Some(false)
-            {
-                return Err(NotTaken::Longer(change.clone()));
-            }
+            // No take is refused for the time: the chat may have lost the change to a compaction.
+            let said = if arrives || writes {
+                Words::told(text, &brief)
+            } else if !moves && self.board.longer(change, member) == Some(false) {
+                format!(
+                    "{change} stays yours, for no more time than you had: you asked for more once. Give your verdict, or its role \
+                     takes the seat."
+                )
+            } else {
+                format!("{change} stays yours.")
+            };
             return Ok(Taken {
                 change: change.clone(),
-                said: match arrives || writes {
-                    true => Words::told(text, &brief),
-                    false => format!("{change} stays yours."),
-                },
+                said,
                 reads,
                 action: Some(action),
                 moves,
@@ -1279,7 +1298,15 @@ impl SeatTakes {
                 return Err(NotTaken::Nothing);
             };
             let next = || change.pull_request().and_then(|pr| self.movers.mover(pr));
-            if let Some(mut shut) = self.board.shut(&change, next) {
+            let shut = self.board.shut(&change, next);
+            if matches!(shut, None | Some(Shut::Reviewed { .. } | Shut::Changes(_)))
+                && let Some(taken) = self
+                    .judged(member, goes_there, &change)
+                    .map_err(NotTaken::Unread)?
+            {
+                return Ok(taken);
+            }
+            if let Some(mut shut) = shut {
                 if shut == Shut::Over
                     && let Some(tasks) = self.shared(&change).map_err(NotTaken::Unread)?
                 {
@@ -1334,6 +1361,101 @@ impl SeatTakes {
             action: Some(has.map_or(action, |has| has.kept_by)),
             moves,
         })
+    }
+
+    /// Where the chat of the member goes on with the review whose seat `assigned` gives. `goes_there` where it is one that is
+    /// exchanged.
+    fn stands(&self, goes_there: bool, assigned: &Assigned) -> Result<Stands, Refusal> {
+        let is_there = goes_there && self.is_there(&assigned.session, assigned)?;
+        let has = self.once(assigned)?;
+        let goes = has.as_ref().is_some_and(|has| has.goes.is_some());
+        Ok(Stands {
+            since: has.as_ref().map_or(assigned.at, |has| has.since),
+            action: has.map_or_else(|| assigned.action.clone(), |has| has.kept_by),
+            moves: goes_there && !is_there && goes,
+        })
+    }
+
+    /// The review of `change` whose newest commit `member` gave its verdict on, where no seat of its role waits: it has the change
+    /// to read once more, and no seat. None for a chat that `goes_there`, to each piece in its own conversation, and runs another one now.
+    fn judged(
+        &self,
+        member: &str,
+        goes_there: bool,
+        change: &ChangeName,
+    ) -> Result<Option<Taken>, Refusal> {
+        let act = Act::Review {
+            change: change.clone(),
+            seat: None,
+        };
+        let action = self.action(member, act)?;
+        let subject = change.subject();
+        let is_given = self.staff.read(|index, roster| {
+            let task = index.task_of(&subject).ok().flatten();
+            let given = task.is_some_and(|task| {
+                let thread = task.thread(&subject);
+                let judged = || {
+                    thread
+                        .iter()
+                        .rev()
+                        .filter(|entry| entry.verdict().is_some())
+                };
+                let own = judged().find(|entry| entry.event.session == member);
+                // The newest verdict of all is at the newest commit that anybody judged.
+                own.zip(judged().next())
+                    .is_some_and(|(own, newest)| own.sha() == newest.sha())
+            });
+            let running = roster.running.get(member).map(|one| &one.conversation);
+            let knows =
+                running.is_some_and(|one| roster.known_to(member, one).contains(&action));
+            given && (!goes_there || knows)
+        })?;
+        let followed = self.board.seats(change).unwrap_or_default();
+        let waits = followed
+            .seats
+            .iter()
+            .any(|seat| action.role.is_in(&seat.group));
+        Ok((is_given && !waits).then(|| Taken {
+            change: change.clone(),
+            said: format!(
+                "Your verdict on {change} is recorded, and no review of it waits for you. Hand in again only where you judge \
+                 otherwise now."
+            ),
+            reads: Scope::Whole,
+            action: Some(action),
+            moves: false,
+        }))
+    }
+
+    /// The review that the member of `asking` has the seat of now and reads in the conversation that `runs` tells, as its take
+    /// gave it: none without one. Nothing of the seat changes.
+    pub fn held(
+        &self,
+        asking: &Asking,
+        runs: &dyn TellsConversation,
+    ) -> Result<Option<Taken>, Refusal> {
+        let member = asking.member.as_str();
+        let Some((change, seat)) = self.board.held(member) else {
+            return Ok(None);
+        };
+        let Some(act) = seat.act else {
+            return Ok(None);
+        };
+        let assigned = Assigned {
+            at: seat.since,
+            action: self.action(member, act)?,
+            session: member.to_owned(),
+            group: seat.group,
+        };
+        let goes_there = self.is_exchanged(member, runs)?;
+        let Stands { action, moves, .. } = self.stands(goes_there, &assigned)?;
+        Ok((!moves).then(|| Taken {
+            change,
+            said: Words::told(seat.text, &seat.words.brief),
+            reads: seat.words.reads(seat.last.as_deref() == Some(member)),
+            action: Some(action),
+            moves,
+        }))
     }
 
     /// Opens the seat of `change` that `member` has to its role again, without the ask of it.

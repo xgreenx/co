@@ -84,7 +84,6 @@ pub use block::{
 pub use by_name::{
     ByName,
     Level,
-    Taken,
     ToldCode,
     Wanted,
 };
@@ -1257,7 +1256,16 @@ impl Head<'_> {
         };
         let texts = at.texts(Left::reads(&files)).map_err(Refusal::of)?;
         let most = room.length.bytes().saturating_sub(room.taken + FRAME);
-        Ok(Left::of(files, &texts, prints, held, most))
+        let count = files.len();
+        Left::of(files, &texts, prints, held, most).ok_or_else(|| {
+            Refusal::new(format!(
+                "it is too huge for a review. It touches {count} files, and a review of {} tokens has no room for a line on each. So \
+                 this tool can't be used for it: hand in no verdict, and tell the team lead by `co msg send {}#team-lead --ask \
+                 --body-file -`",
+                room.length.tokens_in(room.length.bytes()),
+                self.pr
+            ))
+        })
     }
 
     /// What the first lines say of a change of `own` bytes with its other texts, of which something `left` for the length.
@@ -1374,8 +1382,7 @@ impl Head<'_> {
         }
     }
 
-    /// The command that prints the file at `path`: of code that has an index its `lines`, or where none are given all of a short
-    /// one and the outline of a long one.
+    /// The command that prints the file at `path`: its `lines`, or where none are given all of it.
     /// The change named the file, so the shell gets it as one word; none where it can't be one.
     fn prints(&self, path: &str, lines: Option<&str>) -> Option<String> {
         let lines = lines.map(|lines| format!(":{lines}"));

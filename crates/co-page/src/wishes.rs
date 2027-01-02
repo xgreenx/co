@@ -164,7 +164,7 @@ impl Serves for WishList {
         let places = self.staff.read(|index, _| Places::of(index))?;
         let plans = Plans::of(&self.store, cells.iter().flat_map(|cell| tasks(cell)));
         let sources = Sources {
-            now: RowsNow::of(&self.store, &self.staff, &*self.questions)?,
+            now: RowsNow::of(&self.store, &self.staff, &*self.questions, &self.build)?,
             plans,
             places,
         };

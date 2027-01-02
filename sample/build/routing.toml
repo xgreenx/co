@@ -2,6 +2,9 @@
 asks_split = false
 # Whether a new row of a plan comes with the steps in which it is built; one without them is then offered to nobody.
 asks_steps = false
+# Whether an order of the owner's gets a place for each of its sentences, and each row that builds it says first what will
+# be otherwise than the words.
+asks_word = false
 # The members that hear of their next piece of work as a turn ends: a list of names and roles, or "all".
 next_piece = []
 # The points of open rows that a member should come to with a take. Without the line it is five too.

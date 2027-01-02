@@ -30,6 +30,7 @@ use crate::{
         Rewrite,
     },
     split::SplitAnswer,
+    worded::WordAnswer,
 };
 
 /// What is written of one row.
@@ -120,6 +121,7 @@ impl Company<'_> {
         task: &TaskId,
         row: RowWrite<'_>,
         split: SplitAnswer<'_>,
+        word: WordAnswer<'_>,
     ) -> Result<Planned, CompanyError> {
         let store = self.store;
         let steps = row.steps.map(|steps| RowList {
@@ -135,6 +137,7 @@ impl Company<'_> {
             base: None,
             same: &[],
             split,
+            word,
             steps: steps.as_slice(),
         };
         let file_now = store.text(task.as_str(), file)?;

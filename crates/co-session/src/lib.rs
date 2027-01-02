@@ -20,6 +20,7 @@ mod context;
 pub mod conversation;
 pub mod course;
 pub mod cuts;
+pub mod in_view;
 pub mod last;
 mod loose;
 pub mod mark;
@@ -39,4 +40,7 @@ pub mod typed;
 
 pub use added::Added;
 pub use content::Content;
-pub use context::Call;
+pub use context::{
+    Call,
+    ContextSize,
+};

@@ -43,6 +43,7 @@ use co_review::{
         Taker,
         Takes as _,
     },
+    worded::WordAnswer,
 };
 use co_store::{
     Row,
@@ -156,7 +157,7 @@ impl Case {
     ) -> Result<Designed, CompanyError> {
         let mut co = self.desk.co(key);
         let design = co.merged_design(&self.github, &self.menu(), request)?;
-        co.takes_design(&self.menu(), &design)
+        co.takes_design(&self.menu(), &design, WordAnswer::Missing)
     }
 
     fn plan(&self) -> Vec<String> {

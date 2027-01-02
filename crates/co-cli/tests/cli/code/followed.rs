@@ -52,6 +52,20 @@ struct Input<'a> {
     /// How long the call took.
     #[serde(skip_serializing_if = "Option::is_none")]
     duration_ms: Option<u64>,
+    /// What the mod of the session tells `co hook bring`, and `co hook brought`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    held: Option<&'a [PathBuf]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    window: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    files: Option<&'a [PathBuf]>,
+}
+
+/// An answer that the mod puts into the conversation.
+#[derive(Deserialize)]
+struct Brought {
+    file: PathBuf,
+    text: String,
 }
 
 #[derive(Default, Serialize)]
@@ -127,6 +141,8 @@ struct Chat<'w> {
     world: &'w World,
     name: &'w str,
     shown: &'w str,
+    /// The conversation whose answers the session's mod says that it brings; empty for none.
+    carries: &'w str,
 }
 
 impl<'w> Chat<'w> {
@@ -137,6 +153,7 @@ impl<'w> Chat<'w> {
             world,
             name: Asks::NAME,
             shown: "30000",
+            carries: "",
         };
         chat.prompted()?;
         Ok(chat)
@@ -145,7 +162,8 @@ impl<'w> Chat<'w> {
     fn command(&self, mut command: Command) -> Command {
         command
             .env("CLAUDE_CODE_SESSION_ID", self.name)
-            .env("CO_OUTPUT_SHOWN", self.shown);
+            .env("CO_OUTPUT_SHOWN", self.shown)
+            .env("CO_CARRIES", self.carries);
         command
     }
 
@@ -199,8 +217,8 @@ impl<'w> Chat<'w> {
         Ok(fs::write(path, serde_json::to_string(&waiting)?)?)
     }
 
-    /// What the hook `name` adds for `input`.
-    fn hook(&self, name: &str, input: Input<'_>) -> Outcome<Added> {
+    /// What the command `name` of the hooks prints for `input`.
+    fn says(&self, name: &str, input: Input<'_>) -> Outcome<Vec<u8>> {
         let transcript = Asks(self.world).transcript();
         let input = Input {
             session_id: self.name,
@@ -216,12 +234,50 @@ impl<'w> Chat<'w> {
         let mut stdin = hook.stdin.take().ok_or("no standard input")?;
         stdin.write_all(&serde_json::to_vec(&input)?)?;
         drop(stdin);
-        let said = hook.wait_with_output()?.stdout;
+        let done = hook.wait_with_output()?;
+        assert!(done.status.success(), "co hook {name}: {}", done.status);
+        Ok(done.stdout)
+    }
+
+    /// What the hook `name` adds for `input`.
+    fn hook(&self, name: &str, input: Input<'_>) -> Outcome<Added> {
+        let said = self.says(name, input)?;
         if said.is_empty() {
             return Ok(Added::default());
         }
         let said: Said = serde_json::from_slice(&said)?;
         Ok(said.hook_specific_output)
+    }
+
+    /// What the mod of the session gets behind a call of `line`, where it holds `held` and the conversation may hold `window` tokens.
+    fn brings(
+        &self,
+        line: &str,
+        agent_id: Option<&str>,
+        (held, window): (&[PathBuf], usize),
+    ) -> Outcome<Vec<Brought>> {
+        let input = Input {
+            agent_id,
+            hook_event_name: "PostToolUse",
+            tool_name: "Bash",
+            tool_use_id: "toolu_1",
+            tool_input: Typed { command: line },
+            held: Some(held),
+            window: Some(window),
+            ..Input::default()
+        };
+        Ok(serde_json::from_slice(&self.says("bring", input)?)?)
+    }
+
+    /// Tells that a request carried `files`.
+    fn carried(&self, files: &[PathBuf]) -> Outcome {
+        let input = Input {
+            hook_event_name: "PostToolUse",
+            files: Some(files),
+            ..Input::default()
+        };
+        self.says("brought", input)?;
+        Ok(())
     }
 
     fn prompted(&self) -> Outcome<Added> {
@@ -277,8 +333,13 @@ impl<'w> Chat<'w> {
 
 /// A function of `long` bytes in `src/long.rs`.
 fn with_long(long: usize) -> Outcome<World> {
+    with_comment(&"x".repeat(long))
+}
+
+/// The same with this `text` in its comment.
+fn with_comment(text: &str) -> Outcome<World> {
     let world = World::new()?;
-    let text = format!("fn long() {{\n    // {}\n}}\n", "x".repeat(long));
+    let text = format!("fn long() {{\n    // {text}\n}}\n");
     fs::write(world.clone.join("src/long.rs"), text)?;
     world.keeps(&LONG)?;
     Ok(world)
@@ -339,6 +400,7 @@ fn an_answer_that_no_hook_brings_is_printed() -> Outcome {
         world: &world,
         name: Asks::NAME,
         shown: "30000",
+        carries: "",
     };
     let ran = early.runs(line)?;
     assert!(ran.stdout.contains(STOP), "{ran}");
@@ -442,12 +504,8 @@ fn an_answer_without_room_waits_for_the_next_call() -> Outcome {
 fn an_answer_longer_than_any_call_shows_blocks_no_other() -> Outcome {
     let world = with_long(60_000)?;
     let chat = Chat::open(&world)?;
-    let wide = Chat {
-        shown: "128000",
-        ..chat
-    };
     let line = "\"$CO\" code --around long; \"$CO\" code stop";
-    wide.runs(line)?;
+    chat.runs(line)?;
     let told = chat.behind(line, "", None)?.updated_tool_output.stdout;
     assert!(told.contains(STOP), "{told}");
     assert!(told.contains("fn long()"), "{told}");
@@ -461,7 +519,7 @@ fn an_answer_longer_than_any_call_shows_blocks_no_other() -> Outcome {
     assert_eq!(twice, "");
 
     let line = "\"$CO\" code --around long";
-    wide.runs(line)?;
+    chat.runs(line)?;
     let again = chat.behind(line, "", None)?.updated_tool_output.stdout;
     assert!(again.contains("fn long()"), "{again}");
     assert!(!again.contains("still the same as above"), "{again}");
@@ -479,12 +537,8 @@ fn first_lines_that_were_cut_come_again() -> Outcome {
     );
     world.keeps_with_gap(&LONG.each_ref().map(Of::written), &gap)?;
     let chat = Chat::open(&world)?;
-    let wide = Chat {
-        shown: "128000",
-        ..chat
-    };
     let line = "\"$CO\" code --around long; \"$CO\" code stop";
-    wide.runs(line)?;
+    chat.runs(line)?;
     let told = chat.behind(line, "", None)?.updated_tool_output.stdout;
     let (cut, stop) = told
         .split_once("more characters; all of the output: ")
@@ -694,5 +748,252 @@ fn what_an_answer_begins_with_is_told_once() -> Outcome {
     Asks(&world).goes_on(r#"{"type":"system","subtype":"compact_boundary"}"#)?;
     let anew = asks("\"$CO\" code Rings")?;
     assert!(anew.contains(gap), "{anew}");
+    Ok(())
+}
+
+/// Breaks: cut an answer that the mod brings; bring it twice while the mod holds it, or never again once it holds it no more; let the
+/// hook behind the same call take it too; or count it as read before a request carried it, or never.
+#[test]
+fn the_mod_of_a_session_brings_an_answer_of_any_length() -> Outcome {
+    let world = with_long(400_000)?;
+    let chat = Chat {
+        carries: Asks::NAME,
+        ..Chat::open(&world)?
+    };
+    let line = "\"$CO\" code long | tail -1";
+    chat.runs(line)?;
+    let first = chat.brings(line, None, (&[], 1_000_000))?;
+    let [one] = &first[..] else {
+        return Err(format!("{} answers", first.len()).into());
+    };
+    assert!(one.text.starts_with("The answer of `co code`:\n"));
+    assert!(one.text.contains(&"x".repeat(400_000)), "{}", one.text);
+    let held = [one.file.clone()];
+    assert!(chat.brings("ls", None, (&held, 1_000_000))?.is_empty());
+    let hook = chat.behind(line, "", None)?.updated_tool_output.stdout;
+    assert_eq!(hook, "");
+
+    // The mod was loaded anew before a request carried it.
+    let anew = chat.brings("ls", None, (&[], 1_000_000))?;
+    assert_eq!(anew.len(), 1);
+    assert!(anew[0].text.contains(&"x".repeat(400_000)));
+    chat.runs(line)?;
+    let early = chat.brings(line, None, (&held, 1_000_000))?;
+    assert!(early[0].text.contains(&"x".repeat(400_000)));
+    let files: Vec<PathBuf> = [&anew[0], &early[0]].map(|one| one.file.clone()).into();
+    chat.carried(&files)?;
+    assert!(fs::read_dir(chat.answers())?.next().is_none());
+    chat.runs(line)?;
+    let again = chat.brings(line, None, (&[], 1_000_000))?;
+    let again = &again[0].text;
+    assert!(again.contains("still the same as above"), "{again}");
+    Ok(())
+}
+
+/// Breaks: put an answer into a conversation that it ends, or leave out where its code stands; say nothing where that has no room
+/// either; tell its first lines twice once it comes again; refuse one of usual length near the end of a
+/// conversation; give a subagent's to another; or take away a file that is no answer.
+#[test]
+fn the_mod_brings_no_answer_past_the_conversation() -> Outcome {
+    let world = with_long(400_000)?;
+    let chat = Chat {
+        carries: Asks::NAME,
+        ..Chat::open(&world)?
+    };
+    let line = "\"$CO\" code long; \"$CO\" code stop";
+    chat.runs(line)?;
+    assert!(chat.brings("ls", Some("b2"), (&[], 100_000))?.is_empty());
+    let told = chat.brings(line, Some("a1"), (&[], 100_000))?;
+    let [long, stop] = &told[..] else {
+        return Err(format!("{} answers", told.len()).into());
+    };
+    assert!(long.text.contains("without the code"), "{}", long.text);
+    assert!(
+        long.text
+            .ends_with("\n- `long` src/long.rs:1-3, 400022 bytes"),
+        "{}",
+        long.text
+    );
+    assert!(!long.text.contains("xxx"));
+    // No request carried it, so it comes again.
+    let anew = chat.brings("ls", Some("a1"), (&[], 100_000))?;
+    assert_eq!(anew[0].text, long.text);
+    assert!(stop.text.contains(STOP), "{}", stop.text);
+
+    let line = "\"$CO\" code stop";
+    chat.runs(line)?;
+    let last = chat.brings(line, None, (&[], 0))?;
+    assert!(last[0].text.contains(STOP), "{}", last[0].text);
+    let main = world.clone.join("src/main.rs");
+    chat.carried(std::slice::from_ref(&main))?;
+    assert!(main.exists());
+
+    let text = "fn needle() {}\n".repeat(20_000);
+    fs::write(world.clone.join("src/main.rs"), text)?;
+    let line = "\"$CO\" code needle; \"$CO\" code src/main.rs";
+    chat.runs(line)?;
+    let held: Vec<PathBuf> = told.iter().map(|one| one.file.clone()).collect();
+    let told = chat.brings(line, Some("a1"), (&held, 100_000))?;
+    let [counted, huge] = &told[..] else {
+        return Err(format!("{} answers", told.len()).into());
+    };
+    let counted = &counted.text;
+    assert!(
+        counted.contains("\n- src/main.rs: 20000 lines"),
+        "{counted}"
+    );
+    let huge = &huge.text;
+    assert!(huge.contains("the output is too huge"), "{huge}");
+    assert!(huge.len() < 400, "{huge}");
+    Ok(())
+}
+
+/// Breaks: let a hook bring what the mod of its session does, as an answer from the background behind another tool; take the word of
+/// the session around it for its own; print the answer where no hook ran yet; or lose who reads what goes on in the background
+/// where that is the first call.
+#[test]
+fn a_hook_leaves_the_answers_to_the_mod_of_its_session() -> Outcome {
+    let world = World::new()?;
+    Asks(&world).goes_on("{}")?;
+    let chat = Chat {
+        world: &world,
+        name: Asks::NAME,
+        shown: "30000",
+        carries: Asks::NAME,
+    };
+    let line = "\"$CO\" code stop";
+    // Claude Code runs this hook as soon as the line is in the background, before the line wrote anything.
+    let gone = Response {
+        background_task_id: Some("b1"),
+        ..Response::default()
+    };
+    assert_eq!(
+        chat.answered(line, None, gone)?.updated_tool_output.stdout,
+        ""
+    );
+    let ran = chat.runs(line)?;
+    assert!(ran.stdout.starts_with(FOLLOWS), "{ran}");
+    assert_eq!(chat.failed(line)?.additional_context, "");
+    assert_eq!(chat.prompted()?.additional_context, "");
+    let told = chat.brings("ls", None, (&[], 600_000))?;
+    assert!(told[0].text.contains(STOP), "{}", told[0].text);
+    chat.carried(std::slice::from_ref(&told[0].file))?;
+
+    let within = Chat {
+        carries: "5f1c-a7",
+        ..chat
+    };
+    within.runs(line)?;
+    let told = within.behind(line, "", None)?.updated_tool_output.stdout;
+    assert!(told.contains("still the same as above"), "{told}");
+    Ok(())
+}
+
+/// Breaks: reckon the room by the signs of usual code, so that one whose every sign is a token of its own goes in past the end of the
+/// conversation.
+#[test]
+fn a_text_of_many_tokens_needs_more_room() -> Outcome {
+    for (text, room) in [
+        ("aB3+".repeat(40_000), 160_000),
+        ("\u{4e02}".repeat(50_000), 150_000),
+        (" \t".repeat(80_000), 160_000),
+        (" ".repeat(2_400_000), 150_000),
+        ("7 ".repeat(80_000), 160_000),
+        ("x".repeat(160_000), 160_000),
+        ("qzkvj ".repeat(32_000), 128_000),
+    ] {
+        let world = with_comment(&text)?;
+        let chat = Chat {
+            carries: Asks::NAME,
+            ..Chat::open(&world)?
+        };
+        let line = "\"$CO\" code long";
+        for (window, is_whole) in [(room - 20_000, false), (room + 60_000, true)] {
+            chat.runs(line)?;
+            let told = chat.brings(line, Some("a1"), (&[], window))?;
+            assert_eq!(told.len(), 1);
+            assert_eq!(told[0].text.contains(&text), is_whole, "{window}");
+            chat.carried(std::slice::from_ref(&told[0].file))?;
+        }
+    }
+    Ok(())
+}
+
+/// Breaks: let each answer of usual length into a conversation without room, as many as one line asks for, or beside one that no
+/// request carried yet; keep silent that one waits; or never bring it.
+#[test]
+fn one_answer_alone_goes_past_the_room() -> Outcome {
+    let world = with_long(50_000)?;
+    let chat = Chat {
+        carries: Asks::NAME,
+        ..Chat::open(&world)?
+    };
+    let line = "\"$CO\" code long; \"$CO\" code stop";
+    chat.runs(line)?;
+    let first = chat.brings(line, Some("a1"), (&[], 0))?;
+    let [long] = &first[..] else {
+        return Err(format!("{} answers", first.len()).into());
+    };
+    assert!(long.text.contains(&"x".repeat(50_000)));
+    assert!(
+        long.text.contains("without room beside these: 1."),
+        "no word of the other"
+    );
+    let held = [long.file.clone()];
+    let none = chat.brings("ls", Some("a1"), (&held, 0))?;
+    assert!(none.is_empty());
+    chat.carried(&held)?;
+    let second = chat.brings("ls", Some("a1"), (&[], 0))?;
+    assert_eq!(second.len(), 1);
+    assert!(second[0].text.contains(STOP), "{}", second[0].text);
+    Ok(())
+}
+
+/// Breaks: show the two ends of an answer that no call shows where there is room to say where all of its code stands.
+#[test]
+fn an_answer_that_no_call_shows_names_its_places() -> Outcome {
+    let world = with_long(70_000)?;
+    let chat = Chat::open(&world)?;
+    let line = "\"$CO\" code long";
+    chat.runs(line)?;
+    let told = chat.behind(line, "", None)?.updated_tool_output.stdout;
+    assert!(
+        told.contains("\n- `long` src/long.rs:1-3, 70022 bytes"),
+        "{told}"
+    );
+    assert!(!told.contains("xxx"), "{told}");
+    let (_, file) = told
+        .split_once("and stands in ")
+        .ok_or("no word of the file")?;
+    let (file, _) = file.split_once(". So here").ok_or("no path")?;
+    assert!(fs::read_to_string(file)?.contains(&"x".repeat(70_000)));
+    Ok(())
+}
+
+/// Breaks: count a history whole where its answer has no room, or leave a commit out of what stands then.
+#[test]
+fn a_history_without_room_names_its_commits() -> Outcome {
+    let world = World::new()?;
+    world.commits(("src/long.rs", &"x".repeat(200_000)), "Make it long")?;
+    world.commits(("src/long.rs", "fn long() {}\n"), "Make it short")?;
+    let chat = Chat {
+        carries: Asks::NAME,
+        ..Chat::open(&world)?
+    };
+    // Typed in another folder, git needs the clone's.
+    let file = world.clone.join("src/long.rs");
+    let line = format!("cd / && \"$CO\" code --history {}", file.display());
+    chat.runs(&line)?;
+    let told = chat.brings(&line, Some("a1"), (&[], 60_000))?;
+    let told = &told[0].text;
+    assert!(told.contains(": Make it short\n"), "{told}");
+    assert!(told.contains(": Make it long\n"), "{told}");
+    let git = format!(
+        "`git -C {} show <commit>` prints one.",
+        world.clone.display()
+    );
+    assert!(told.contains(&git), "{git}: {told}");
+    assert!(told.contains("These are all."), "{told}");
+    assert!(!told.contains("xxx"));
     Ok(())
 }

@@ -3,8 +3,8 @@
 # `records = true` for one that may write a knowledge record.
 # `compact_at` of `[common]` is the context, in tokens, that every session compacts itself within; without it Claude Code
 # decides. A role's own `compact_at` is where its conversations are compacted: a higher one puts off what Claude Code begins,
-# and at a lower one `co` has the chat's plugin begin it between two turns. A lower one is for work alone: a review keeps that of
-# `[common]`.
+# and at a lower one `co` has the chat's plugin begin it between two turns. `review_compact_at` of `[common]`, a higher one, is
+# for a conversation that holds a review, whatever the role; without it a review keeps at least that of `[common]`.
 
 # The sample company's roles: the material each prompt is composed from, and one table per role.
 [personality]
@@ -19,6 +19,7 @@ heading = "## The kitchen, on one page"
 [common]
 read = [["a dish no recipe covers", "roles/THINKING.md"]]
 compact_at = 400000
+review_compact_at = 600000
 
 [role.manager]
 card = "project-manager"

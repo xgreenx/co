@@ -28,6 +28,7 @@ pub mod daemon;
 mod deadline;
 mod default_branch;
 pub mod details;
+mod difference;
 mod event;
 mod file_stamp;
 mod git_dir;
@@ -125,6 +126,10 @@ pub use default_branch::{
     NamedBy,
     ORIGIN_HEAD,
     ORIGIN_UNTOLD,
+};
+pub use difference::{
+    DifferenceId,
+    DifferenceIdError,
 };
 pub use event::{
     ActGranted,
@@ -313,6 +318,8 @@ pub use point::{
     PointAnswerError,
     PointId,
     PointIdError,
+    PointSays,
+    SaidPoint,
 };
 pub use pr_state::{
     PrState,

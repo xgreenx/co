@@ -39,6 +39,7 @@ use co_ledger::{
         KeptLedger,
         Ledger,
         Mark,
+        OrderWords,
         Saying,
         Source,
     },
@@ -76,7 +77,9 @@ use co_messages::{
 use co_store::{
     Mover,
     Movers,
+    OrderWord,
     Row,
+    Wait,
     Waits as RowWaits,
     action::Action,
     order::Subtask,
@@ -108,7 +111,7 @@ use co_store::{
         Step,
         Task,
         TaskFile,
-        Tasks as _,
+        Tasks,
     },
 };
 use jiff::{
@@ -202,6 +205,7 @@ impl Answer<NextRoute> for Nexts {
             store: &self.store,
             staff: Some(&self.staff),
             limits: &set.limits,
+            asks_word: set.config.routing.asks_word,
             told: Some(told.by(&set.config)),
             movers: Some(&*self.movers),
             conflicts: conflicts.as_ref().ok(),
@@ -403,6 +407,29 @@ impl fmt::Display for Unsaid {
     }
 }
 
+/// An order of the owner's with sentences that have no place yet: what becomes of them is not said, or a further decision was to
+/// take them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unplaced {
+    /// The order.
+    pub order: DecisionId,
+    /// The numbers of the sentences.
+    pub sentences: Vec<usize>,
+}
+
+impl fmt::Display for Unplaced {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Unplaced { order, sentences } = self;
+        let numbers: Vec<String> = sentences.iter().map(ToString::to_string).collect();
+        write!(
+            f,
+            "{order}, sentences {}: `co decision word {order}` with `--settled`, `--no-wish` or `--not-built`, or a feature that \
+             builds them by `co decision work`. `co decision show {order}` has the words",
+            numbers.join(", ")
+        )
+    }
+}
+
 /// A line of the owner's words in a task's intake that no decision holds, and that two people did not call plain.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Undecided {
@@ -596,6 +623,12 @@ pub struct Next {
     /// The open rows that it took and that wait for nothing but its own question to the owner about a point.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resting: Vec<Resting>,
+    /// The rows of the tasks it leads that rest until the word on the owner's orders behind them is whole.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unworded: Vec<Resting>,
+    /// For a manager: the owner's orders with a sentence that has no place.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unplaced: Vec<Unplaced>,
     /// The researches of its role where a question waits that nobody works on, while it is free for one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unanswered: Vec<Action>,
@@ -815,6 +848,8 @@ pub struct Reads<'r> {
     pub staff: Option<&'r KeptStaff>,
     /// What the members never take, which says who is off.
     pub limits: &'r StaffLimits,
+    /// Whether the company's settings ask for a word on the owner's orders.
+    pub asks_word: bool,
     /// What GitHub last told of the open requests, with the settings that tell which reviews each needs.
     pub told: Option<ToldBy<'r>>,
     /// Whose move each open request waits for; none where nobody judges them.
@@ -1024,7 +1059,23 @@ impl Next {
             .filter_map(|task| task.id.parse().ok())
             .collect();
         let questions = (reads.questions)(ids)?;
-        (next.own, next.resting) = around.own(&tasks, member, &questions)?;
+        // Without the decisions nobody knows which row rests, so none is named.
+        let none = Ledger::default();
+        let words = reads.ledger.map(|ledger| {
+            let ledger = if reads.asks_word { ledger } else { &none };
+            OrderWords::of(ledger, reads.store, reads.store.now())
+        });
+        if let Some(words) = &words {
+            (next.own, next.resting) = around.own(&tasks, member, &questions, words)?;
+            if let Some(states) = questions.differences().filter(|_| manager) {
+                let open = words.open_orders(states).into_iter();
+                let unplaced = open.map(|(order, sentences)| Unplaced {
+                    order: order.id,
+                    sentences,
+                });
+                next.unplaced = unplaced.collect();
+            }
+        }
         for task in &open {
             let rows = around.rows(task, member)?;
             let moves = Moves {
@@ -1056,6 +1107,10 @@ impl Next {
             ));
             if task.lead(gone) == Some(member) {
                 next.unbuilt.extend(around.unbuilt(task, &tasks)?);
+                if let Some(words) = &words {
+                    let unworded = around.unworded(task, words, &questions)?;
+                    next.unworded.extend(unworded);
+                }
                 next.unsaid.extend(reads.unsaid(task));
             }
             let roster = &around.roster;
@@ -1164,6 +1219,7 @@ impl fmt::Display for Next {
             && self.conflicts.is_empty()
             && self.held.is_empty();
         let none = none && self.own.is_empty() && self.resting.is_empty();
+        let none = none && self.unworded.is_empty() && self.unplaced.is_empty();
         let none = none && self.unanswered.is_empty() && self.unjudged.is_empty();
         let read =
             self.unread.is_empty() && !self.conflicts_unread && self.behind.is_none();
@@ -1214,6 +1270,12 @@ impl fmt::Display for Next {
         }
         for unconfirmed in &self.unconfirmed {
             writeln!(f, "confirm: {unconfirmed}")?;
+        }
+        for unplaced in &self.unplaced {
+            writeln!(f, "no place: {unplaced}")?;
+        }
+        for Resting { row, wait } in &self.unworded {
+            writeln!(f, "no work yet: {row} {wait}")?;
         }
         for unbuilt in &self.unbuilt {
             writeln!(f, "nobody builds: {unbuilt}")?;
@@ -1279,20 +1341,22 @@ struct Around<'s> {
 impl Around<'_> {
     /// The open rows of `tasks` that `member` took, that no request is for and that wait for nothing, by the answers of
     /// `questions`; then those, with a request or without, that wait for their member's question to the owner alone.
-    fn own(
+    fn own<T: Tasks + ?Sized>(
         &self,
         tasks: &[Arc<Task>],
         member: &str,
         questions: &TaskQuestions,
+        words: &OrderWords<'_, &Ledger, T>,
     ) -> Result<(Vec<Subtask>, Vec<Resting>), StoreError> {
         let (mut own, mut resting) = (Vec::new(), Vec::new());
         let Some(member) = self.roster.by_session(member) else {
             return Ok((own, resting));
         };
+        let may_hold = words.holds_rows();
         let has_none =
             |task: &Task, row: &str| task.requests_of(row, Of::Any).next().is_none();
         let may_rest = |task: &Task, row: &str| {
-            task.points_changed().any(|(changed, ..)| changed == row)
+            may_hold || task.points_changed().any(|(changed, ..)| changed == row)
         };
         // The plans are read only where one may be open: an ended row's take stands in the log too.
         let may_name = |task: &&Arc<Task>| {
@@ -1307,7 +1371,7 @@ impl Around<'_> {
         if named.is_empty() {
             return Ok((own, resting));
         }
-        let waits = RowWaits::of(tasks, |id| self.store.plan(id), questions)?;
+        let waits = RowWaits::of(tasks, |id| self.store.plan(id), questions, words)?;
         for task in named {
             let Ok(id) = task.id.parse::<TaskId>() else {
                 continue;
@@ -1326,7 +1390,10 @@ impl Around<'_> {
                 };
                 match wait {
                     None if is_unbegun => own.push(row),
-                    Some(wait) if Some(&wait) == rests.as_ref() => {
+                    Some(wait)
+                        if Some(&wait) == rests.as_ref()
+                            || matches!(wait, Wait::Word { .. }) =>
+                    {
                         resting.push(Resting {
                             row,
                             wait: wait.to_string(),
@@ -1337,6 +1404,37 @@ impl Around<'_> {
             }
         }
         Ok((own, resting))
+    }
+
+    /// The rows of `task` that rest until the word on the owner's orders behind them is whole.
+    fn unworded<T: Tasks + ?Sized>(
+        &self,
+        task: &Task,
+        words: &OrderWords<'_, &Ledger, T>,
+        questions: &TaskQuestions,
+    ) -> Result<Vec<Resting>, StoreError> {
+        // No plan is read where no order keeps a row.
+        let Some(id) = task
+            .id
+            .parse::<TaskId>()
+            .ok()
+            .filter(|_| words.holds_rows())
+        else {
+            return Ok(Vec::new());
+        };
+        let plan = self.store.plan(&task.id)?;
+        let mut lacks = words.lacks(&task.id, &plan, questions.differences());
+        let rows = plan.every().iter().filter_map(|row| {
+            let wait = Wait::word(&id, row, lacks.remove(row.id())?)?;
+            let Wait::Word { row, .. } = &wait else {
+                return None;
+            };
+            Some(Resting {
+                row: row.clone(),
+                wait: wait.to_string(),
+            })
+        });
+        Ok(rows.collect())
     }
 
     /// The open rows of a task's plan at execution when `member` can receive the idle-rows move; none otherwise.

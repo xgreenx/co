@@ -12,6 +12,7 @@ use std::{
 
 use co_core::{
     CompanyRoles,
+    DecisionId,
     Learned,
     MANAGER,
     PassedOver,
@@ -66,6 +67,7 @@ use crate::{
         Taker,
         Takes,
     },
+    worded::WordAnswer,
 };
 
 /// A row that a `plan.md` write added or changed, and a member of its task that it names.
@@ -339,6 +341,8 @@ pub struct Rewrite<'a> {
     pub same: &'a [String],
     /// Why the plan's rows are split as they are.
     pub split: SplitAnswer<'a>,
+    /// What its rows do otherwise than the owner's orders.
+    pub word: WordAnswer<'a>,
     /// The steps of the plan's rows that come with it.
     pub steps: &'a [RowList],
 }
@@ -577,6 +581,8 @@ pub struct Planned {
     pub lost: Vec<(String, RowStep)>,
     /// The open designs that a security auditor reads too since the write, each with its row.
     pub audits: Vec<(String, PullRequestRef)>,
+    /// The orders of the owner's on which a word came with it.
+    pub worded: Vec<DecisionId>,
 }
 
 impl Planned {

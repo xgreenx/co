@@ -183,6 +183,10 @@ impl Page {
         fs::create_dir(&build).expect("a build folder");
         fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n")
             .expect("the projects");
+        let routing = Build::compiled()
+            .text("routing.toml")
+            .expect("the routing table");
+        fs::write(build.join("routing.toml"), routing).expect("the routing table");
         let store = Arc::new(Store::folder(home.path().join("tasks")));
         let page = Page {
             days: Days {

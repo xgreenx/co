@@ -45,6 +45,17 @@ A check has one line `find`, any number of lines `where`, which all have to hold
 more lines `must`. A name is the end of a path, `*` in it stands for any one name, and a name that the code has not is
 refused. A step is `call of F`, `make of T`, `set of T.f` or `read of T.f`, the same wherever it stands.
 
+Several steps with `or` between them count as one: `after call of F or call of G gave Ok` asks that each way did the one or the
+other, and came through that case of it. A list gives such steps a name, which then stands wherever a step does, and behind
+`in` where all of them are calls:
+```text
+group lasting write
+call of fs::write or call of fs::rename
+set of Store.tip
+```
+A group may hold one above it. The answer names what each group stands for. A name in the list that the code has not is told
+with its group, and a no that rests on it is not known; a group of which the code has nothing is refused.
+
 | Places | |
 |---|---|
 | a step | each place that does it; a function that is handed on counts as called |

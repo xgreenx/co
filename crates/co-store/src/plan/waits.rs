@@ -35,11 +35,14 @@ use serde::{
 
 use super::{
     NOTHING,
+    OrderWord,
     Plan,
     Row,
     RowState,
+    WordLack,
 };
 use crate::{
+    order::Subtask,
     raised::{
         self,
         Answer,
@@ -422,14 +425,33 @@ pub enum Wait {
     State(String),
     /// These have not come.
     For(Vec<Needed>),
+    /// What the word on the owner's orders behind it leaves open.
+    Word {
+        /// The row.
+        row: Subtask,
+        /// What it lacks.
+        lacks: Vec<WordLack>,
+    },
 }
 
 impl Wait {
+    /// That of `row` of `task`, which lacks `lacks`; none where nothing of them keeps it. A row that a member has goes on past a
+    /// missing word, since its work began, and rests for each difference that the owner did not agree to.
+    pub fn word(task: &TaskId, row: &Row, mut lacks: Vec<WordLack>) -> Option<Wait> {
+        lacks.retain(|one| row.taker().is_none() || one.is_difference());
+        let row = Subtask {
+            task: task.clone(),
+            row: row.id().to_owned(),
+        };
+        (!lacks.is_empty()).then_some(Wait::Word { row, lacks })
+    }
+
     /// Whether `co` learns by itself that it is over: each name can still come, or the words of a hold name what does.
     pub fn is_followed(&self) -> bool {
         match self {
             Wait::State(words) => !Need::named(words).is_empty(),
             Wait::For(needed) => needed.iter().all(|one| !one.stands.never()),
+            Wait::Word { .. } => true,
         }
     }
 
@@ -446,6 +468,14 @@ impl Wait {
         })
     }
 
+    /// Whether the owner's answer alone ends it, as far as the word on their orders goes.
+    pub fn is_the_owners(&self) -> bool {
+        match self {
+            Wait::Word { lacks, .. } => lacks.iter().all(WordLack::is_the_owners),
+            Wait::State(_) | Wait::For(_) => false,
+        }
+    }
+
     /// Who ends one that `co` does [not follow](Wait::is_followed), and how, in words.
     pub(crate) fn ended_by(&self) -> &'static str {
         match self {
@@ -456,6 +486,7 @@ impl Wait {
                 "the plan names a row it doesn't have, which its team lead mends"
             }
             Wait::For(_) => "that never comes now, so its team lead changes the plan",
+            Wait::Word { .. } => "its team lead gives the word that it lacks",
         }
     }
 }
@@ -474,6 +505,11 @@ impl fmt::Display for Wait {
             Wait::For(needed) => {
                 let names: Vec<String> = needed.iter().map(ToString::to_string).collect();
                 write!(f, "waits for {}", names.join(", "))
+            }
+            Wait::Word { row, lacks } => {
+                let lacks: Vec<String> =
+                    lacks.iter().map(|one| one.told(row).to_string()).collect();
+                write!(f, "rests: {}", lacks.join("; "))
             }
         }
     }
@@ -581,17 +617,20 @@ pub struct Waits {
     unasked: BTreeMap<String, BTreeMap<String, PointId>>,
     /// The open requests for each row of an open task, by the task and the row's id.
     linked: BTreeMap<String, BTreeMap<String, Vec<ChangeName>>>,
+    /// What each row of an open task lacks of the word on the owner's orders, by the task and the row's id.
+    lacks: BTreeMap<String, BTreeMap<String, Vec<WordLack>>>,
 }
 
 impl Waits {
-    /// Those of `tasks`, a store's, each with the plan that `plan` reads for its id, and the questions as
-    /// `told` tells them.
+    /// Those of `tasks`, a store's, each with the plan that `plan` reads for its id, the questions as `told` tells them, and
+    /// the word on the owner's orders as `word` knows it.
     pub fn of(
         tasks: &[Arc<Task>],
         plan: impl Fn(&str) -> Result<Arc<Plan>, StoreError>,
         told: &TaskQuestions,
+        word: &impl OrderWord,
     ) -> Result<Waits, StoreError> {
-        Waits::with(tasks, plan, told, &[])
+        Waits::with(tasks, plan, told, word, &[])
     }
 
     /// Those of `tasks` as [`Waits::of`] reads them, and how each of `also` stands, which no row names.
@@ -599,6 +638,7 @@ impl Waits {
         tasks: &[Arc<Task>],
         plan: impl Fn(&str) -> Result<Arc<Plan>, StoreError>,
         told: &TaskQuestions,
+        word: &impl OrderWord,
         also: &[Need],
     ) -> Result<Waits, StoreError> {
         let read = |task: &Arc<Task>| Ok((task.id.clone(), plan(&task.id)?));
@@ -639,6 +679,11 @@ impl Waits {
             .iter()
             .filter(|task| task.open())
             .map(|task| (task.id.clone(), Waits::linked(task)));
+        let states = told.differences();
+        let lacks = open
+            .iter()
+            .map(|(task, plan)| (task.clone(), word.lacks(task, plan, states)))
+            .collect();
         Ok(Waits {
             open,
             closed,
@@ -647,6 +692,7 @@ impl Waits {
             left: left.collect(),
             unasked,
             linked: linked.collect(),
+            lacks,
         })
     }
 
@@ -717,6 +763,13 @@ impl Waits {
     pub fn wait(&self, task: &str, row: &Row) -> Option<Wait> {
         row.held(self.needed(task, row))
             .or_else(|| self.rests(task, row))
+            .or_else(|| self.lacks(task, row))
+    }
+
+    /// The rest of `row` until the word on the owner's orders behind it is whole.
+    pub fn lacks(&self, task: &str, row: &Row) -> Option<Wait> {
+        let lacks = self.lacks.get(task)?.get(row.id())?.clone();
+        Wait::word(&task.parse().ok()?, row, lacks)
     }
 
     /// The rest of `row`, which a member has, until the owner is asked about each point that it would build otherwise than he

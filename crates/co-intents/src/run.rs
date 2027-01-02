@@ -11,6 +11,7 @@ use crate::{
     answer::{
         Answer,
         Found,
+        Gone,
         Meant,
         NotRead,
     },
@@ -117,6 +118,27 @@ impl Name {
     }
 }
 
+impl Step {
+    /// The names of the arguments or the fields that its places have.
+    fn given<'n>(&'n self, program: &'n Program<'_>) -> BTreeSet<&'n str> {
+        match self.does {
+            Does::Call => {
+                let own = program.own().iter().copied();
+                let paths = self.name.among(own).unwrap_or_default();
+                let bodies = paths.into_iter().flat_map(|path| program.bodies_of(path));
+                let given = bodies.flat_map(|body| program.bodies[*body].all_given());
+                given.collect()
+            }
+            Does::Make => {
+                let paths = self.name.among(program.made()).unwrap_or_default();
+                let fields = paths.into_iter().flat_map(|path| program.fields_of(path));
+                fields.copied().collect()
+            }
+            Does::Set | Does::Read => [last(&self.name.said)].into(),
+        }
+    }
+}
+
 /// A place that a check is about.
 struct Place<'f> {
     spot: Spot,
@@ -181,6 +203,16 @@ struct Branches<'f> {
 struct Asking<'c, 'p, 'f> {
     how: Asked,
     question: Question<'c, 'p, 'f>,
+    /// Why a no is not known: a group that it names has a name that the code has not.
+    doubt: Option<String>,
+}
+
+/// What the code has of some steps of a check.
+struct Had<'f> {
+    /// The paths of what they name, by what is done with it: one walk answers for all of them.
+    of: BTreeMap<Does, BTreeSet<&'f str>>,
+    /// The first name of a group that it has not.
+    doubt: Option<String>,
 }
 
 enum Question<'c, 'p, 'f> {
@@ -217,6 +249,9 @@ struct Climb<'p, 'f, Q> {
     /// Why it is a no where nothing leads to a body.
     top: fn(&Program<'_>, usize) -> String,
 }
+
+/// The order of some steps, and why there may be other places that do one.
+type Orders<'p, 'f> = (Vec<Rc<Order<'p, 'f>>>, Option<String>);
 
 /// The ways up to a place, for one question.
 type Upwards<'p, 'f, Q> = Above<'p, 'f, Climb<'p, 'f, Q>>;
@@ -272,6 +307,7 @@ impl<'p, 'f> Along<'p, 'f> for Loops<'p, 'f> {
 struct Run<'p, 'f> {
     program: &'p Program<'f>,
     meant: Vec<Meant>,
+    gone: Vec<Gone>,
     bound: Rc<Left>,
     /// The functions that it is about and that code which was not read runs too.
     elsewhere: Vec<String>,
@@ -304,6 +340,7 @@ impl Check {
         let mut run = Run {
             program,
             meant: Vec::new(),
+            gone: Vec::new(),
             bound: Rc::new(Left::of(bound)),
             elsewhere: Vec::new(),
             runners: Rc::new(Runners::new(program)),
@@ -358,6 +395,7 @@ impl Check {
             to_the_end,
             not_read: run.not_read(found.iter().any(|one| one.truth == Truth::Holds)),
             meant: run.meant,
+            gone: run.gone,
             places: found,
             left,
             unclear,
@@ -439,27 +477,34 @@ impl<'p, 'f> Run<'p, 'f> {
         let mut all = Vec::new();
         for one in asked {
             let Ask::After {
-                step, gave: None, ..
+                steps, gave: None, ..
             } = &one.ask
             else {
                 continue;
             };
+            if one.how == Asked::No {
+                continue;
+            }
             let tells = |spot: &Spot| {
                 program.call(*spot).is_some_and(|call| {
                     program.bodies[spot.body].locals()[call.result.local].tells
                 })
             };
-            let told = || {
+            for step in steps.iter().filter(|step| step.does == Does::Call) {
+                let said = &step.said().said;
+                if all.contains(said) {
+                    continue;
+                }
                 let paths = step
                     .name
                     .among(program.functions().iter().copied())
                     .unwrap_or_default();
-                paths
+                if paths
                     .into_iter()
                     .any(|path| program.callers(path).iter().any(tells))
-            };
-            if one.how != Asked::No && step.does == Does::Call && told() {
-                all.push(step.name.said.clone());
+                {
+                    all.push(said.clone());
+                }
             }
         }
         all
@@ -472,8 +517,8 @@ impl<'p, 'f> Run<'p, 'f> {
         let mut named = Vec::new();
         let mut shared: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let words = self.meant.iter().flat_map(|meant| {
-            let paths = meant.paths.iter().chain([&meant.said]);
-            paths.map(|path| last(path)).filter(|word| *word != "*")
+            // A group's own name stands nowhere in the code.
+            meant.paths.iter().map(|path| last(path))
         });
         let words: BTreeSet<&str> = words.collect();
         let climbed = self.program.take_climbed();
@@ -535,7 +580,83 @@ impl<'p, 'f> Run<'p, 'f> {
         of: impl IntoIterator<Item = &'f str>,
         what: &str,
     ) -> Result<BTreeSet<&'f str>, Refused> {
-        let named = name.among(of).map_err(|near| {
+        let named = self.found(name, of, what)?;
+        self.means(name, &named);
+        Ok(named)
+    }
+
+    /// Tells what `said`, a name or a group, stands for.
+    fn means(&mut self, said: &Name, paths: &BTreeSet<&'f str>) {
+        let paths = paths.iter().map(|path| unmarked(path));
+        match self.meant.iter_mut().find(|one| one.said == said.said) {
+            Some(Meant { paths: known, .. }) => {
+                let new: Vec<_> = paths.filter(|path| !known.contains(path)).collect();
+                known.extend(new);
+            }
+            None => self.meant.push(Meant {
+                said: said.said.clone(),
+                paths: paths.collect(),
+            }),
+        }
+    }
+
+    /// What the code has of `steps`, each looked for by `find`. A name of a group that it has not is told and left out, as
+    /// long as it has another of that group; any other is refused.
+    fn had(
+        &mut self,
+        steps: &[Step],
+        find: impl Fn(&Self, &Step) -> Result<BTreeSet<&'f str>, Refused>,
+    ) -> Result<Had<'f>, Refused> {
+        let mut had = Had {
+            of: BTreeMap::new(),
+            doubt: None,
+        };
+        let mut lacking: BTreeMap<&str, (&Name, String)> = BTreeMap::new();
+        let mut met = BTreeSet::new();
+        for step in steps {
+            let said = step.said();
+            match (find(self, step), &step.group) {
+                (Ok(paths), _) => {
+                    self.means(said, &paths);
+                    met.insert(said.said.as_str());
+                    had.of.entry(step.does).or_default().extend(paths);
+                }
+                (Err(refused), None) => return Err(refused),
+                (Err(Refused { why, .. }), Some(group)) => {
+                    let gone = Gone {
+                        group: group.said.clone(),
+                        line: step.name.line,
+                        why: why.clone(),
+                    };
+                    lacking.entry(&group.said).or_insert((group, why));
+                    had.doubt.get_or_insert_with(|| {
+                        format!(
+                            "the group `{}` names `{}`, which the code has not",
+                            group.said, step.name.said
+                        )
+                    });
+                    if !self.gone.contains(&gone) {
+                        self.gone.push(gone);
+                    }
+                }
+            }
+        }
+        let empty = lacking.into_iter().find(|(group, _)| !met.contains(group));
+        match empty {
+            Some((name, (group, why))) => Err(group.refused(format!(
+                "the code has nothing that the group `{name}` names: {why}"
+            ))),
+            None => Ok(had),
+        }
+    }
+
+    fn found(
+        &self,
+        name: &Name,
+        of: impl IntoIterator<Item = &'f str>,
+        what: &str,
+    ) -> Result<BTreeSet<&'f str>, Refused> {
+        name.among(of).map_err(|near| {
             let said = &name.said;
             let why = format!("no {what} is called `{said}`");
             let word = last(said);
@@ -562,39 +683,41 @@ impl<'p, 'f> Run<'p, 'f> {
                 ),
             };
             name.refused(format!("{why}{near}{unread}"))
-        })?;
-        if !self.meant.iter().any(|one| one.said == name.said) {
-            self.meant.push(Meant {
-                said: name.said.clone(),
-                paths: named.iter().map(|path| unmarked(path)).collect(),
-            });
-        }
-        Ok(named)
+        })
     }
 
-    fn deed(&mut self, step: &Step) -> Result<Deed<'f>, Refused> {
+    /// The places that do one of `steps`, for each thing that is done; and why there may be others.
+    fn deeds(
+        &mut self,
+        steps: &[Step],
+    ) -> Result<(Vec<Deed<'f>>, Option<String>), Refused> {
         let program = self.program;
-        let (of, what) = match step.does {
-            Does::Call => (program.functions().clone(), "function"),
-            Does::Make => (program.made(), "type that is made"),
-            Does::Set => (program.fields_set(), "field that is set"),
-            Does::Read => (program.fields(), "field that is read"),
-        };
-        let of = self.named(&step.name, of, what)?;
-        Ok(Deed::new(program, step.does, of))
+        let Had { of, doubt } = self.had(steps, |run, step| {
+            let name = &step.name;
+            match step.does {
+                Does::Call => {
+                    run.found(name, program.functions().iter().copied(), "function")
+                }
+                Does::Make => run.found(name, program.made(), "type that is made"),
+                Does::Set => run.found(name, program.fields_set(), "field that is set"),
+                Does::Read => run.found(name, program.fields(), "field that is read"),
+            }
+        })?;
+        let deeds = of.into_iter();
+        let deeds = deeds.map(|(does, of)| Deed::new(program, does, of));
+        Ok((deeds.collect(), doubt))
     }
 
     fn places(&mut self, find: &Find) -> Result<Vec<Place<'f>>, Refused> {
         let program = self.program;
         Ok(match find {
-            Find::Steps(step) => {
-                let deed = self.deed(step)?;
-                if step.does == Does::Call {
-                    let of = deed.of.iter();
-                    let elsewhere = of.filter(|path| program.runs_elsewhere(path));
-                    self.elsewhere = elsewhere.map(|path| unmarked(path)).collect();
-                }
-                self.steps(&deed)
+            Find::Steps(steps) => {
+                let (deeds, _) = self.deeds(steps)?;
+                let called = deeds.iter().filter(|deed| deed.does == Does::Call);
+                let called = called.flat_map(|deed| &deed.of);
+                let elsewhere = called.filter(|path| program.runs_elsewhere(path));
+                self.elsewhere = elsewhere.map(|path| unmarked(path)).collect();
+                self.steps(&deeds)
             }
             Find::WaysOut(name) => {
                 let own =
@@ -640,14 +763,18 @@ impl<'p, 'f> Run<'p, 'f> {
         })
     }
 
-    /// The places that do a step, each once.
-    fn steps(&self, deed: &Deed<'f>) -> Vec<Place<'f>> {
+    /// The places that do one of some steps, each once.
+    fn steps(&self, deeds: &[Deed<'f>]) -> Vec<Place<'f>> {
         let program = self.program;
         let mut places = BTreeMap::new();
         let mut put = |spot: Spot, kind: Kind<'f>| {
             places.entry(spot).or_insert(kind);
         };
-        for path in &deed.of {
+        let all = || {
+            let all = deeds.iter();
+            all.flat_map(|deed| deed.of.iter().map(move |path| (deed, path)))
+        };
+        for (deed, path) in all() {
             for spot in deed.does.places(program, path) {
                 let kind = match deed.does {
                     Does::Call => Kind::Call(path),
@@ -658,7 +785,7 @@ impl<'p, 'f> Run<'p, 'f> {
                 put(spot, kind);
             }
         }
-        for path in &deed.of {
+        for (deed, path) in all() {
             if deed.does == Does::Set {
                 for spot in program.lenders(path) {
                     put(spot, Kind::Lent);
@@ -762,23 +889,38 @@ impl<'p, 'f> Run<'p, 'f> {
         let onward = |one: &Condition| matches!(one.ask, Ask::Then { here: false, .. });
         if any.len() > 1 && every && any.iter().all(before) {
             let (mut steps, mut within) = (Vec::new(), BTreeSet::new());
+            let mut doubts = Vec::new();
             for one in any {
                 match &one.ask {
-                    Ask::After { step, gave, .. } => {
-                        steps.push(self.before(step, gave.as_ref())?);
+                    Ask::After {
+                        steps: of, gave, ..
+                    } => {
+                        let (before, doubt) = self.before(of, gave.as_ref())?;
+                        steps.extend(before);
+                        doubts.extend(doubt);
                     }
-                    Ask::In(name) => within.extend(self.own(name)?),
+                    Ask::In(of) => {
+                        let (own, doubt) = self.own(of)?;
+                        within.extend(own);
+                        doubts.extend(doubt);
+                    }
                     _ => {}
                 }
             }
-            return Ok(vec![self.behind(Asked::Every, steps, within, Reach::All)]);
+            let doubt = doubts.into_iter().next();
+            return Ok(vec![self.behind(
+                Asked::Every,
+                (steps, within, doubt),
+                Reach::All,
+            )]);
         }
         if any.len() > 1 && every && any.iter().all(onward) {
-            let steps = any.iter().filter_map(|one| match &one.ask {
-                Ask::Then { step, .. } => Some(self.order(step)),
+            let all = any.iter().filter_map(|one| match &one.ask {
+                Ask::Then { steps, .. } => Some(steps),
                 _ => None,
             });
-            let steps = steps.collect::<Result<_, _>>()?;
+            let all: Vec<Step> = all.flatten().cloned().collect();
+            let steps = self.orders(&all)?;
             return Ok(vec![self.onward(Asked::Every, steps, Reach::All)]);
         }
         let mut all: Vec<Asking<'c, 'p, 'f>> = Vec::new();
@@ -792,15 +934,19 @@ impl<'p, 'f> Run<'p, 'f> {
                             && one.how == Asked::Every
                             && asking.how == Asked::Every =>
                     {
-                        Some(into)
+                        Some((into, &mut one.doubt))
                     }
                     _ => None,
                 });
                 match same {
-                    Some(into) => into.get_mut().join(origin.into_inner()),
+                    Some((into, doubt)) => {
+                        into.get_mut().join(origin.into_inner());
+                        *doubt = doubt.take().or(asking.doubt);
+                    }
                     None => all.push(Asking {
                         how: asking.how,
                         question: Question::Given(which, origin),
+                        doubt: asking.doubt,
                     }),
                 }
             } else {
@@ -810,32 +956,47 @@ impl<'p, 'f> Run<'p, 'f> {
         Ok(all)
     }
 
-    fn order(&mut self, step: &Step) -> Result<Rc<Order<'p, 'f>>, Refused> {
-        let deed = self.deed(step)?;
-        let order = Rc::new(Order::new(self.program, deed, Rc::clone(&self.bound)));
-        self.runners.ask(&order);
-        Ok(order)
+    /// The order of `steps`, for each thing that is done; and why there may be other places that do one.
+    fn orders(&mut self, steps: &[Step]) -> Result<Orders<'p, 'f>, Refused> {
+        let (deeds, doubt) = self.deeds(steps)?;
+        let orders = deeds.into_iter().map(|deed| {
+            let order = Rc::new(Order::new(self.program, deed, Rc::clone(&self.bound)));
+            self.runners.ask(&order);
+            order
+        });
+        Ok((orders.collect(), doubt))
     }
 
     fn before(
         &mut self,
-        step: &Step,
+        steps: &[Step],
         gave: Option<&Case>,
-    ) -> Result<Before<'p, 'f>, Refused> {
-        let order = self.order(step)?;
-        if let Some(name) = gave.and_then(|case| case.unknown(self.program)) {
-            let name = name.to_owned();
-            return Err(step.name.refused(format!("no answer has a case `{name}`")));
+    ) -> Result<(Vec<Before<'p, 'f>>, Option<String>), Refused> {
+        let (orders, doubt) = self.orders(steps)?;
+        if let Some(name) = gave.and_then(|case| case.unknown(self.program))
+            && let Some(step) = steps.first()
+        {
+            return Err(step
+                .said()
+                .refused(format!("no answer has a case `{name}`")));
         }
-        Ok(Before {
+        let before = orders.into_iter().map(|order| Before {
             order,
             gave: gave.cloned(),
-        })
+        });
+        Ok((before.collect(), doubt))
     }
 
-    fn own(&mut self, name: &Name) -> Result<BTreeSet<&'f str>, Refused> {
-        let own = self.program.own().iter().copied();
-        self.named(name, own, "function of ours")
+    /// The functions of ours that `steps` name.
+    fn own(
+        &mut self,
+        steps: &[Step],
+    ) -> Result<(BTreeSet<&'f str>, Option<String>), Refused> {
+        let own = self.program.own();
+        let Had { of, doubt } = self.had(steps, |run, step| {
+            run.found(&step.name, own.iter().copied(), "function of ours")
+        })?;
+        Ok((of.into_values().flatten().collect(), doubt))
     }
 
     fn upwards<Q: Along<'p, 'f>>(
@@ -857,8 +1018,7 @@ impl<'p, 'f> Run<'p, 'f> {
     fn behind<'c>(
         &self,
         how: Asked,
-        steps: Vec<Before<'p, 'f>>,
-        within: BTreeSet<&'f str>,
+        (steps, within, doubt): (Vec<Before<'p, 'f>>, BTreeSet<&'f str>, Option<String>),
         reach: Reach,
     ) -> Asking<'c, 'p, 'f> {
         let above = self.upwards(
@@ -876,13 +1036,14 @@ impl<'p, 'f> Run<'p, 'f> {
         Asking {
             how,
             question: Question::Behind(above),
+            doubt,
         }
     }
 
     fn onward<'c>(
         &self,
         how: Asked,
-        steps: Vec<Rc<Order<'p, 'f>>>,
+        (steps, doubt): Orders<'p, 'f>,
         reach: Reach,
     ) -> Asking<'c, 'p, 'f> {
         let above = self.upwards(
@@ -903,6 +1064,7 @@ impl<'p, 'f> Run<'p, 'f> {
         Asking {
             how,
             question: Question::Onward(above),
+            doubt,
         }
     }
 
@@ -910,18 +1072,21 @@ impl<'p, 'f> Run<'p, 'f> {
         let program = self.program;
         let how = one.how;
         let reach = |here: bool| if here { Reach::Here } else { Reach::All };
+        let mut doubt = None;
         let question = match &one.ask {
-            Ask::After { step, gave, here } => {
-                let steps = vec![self.before(step, gave.as_ref())?];
-                return Ok(self.behind(how, steps, BTreeSet::new(), reach(*here)));
+            Ask::After { steps, gave, here } => {
+                let (steps, doubt) = self.before(steps, gave.as_ref())?;
+                let of = (steps, BTreeSet::new(), doubt);
+                return Ok(self.behind(how, of, reach(*here)));
             }
-            Ask::Then { step, here } => {
-                let steps = vec![self.order(step)?];
+            Ask::Then { steps, here } => {
+                let steps = self.orders(steps)?;
                 return Ok(self.onward(how, steps, reach(*here)));
             }
-            Ask::In(name) => {
-                let within = self.own(name)?;
-                return Ok(self.behind(how, Vec::new(), within, Reach::Standing));
+            Ask::In(of) => {
+                let (within, doubt) = self.own(of)?;
+                let of = (Vec::new(), within, doubt);
+                return Ok(self.behind(how, of, Reach::Standing));
             }
             Ask::Below(folder) => {
                 let mut bodies = program.bodies.iter();
@@ -943,7 +1108,15 @@ impl<'p, 'f> Run<'p, 'f> {
             )),
             Ask::Given(which, from) => {
                 let source = match from {
-                    From::Step(step) => Source::from(&self.deed(step)?),
+                    From::Steps(steps) => {
+                        let (deeds, gone) = self.deeds(steps)?;
+                        doubt = gone;
+                        let mut source = Source::default();
+                        for deed in deeds {
+                            source.join(Source::from(&deed));
+                        }
+                        source
+                    }
                     From::Constant(name) => Source::of_constants(self.named(
                         name,
                         program.constants(),
@@ -965,7 +1138,11 @@ impl<'p, 'f> Run<'p, 'f> {
                 Question::ReadsFields(of)
             }
         };
-        Ok(Asking { how, question })
+        Ok(Asking {
+            how,
+            question,
+            doubt,
+        })
     }
 
     /// Refuses the name of an argument or a field that none of these places has.
@@ -976,25 +1153,16 @@ impl<'p, 'f> Run<'p, 'f> {
             Ask::Given(which, _) => Some(which),
             _ => None,
         });
-        let Find::Steps(step) = find else {
+        let Find::Steps(steps) = find else {
             return Ok(());
         };
-        let (names, what): (BTreeSet<&str>, _) = match step.does {
-            Does::Call => {
-                let paths = step
-                    .name
-                    .among(program.own().iter().copied())
-                    .unwrap_or_default();
-                let bodies = paths.into_iter().flat_map(|path| program.bodies_of(path));
-                let given = bodies.flat_map(|body| program.bodies[*body].all_given());
-                (given.collect(), "argument")
-            }
-            Does::Make => {
-                let paths = step.name.among(program.made()).unwrap_or_default();
-                let fields = paths.into_iter().flat_map(|path| program.fields_of(path));
-                (fields.copied().collect(), "field")
-            }
-            Does::Set | Does::Read => ([last(&step.name.said)].into(), "field"),
+        let names = steps.iter().flat_map(|step| step.given(program));
+        let names: BTreeSet<&str> = names.collect();
+        let calls = steps.iter().filter(|step| step.does == Does::Call).count();
+        let what = match calls {
+            0 => "field",
+            all if all == steps.len() => "argument",
+            _ => "argument or field",
         };
         let unknown = asked.find(|which| {
             let numbered = which.said.parse::<usize>().is_ok_and(|at| at > 0);
@@ -1022,7 +1190,12 @@ impl<'p, 'f> Run<'p, 'f> {
     }
 
     fn fit(&self, place: &Place<'f>, asking: &Asking<'_, 'p, 'f>) -> Fit {
-        self.ways(place, &asking.question).read(asking.how)
+        let ways = self.ways(place, &asking.question);
+        let ways = match &asking.doubt {
+            Some(why) => ways.doubted(|| why.clone()),
+            None => ways,
+        };
+        ways.read(asking.how)
     }
 
     fn ways(&self, place: &Place<'f>, question: &Question<'_, 'p, 'f>) -> Ways<'p, 'f> {

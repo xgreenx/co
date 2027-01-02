@@ -147,6 +147,7 @@ impl Office {
             task: Some(self.task.id.clone()),
             source: "chat:1".parse()?,
             supersedes: old.map(|old| old.id),
+            owes_word: false,
             reach,
             word: None,
             message: None,

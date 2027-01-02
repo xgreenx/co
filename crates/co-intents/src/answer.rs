@@ -29,6 +29,8 @@ pub struct Answer {
     pub crates: Vec<String>,
     /// What each name in the check stands for.
     pub meant: Vec<Meant>,
+    /// The names in its groups that the code has not.
+    pub gone: Vec<Gone>,
     /// The places that the check is about, by file and line.
     pub places: Vec<Found>,
     /// How many places its lines `where` leave out.
@@ -75,6 +77,18 @@ pub struct Meant {
     pub paths: Vec<String>,
 }
 
+/// A name in a group that the code has not. What it stood for may be called otherwise now, so nothing that rests on its
+/// absence is known.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gone {
+    /// The group.
+    pub group: String,
+    /// The line of the list that names it, from 1.
+    pub line: usize,
+    /// What the code has not, and which names are near.
+    pub why: String,
+}
+
 /// A place that a check is about.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Found {
@@ -95,7 +109,7 @@ pub enum Outcome {
     Yes,
     /// It does not hold at one.
     No,
-    /// None is a no, and something is not known or hangs on a call that names no function, nothing is meant, or code that serves was not read.
+    /// None is a no, and something is not known or hangs on a call that names no function, nothing is meant, a group has a name that the code has not, or code that serves was not read.
     Open,
     /// It did not come to its end.
     Unfinished,
@@ -176,6 +190,7 @@ impl Answer {
             (1.., 0, 0)
                 if self.unless() == (0, 0)
                     && self.not_read.named.is_empty()
+                    && self.gone.is_empty()
                     && self.elsewhere.is_empty() =>
             {
                 Outcome::Yes
@@ -345,6 +360,12 @@ impl fmt::Display for Told<'_> {
         let answer = self.answer;
         writeln!(f, "check {}", answer.check)?;
         self.names(f)?;
+        for Gone { group, line, why } in &answer.gone {
+            writeln!(
+                f,
+                "  gone from the group `{group}`, line {line} of the list: {why}"
+            )?;
+        }
         self.list(f, "no", usize::MAX, |truth| match truth {
             Truth::DoesNotHold(why) => Some(why),
             _ => None,

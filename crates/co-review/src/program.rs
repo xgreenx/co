@@ -299,6 +299,7 @@ impl Company<'_> {
                 owes: Vec::new(),
                 lost: Vec::new(),
                 audits: Vec::new(),
+                worded: Vec::new(),
             })
         })
     }

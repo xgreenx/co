@@ -87,6 +87,7 @@ impl Owner for List {
     fn ask(&self, asking: Asking) -> Result<QuestionId, Refusal> {
         let id = self.room.read(|mailroom| mailroom.questions().next());
         let question = Question {
+            difference: None,
             id,
             at: Timestamp::UNIX_EPOCH.into(),
             asker: MANAGER.to_owned(),

@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use co_core::{
-    Env,
     Refusal,
     SessionRecords,
 };
@@ -14,14 +13,11 @@ use super::Starting;
 use crate::cmd::{
     daemon::{
         common::Common,
-        copies::CopyUse,
         exchanging::{
             ChatProcesses,
             LiveChats,
         },
         opening::{
-            Reader,
-            TakesReviews,
             WithRules,
             WithSize,
         },
@@ -79,17 +75,7 @@ impl Starting<'_> {
                     store: Arc::clone(&daemon.store),
                     build: daemon.build.clone(),
                     home: daemon.home.clone(),
-                    opens: TakesReviews {
-                        seats: self.common.seat_takes(),
-                        runs: self.common.runs_told(),
-                        reader: Reader {
-                            store: Arc::clone(&daemon.store),
-                            build: daemon.build.clone(),
-                            env: Env::current(),
-                            copies: daemon.mirrors(CopyUse::Callers),
-                        },
-                        seat: self.common.own_seat.clone(),
-                    },
+                    opens: self.common.takes_reviews(),
                 },
             }),
             noted: NOTED.to_vec(),
