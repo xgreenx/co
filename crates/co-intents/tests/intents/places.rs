@@ -81,7 +81,7 @@ fn an_answer_says_what_it_read_and_what_it_left_out() {
          \x20 from_path: cases::writes::from_path\n\
          \x20 Home::path: cases::Home::path\n\
          \x20 holds          cases.rs:44  in writes::from_path\n\
-         \x20 1 hold, 0 do not hold, 0 not known, 64 left out by `where`\n"
+         \x20 1 hold, 0 do not hold, 0 not known, 72 left out by `where`\n"
     );
 }
 

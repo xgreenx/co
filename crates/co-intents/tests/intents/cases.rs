@@ -508,7 +508,7 @@ pub mod closures {
 
     pub fn from_trimmed(store: &Store, home: &Home) {
         let path = Some(home.path()).map(|path| path.trim().to_owned());
-        store.write(&path.unwrap_or_default()).ok();
+        store.write(&path.unwrap()).ok();
     }
 
     pub fn from_replaced(store: &Store, home: &Home) {
@@ -710,6 +710,50 @@ pub mod parts {
     pub fn mapped_or_fixed(store: &Store, home: &Home) {
         let path = store.tip().map_or("/tmp".to_owned(), |_| home.path());
         store.write(&path).ok();
+    }
+
+    pub fn or_empty(store: &Store, home: &Home) {
+        let path = Some(home.path()).filter(|path| path.len() > 2);
+        store.write(&path.unwrap_or_default()).ok();
+    }
+
+    pub fn and_fixed(store: &Store, home: &Home) {
+        let path = Some(home.path()).and(Some("/tmp".to_owned()));
+        store.write(&path.unwrap()).ok();
+    }
+
+    pub fn first_of_two(store: &Store, home: &Home) {
+        let paths = vec!["/tmp".to_owned(), home.path()];
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn first_before_pushed(store: &Store, home: &Home) {
+        let mut paths = vec!["/tmp".to_owned()];
+        paths.push(home.path());
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn pushed(store: &Store, home: &Home) {
+        let mut paths = Vec::new();
+        paths.push(home.path());
+        store.write(&paths[0]).ok();
+    }
+
+    pub fn of_a_key(store: &Store, home: &Home) {
+        let mut paths = std::collections::HashMap::new();
+        paths.insert(1, home.path());
+        paths.insert(1, "/tmp".to_owned());
+        store.write(&paths[&1]).ok();
+    }
+
+    pub fn by_an_index(store: &Store, home: &Home, paths: &[String]) {
+        store.write(&paths.to_vec()[home.path().len()]).ok();
+    }
+
+    pub fn of_a_chain(store: &Store, home: &Home) {
+        for path in [home.path()].into_iter().chain(["/tmp".to_owned()]) {
+            store.write(&path).ok();
+        }
     }
 
     pub fn from_a_list(store: &Store, home: &Home) {

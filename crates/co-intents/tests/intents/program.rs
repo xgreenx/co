@@ -147,14 +147,14 @@ fn what_was_not_seen_is_named_with_the_reason() {
     assert_eq!(
         unseen,
         "\x20 for tests, measurements or examples: 1 places\n\
-         \x20   cases.rs:1068-1071 tests\n\
+         \x20   cases.rs:1112-1115 tests\n\
          \x20 needs #[cfg(windows)]: 6 places\n\
-         \x20   cases.rs:1033-1033 There\n\
-         \x20   cases.rs:1039-1039 there\n\
-         \x20   cases.rs:1042-1042\n\
+         \x20   cases.rs:1077-1077 There\n\
+         \x20   cases.rs:1083-1083 there\n\
+         \x20   cases.rs:1086-1086\n\
          \x20   and 3 more\n\
          \x20 a macro's call with a `cfg`, not looked into: 1 places\n\
-         \x20   cases.rs:1025-1028 only\n"
+         \x20   cases.rs:1069-1072 only\n"
     );
 }
 

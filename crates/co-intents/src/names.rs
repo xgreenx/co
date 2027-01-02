@@ -135,7 +135,45 @@ const KEEPING: [&str; 21] = [
 ];
 
 /// The functions of the language that answer one or another of the things that they are given.
-const CHOOSING: [&str; 7] = ["clamp", "map_or", "max", "min", "or", "unwrap_or", "xor"];
+const CHOOSING: [&str; 8] = [
+    "and",
+    "clamp",
+    "map_or",
+    "max",
+    "min",
+    "or",
+    "unwrap_or",
+    "xor",
+];
+/// Those that answer one of the things that lie in what they are given first: a list, a map or what goes through one.
+const READING: [&str; 24] = [
+    "find",
+    "first",
+    "get",
+    "get_mut",
+    "index",
+    "index_mut",
+    "last",
+    "last_mut",
+    "max_by",
+    "max_by_key",
+    "min_by",
+    "min_by_key",
+    "next",
+    "next_back",
+    "nth",
+    "peek",
+    "pop",
+    "pop_back",
+    "pop_first",
+    "pop_front",
+    "pop_last",
+    "remove",
+    "first_mut",
+    "swap_remove",
+];
+/// Those that make a list, a map or a text in which nothing lies yet.
+const BEGINNING: [&str; 3] = ["new", "new_uninit", "with_capacity"];
 /// Those that are given nothing beside what they change, and take something out of it or all.
 const TAKING: [&str; 7] = [
     "clear",
@@ -150,6 +188,16 @@ const TAKING: [&str; 7] = [
 fn last(path: &str) -> String {
     let name = short(path);
     name.rsplit("::").next().unwrap_or_default().to_owned()
+}
+
+/// Whether this function of the language answers one of the things that lie in what it is given first.
+pub(crate) fn reads_one(path: &str) -> bool {
+    READING.contains(&last(path).as_str())
+}
+
+/// Whether this function of the language makes something in which nothing lies yet.
+pub(crate) fn begins(path: &str) -> bool {
+    BEGINNING.contains(&last(path).as_str())
 }
 
 /// Whether what this function of the language answers is one of the things that it is given, and not made of all.

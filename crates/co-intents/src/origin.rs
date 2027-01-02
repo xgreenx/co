@@ -17,10 +17,13 @@ use crate::{
         Write,
     },
     names::{
+        begins,
         chooses,
+        fits,
         is_language,
         is_outside,
         keeps,
+        reads_one,
         short,
         takes_out,
     },
@@ -471,6 +474,7 @@ impl<'p, 'f> Origin<'p, 'f> {
             let element = to.is_some_and(|to| to.steps.contains(&Step::Element));
             // What is put in beside changes nothing where all so far is from there.
             if all.settled() && !element {
+                all = all.in_part();
                 continue;
             }
             let one = self.write(frame, spot, place);
@@ -490,9 +494,11 @@ impl<'p, 'f> Origin<'p, 'f> {
             // Something else may take the place of what came from there.
             let lost = takes_over && all.may_hold() && !keeps(call.real);
             // What is put in beside changes nothing where all so far is from there.
-            if !all.settled() {
-                all = all.beside(self.given_beside(frame, spot, call, lent));
-            }
+            all = match all.settled() {
+                true if takes_over => all.in_part(),
+                true => all,
+                false => all.beside(self.given_beside(frame, spot, call, lent)),
+            };
             if !known || lost {
                 all.add(Ways::open(move || {
                     format!("{} may change it, line {}", short(call.real), call.line)
@@ -628,7 +634,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         let mut all: Option<Ways<'p, 'f>> = None;
         for value in of {
             if all.as_ref().is_some_and(Ways::settled) {
-                break;
+                return all.unwrap_or_default().in_part();
             }
             let one = self.value(frame, at, value, steps);
             all = Some(match all {
@@ -637,6 +643,37 @@ impl<'p, 'f> Origin<'p, 'f> {
             });
         }
         all.unwrap_or_else(Ways::nothing)
+    }
+
+    /// What a function of the language makes of what it is given.
+    fn language_answers(
+        &mut self,
+        frame: Frame,
+        spot: Spot,
+        call: &'p Call<&'f str>,
+    ) -> Ways<'p, 'f> {
+        if chooses(call.real) {
+            return self.one_of(frame, spot, call);
+        }
+        if call.args.is_empty() && begins(call.real) {
+            return Ways::empty();
+        }
+        if let [of, ..] = call.args.as_slice()
+            && reads_one(call.real)
+        {
+            let given = self.value(frame, spot, of, &[]);
+            return match given.is_partly() || given.hangs() {
+                true => given.unsure(move || {
+                    format!("{} may answer something else in it", short(call.real))
+                }),
+                false => given,
+            };
+        }
+        let given = self.all(frame, spot, &call.args, &[]);
+        match fits("unwrap_or_default", call.real) {
+            true => given.unsure(|| "it may be the empty value".to_owned()),
+            false => given,
+        }
     }
 
     /// What a call answers that gives back one of the things that it is given.
@@ -679,8 +716,8 @@ impl<'p, 'f> Origin<'p, 'f> {
             let back = self.given_back(body, rest);
             return self.filled(frame, spot, call, back);
         }
-        let mut given = match is_language(call.real) && chooses(call.real) {
-            true => self.one_of(frame, spot, call),
+        let mut given = match is_language(call.real) {
+            true => self.language_answers(frame, spot, call),
             false => self.all(frame, spot, &call.args, &[]),
         };
         // Whether the answer is what is handed in or what the closure makes of it is the callee's to say.
@@ -772,7 +809,7 @@ impl<'p, 'f> Origin<'p, 'f> {
         call: &'p Call<&'f str>,
         lent: usize,
     ) -> Ways<'p, 'f> {
-        let mut made = Ways::nothing();
+        let mut made = Ways::empty();
         for (at, arg) in call.args.iter().enumerate() {
             if at != lent {
                 made = made.beside(self.value(frame, spot, arg, &[]));
